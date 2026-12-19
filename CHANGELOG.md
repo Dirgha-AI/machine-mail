@@ -1,5 +1,12 @@
 # Changelog — Postboxd (`MIMP`)
 
+## [`v0.3.0`] — 2026-12-19
+
+- **Inbox console (`inbox/`)**: zero-dependency web app for reviewing machine mail — trust badges, quarantined display plane, capability-gated typed intents, Approve / Reject / Slash with bond refund/slash accounting, deterministic triage engine (`inbox/triage.py`), MIMP bridge (`inbox/bridge.py`), 19 tests.
+- **L0 rate limiting**: token-bucket limiter wired into SMTP, IMAP, JMAP and relay servers (`postboxd/ratelimit.py`).
+- **L2 Hashcash gate**: adaptive one-time PoW challenges (`postboxd/pow_gate.py`, ported from active_hashcash MIT) + relay `policy` hook.
+- Docs: `20` spam/DDoS, `21` sender verification, `22` grant pitches, `23` public infrastructure, `24` Inbox.
+
 ## [`v0.2.0`] — 2026-12-19 (pre-audit research release)
 
 First public-ready release: aggregates the entries below (security hardening,

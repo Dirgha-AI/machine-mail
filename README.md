@@ -45,10 +45,19 @@ hardware `did:key` -> enrolment attestation -> key-transparency log -> UCAN ->
 reputation, with Autocrypt interop for legacy mail:
 [`docs/21-SENDER-VERIFICATION.md`](docs/21-SENDER-VERIFICATION.md).
 
+## Inbox — the agent mail console
+
+`inbox/` is the console built on top of the engine: a zero-dependency web app
+(`python -m inbox serve`, default http://127.0.0.1:8090/) where a human reviews
+machine mail with trust badges, quarantined display text, capability-gated
+typed intents and one-click Approve / Reject / Slash actions. Full guide:
+[`docs/24-INBOX.md`](docs/24-INBOX.md).
+
 ## Quickstart
 
 ```powershell
 py -m unittest discover -s tests -p "test_*.py" -v
+py -m inbox serve --port 8090        # Inbox web console
 py -m postboxd.cli init --handle edge-node-01 --org acme.mimp --db-dir ./.postboxd_data
 py -m postboxd.cli serve --org acme.mimp --db-dir ./.postboxd_data --demo
 ```
