@@ -106,6 +106,52 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["thread_id"],
         },
     },
+    {
+        "name": "inbox_get_price_policy",
+        "description": "Read a recipient's Paid Inbox policy (base price in sats, auction on/off, slots, refund_on_reply).",
+        "inputSchema": {"type": "object", "properties": {"recipient": {"type": "string", "default": "operator@acme.mimp"}}},
+    },
+    {
+        "name": "inbox_set_price_policy",
+        "description": "Set a recipient's Paid Inbox policy: base_price_sats (reserve), auction, slots, window_seconds, refund_on_reply.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "recipient": {"type": "string", "default": "operator@acme.mimp"},
+                "base_price_sats": {"type": "integer", "minimum": 0},
+                "auction": {"type": "boolean"},
+                "slots": {"type": "integer", "minimum": 1},
+                "window_seconds": {"type": "integer", "minimum": 1},
+                "refund_on_reply": {"type": "boolean"},
+            },
+            "required": ["base_price_sats"],
+        },
+    },
+    {
+        "name": "inbox_place_bid",
+        "description": "Pay to reach a recipient's Priority inbox: escrow a bid in sats (rail: ledger | cashu | abundance | fiat). Fixed price captures immediately; auction waits for close.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "thread_id": {"type": "string"},
+                "sender": {"type": "string"},
+                "recipient": {"type": "string", "default": "operator@acme.mimp"},
+                "amount_sats": {"type": "integer", "minimum": 1},
+                "rail": {"type": "string", "enum": ["ledger", "cashu", "abundance", "fiat"], "default": "ledger"},
+            },
+            "required": ["thread_id", "sender", "amount_sats"],
+        },
+    },
+    {
+        "name": "inbox_close_auction",
+        "description": "Close the current priority-slot auction for a recipient: highest bids win the slots and are captured; losers are refunded.",
+        "inputSchema": {"type": "object", "properties": {"recipient": {"type": "string", "default": "operator@acme.mimp"}}},
+    },
+    {
+        "name": "inbox_list_bids",
+        "description": "List Paid Inbox bids (optionally for one recipient), highest first.",
+        "inputSchema": {"type": "object", "properties": {"recipient": {"type": "string"}}},
+    },
 ]
 
 
@@ -207,6 +253,31 @@ class InboxMCPServer:
             if code != 200:
                 return fail({"status": code, **payload})
             return ok(payload)
+        if name == "inbox_get_price_policy":
+            return ok(self.store.get_price_policy(str(args.get("recipient", "operator@acme.mimp"))))
+        if name == "inbox_set_price_policy":
+            kwargs = {k: args[k] for k in ("auction", "slots", "window_seconds", "refund_on_reply") if k in args}
+            code, payload = self.store.set_price_policy(
+                str(args.get("recipient", "operator@acme.mimp")), base_price_sats=int(args.get("base_price_sats", 100)), **kwargs
+            )
+            if code != 200:
+                return fail({"status": code, **payload})
+            return ok(payload)
+        if name == "inbox_place_bid":
+            code, payload = self.store.place_bid(
+                str(args.get("thread_id", "")), str(args.get("sender", "")),
+                str(args.get("recipient", "operator@acme.mimp")), int(args.get("amount_sats", 0)), str(args.get("rail", "ledger")),
+            )
+            if code != 200:
+                return fail({"status": code, **payload})
+            return ok(payload)
+        if name == "inbox_close_auction":
+            code, payload = self.store.close_auction(str(args.get("recipient", "operator@acme.mimp")))
+            if code != 200:
+                return fail({"status": code, **payload})
+            return ok(payload)
+        if name == "inbox_list_bids":
+            return ok({"bids": self.store.list_bids(args.get("recipient") or None)})
         return fail({"error": f"unknown tool: {name}"})
 
 

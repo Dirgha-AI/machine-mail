@@ -12,6 +12,7 @@ from typing import Any
 
 from .avatars import AvatarRegistry
 from .demo import ORG, QUARANTINED, VERIFIED_MACHINE, build_demo_threads
+from .paid import PaidInboxEngine
 from .swarm import run_swarm
 from .taxonomy import fence_external
 from .triage import postage_is_locked, triage_message
@@ -26,6 +27,55 @@ class InboxStore:
         self.threads: list[dict] = threads if threads is not None else build_demo_threads()
         self.events: list[dict[str, Any]] = []
         self.avatars = AvatarRegistry()
+        self.paid = PaidInboxEngine()
+        # Default policy: the operator's inbox accepts paid priority messages.
+        self.paid.set_policy("operator@acme.mimp", base_price_sats=100, auction=True, slots=3)
+
+    # ---- paid inbox -------------------------------------------------------
+    def set_price_policy(self, recipient: str, **kwargs: Any) -> tuple[int, dict[str, Any]]:
+        try:
+            return 200, self.paid.set_policy(recipient, **kwargs)
+        except ValueError as exc:
+            return 400, {"error": str(exc)}
+
+    def get_price_policy(self, recipient: str) -> dict[str, Any]:
+        return self.paid.get_policy(recipient)
+
+    def place_bid(self, thread_id: str, sender: str, recipient: str, amount_sats: int, rail: str = "ledger") -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            thread = next((t for t in self.threads if t["id"] == thread_id), None)
+            if thread is None:
+                return 404, {"error": "thread not found"}
+            try:
+                bid = self.paid.place_bid(thread_id, sender, recipient, int(amount_sats), rail)
+            except (ValueError, KeyError) as exc:
+                return 400, {"error": str(exc)}
+            thread["bid"] = bid
+            if bid.get("state") == "PRIORITY":
+                thread["priority"] = True
+            self._event(thread_id, "bid", f"{sender} bid {amount_sats} sats ({bid.get('state')})")
+            return 200, bid
+
+    def close_auction(self, recipient: str) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            try:
+                res = self.paid.close_auction(recipient)
+            except ValueError as exc:
+                return 400, {"error": str(exc)}
+            for b in res["winners"]:
+                for t in self.threads:
+                    if t["id"] == b["thread_id"]:
+                        t["priority"] = True
+                        t["bid"] = b
+            for b in res["losers"]:
+                for t in self.threads:
+                    if t["id"] == b["thread_id"]:
+                        t["bid"] = b
+            self._event("auction", "auction", f"{recipient}: {len(res['winners'])} winners, {len(res['losers'])} refunded")
+            return 200, res
+
+    def list_bids(self, recipient: str | None = None) -> list[dict[str, Any]]:
+        return self.paid.list_bids(recipient)
 
     # ---- avatars & swarm --------------------------------------------------
     def _list_avatars_locked(self) -> list[dict[str, Any]]:
@@ -145,6 +195,7 @@ class InboxStore:
                 "stats": self._stats(),
                 "threads": [self._thread_summary(t) for t in self.threads],
                 "avatars": self._list_avatars_locked(),
+                "price_policy": self.get_price_policy("operator@acme.mimp"),
             }
 
     def thread(self, thread_id: str) -> dict[str, Any] | None:
@@ -221,6 +272,8 @@ class InboxStore:
             "avg_trust_score": round(sum(scores) / total, 1) if total else 0,
             "events": len(self.events),
             "by_classification": by_class,
+            "priority": sum(1 for t in self.threads if t.get("priority")),
+            "paid_sats": sum(b["amount_sats"] for b in self.paid.list_bids() if b["state"] == "PRIORITY"),
         }
 
     def _thread_summary(self, t: dict[str, Any]) -> dict[str, Any]:
@@ -247,6 +300,8 @@ class InboxStore:
             "starred": bool(t.get("starred")),
             "deleted": bool(t.get("deleted")),
             "archived": bool(t.get("archived")),
+            "priority": bool(t.get("priority")),
+            "bid_amount": (t.get("bid") or {}).get("amount_sats", 0),
             "labels": list(t.get("labels", [])),
             "snippet": (last.get("human_markdown", "") or "")[:90],
         }

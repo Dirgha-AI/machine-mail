@@ -155,6 +155,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--border-strong)
   <aside class="sidebar" id="sidebar">
     <button class="compose" id="btn-compose"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>Compose</button>
     <div class="nav sel" data-f="inbox"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l2.5-7.5A2 2 0 0 1 7.4 4h9.2a2 2 0 0 1 1.9 1.5L21 13"/><path d="M3 13v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4h-5.5a2.5 2.5 0 0 1-5 0H3z"/></svg>Inbox<span class="count" id="n-inbox"></span></div>
+    <div class="nav" data-f="priority"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M7 8l5-5 5 5"/></svg>Priority<span class="count" id="n-priority"></span></div>
     <div class="nav" data-f="starred"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9 6.8 19.6l1-5.8L3.5 9.7l5.9-.9z"/></svg>Starred<span class="count" id="n-starred"></span></div>
     <div class="nav" data-f="needs_review"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"/><path d="M5 4h13l-3 4.5L18 13H5"/></svg>Needs review<span class="count" id="n-review"></span></div>
     <div class="nav" data-f="quarantined"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M12 8v5"/><circle cx="12" cy="16.2" r=".6" fill="currentColor"/></svg>Quarantined<span class="count" id="n-quar"></span></div>
@@ -191,16 +192,18 @@ function inFolder(t){
   if(t.deleted)return false;
   if(FOLDER==='sent')return t.folder==='sent';
   if(FOLDER==='archive')return t.archived;
+  if(FOLDER==='priority')return t.priority;
   if(FOLDER==='starred')return t.starred;
   if(FOLDER==='needs_review')return t.task_state==='input-required';
   if(FOLDER==='quarantined')return t.quarantined||t.trust==='QUARANTINED';
-  return t.folder!=='sent'&&!t.archived;
+  return t.folder!=='sent'&&!t.archived&&!t.priority;
 }
 function visibleThreads(){let ts=STATE.threads.filter(inFolder);if(QUERY){const q=QUERY.toLowerCase();ts=ts.filter(t=>(t.subject+' '+t.from+' '+t.intent+' '+t.snippet).toLowerCase().includes(q))}return ts}
 async function load(){const r=await fetch('/api/state');STATE=await r.json();renderChrome();renderList();if(SEL)openThread(SEL);else{const ts=visibleThreads();if(ts.length)openThread(ts[0].id);else el('pane').innerHTML='<div class="pane-inner"><div class="empty">Nothing here.</div></div>'}}
 function renderChrome(){const s=STATE.stats;const ts=STATE.threads;
  el('c-verified').textContent=s.verified;el('c-quar').textContent=s.quarantined;el('c-slash').textContent=s.sats_slashed;
- el('n-inbox').textContent=ts.filter(t=>!t.deleted&&t.folder!=='sent'&&!t.archived).length;
+ el('n-inbox').textContent=ts.filter(t=>!t.deleted&&t.folder!=='sent'&&!t.archived&&!t.priority).length;
+ el('n-priority').textContent=ts.filter(t=>!t.deleted&&t.priority).length;
  el('n-archive').textContent=ts.filter(t=>!t.deleted&&t.archived).length;
  el('n-starred').textContent=ts.filter(t=>t.starred&&!t.deleted).length;
  el('n-review').textContent=ts.filter(t=>!t.deleted&&t.task_state==='input-required').length;
@@ -208,7 +211,7 @@ function renderChrome(){const s=STATE.stats;const ts=STATE.threads;
  el('n-sent').textContent=ts.filter(t=>t.folder==='sent'&&!t.deleted).length;
  el('n-trash').textContent=ts.filter(t=>t.deleted).length;
  el('avatars').innerHTML=(STATE.avatars||[]).map(a=>`<div class="avrow" title="${esc(a.instructions)}"><span class="avdot"></span><b>${esc(a.name)}</b> · ${esc(a.role)}${a.threads_assigned?`<span class="n">${a.threads_assigned}</span>`:''}</div>`).join('');
- const tabs=[['inbox','Inbox'],['needs_review','Needs review'],['quarantined','Quarantined'],['starred','Starred'],['sent','Sent'],['archive','Archive'],['trash','Trash']];
+ const tabs=[['inbox','Inbox'],['priority','Priority'],['needs_review','Needs review'],['quarantined','Quarantined'],['starred','Starred'],['sent','Sent'],['archive','Archive'],['trash','Trash']];
  el('tabs').innerHTML=tabs.map(([f,l])=>`<span class="tab ${FOLDER===f?'sel':''}" data-f="${f}">${l}</span>`).join('');
  document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{FOLDER=t.dataset.f;syncNav();renderChrome();renderList()});
 }
@@ -257,6 +260,9 @@ async function openThread(id){SEL=id;const r=await fetch('/api/thread/'+encodeUR
  <div class="card"><h3>Triage</h3><div class="msg" style="margin-top:0"><b style="color:var(--text-2)">${esc(tri.classification)}</b> · suggested <b style="color:var(--text-2)">${esc(tri.suggested_action)}</b></div>
   <div style="margin-top:8px">${tri.flags.map(f=>`<span class="flag">${esc(f)}</span>`).join('')}</div>
   <div class="msg">${esc(tri.rationale)}</div></div>
+ <div class="card"><h3>Paid inbox · priority access</h3>
+  <div class="msg" style="margin-top:0">Reserve <b style="color:var(--text-2)">${esc((STATE.price_policy||{}).base_price_sats||0)} sats</b> · ${((STATE.price_policy||{}).auction)?'auction · '+esc((STATE.price_policy||{}).slots)+' slots':'fixed price'} · refund on reply ${((STATE.price_policy||{}).refund_on_reply)?'on':'off'}</div>
+  ${cur.priority?`<div class="msg" style="color:#5ee08a">In priority inbox · ${esc(cur.bid_amount)} sats</div>`:`<div class="actions"><input id="bid-amt" type="number" min="1" value="${esc((STATE.price_policy||{}).base_price_sats||100)}" style="width:110px;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:8px;padding:7px 10px;color:var(--text)"/><button class="primary" id="b-bid">Pay to prioritise</button><button id="b-close-auction">Close auction</button></div>`}</div>
  <div class="card"><h3>Avatars &amp; swarm</h3>
   <div class="actions" style="margin-top:0"><select id="assign-sel">${avatarOptions(t.assignee)}</select>
    <button id="b-assign">Assign</button>
@@ -268,6 +274,8 @@ async function openThread(id){SEL=id;const r=await fetch('/api/thread/'+encodeUR
  el('label-sel').onchange=async()=>{await fetch('/api/label',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:id,label:el('label-sel').value})});toast('Label updated');await load()};
  el('b-star').onclick=async()=>{await fetch('/api/star',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:id,starred:!(cur.starred)})});await load()};
  el('b-trash').onclick=async()=>{await fetch('/api/trash',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:id,deleted:!(cur.deleted)})});toast(cur.deleted?'Restored':'Moved to trash');SEL=null;await load()};
+ el('b-bid')&&(el('b-bid').onclick=async()=>{const r=await fetch('/api/bid',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:id,sender:m.from,recipient:'operator@acme.mimp',amount_sats:parseInt(el('bid-amt').value||'0',10),rail:'ledger'})});const j=await r.json();if(!r.ok){toast('Bid · '+(j.error||'error'));return}toast('Bid '+j.state);await load()});
+ el('b-close-auction')&&(el('b-close-auction').onclick=async()=>{const r=await fetch('/api/auction/close',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recipient:'operator@acme.mimp'})});const j=await r.json();toast('Auction · '+((j.winners||[]).length)+' winners');await load()});
  el('b-assign').onclick=async()=>{const r=await fetch('/api/assign',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:id,avatar_id:el('assign-sel').value})});const j=await r.json();toast(j.ok?'Assigned':'Error');await load()};
  el('b-swarm').onclick=async()=>{const r=await fetch('/api/swarm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:id})});const j=await r.json();el('swarm-out').innerHTML=swarmHtml(j);toast('Swarm: '+j.status)};
  el('b-approve')&&el('b-approve').addEventListener('click',()=>act(id,'approve'));
