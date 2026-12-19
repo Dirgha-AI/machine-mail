@@ -418,6 +418,7 @@ def main() -> None:
     p_serve.add_argument("--imap-port", type=int, default=1143)
     p_serve.add_argument("--http-port", type=int, default=8080)
     p_serve.add_argument("--relay-port", type=int, default=7777)
+    p_serve.add_argument("--relay-db", default=None, help="Optional SQLite path for persistent relay events and deletion tombstones (default in-memory)")
 
     p_join = sub.add_parser("join", help="Redeem a one-time invite URL or token from a headless machine")
     p_join.add_argument("invite", help="Invite URL (http://<host>:8080/join?t=inv_...) or token ID (inv_...)")
@@ -479,7 +480,12 @@ def main() -> None:
         smtp_Host, smtp_p = LoopbackSMTPServer(mesh, args.host, args.smtp_port).start()
         imap_Host, imap_p = LoopbackIMAPServer(mesh, args.host, args.imap_port).start()
         http_Host, http_p = LoopbackJMAPServer(mesh, args.host, args.http_port).start()
-        rel_Host, rel_p = LocalNostrRelayServer(args.host, args.relay_port).start()
+        rel_Host, rel_p = LocalNostrRelayServer(
+            args.host,
+            args.relay_port,
+            db_path=args.relay_db or None,
+            admin_token=os.environ.get("MIMP_RELAY_ADMIN_TOKEN") or None,
+        ).start()
 
         relay_list = [r.strip() for r in args.relays.split(",") if r.strip()]
         if not relay_list:

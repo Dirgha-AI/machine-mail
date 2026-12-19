@@ -1,5 +1,21 @@
 # Changelog — Postboxd (`MIMP`)
 
+## [Unreleased] — 2026-12-19 (relay completeness)
+
+- **Relay completeness (`postboxd/nostr_relay.py`, `postboxd/nostr_ws_client.py`):**
+  - NIP-11 relay information document over HTTP `GET` (`Accept: application/nostr+json`) on the relay port.
+  - NIP-42 `AUTH` challenge + signed `kind: 22242` verification, per-connection auth state, `require_auth` / `auth_required_kinds` gates, and `auth_policy(event, auth_pubkey)` hook.
+  - NIP-45 `COUNT` over TCP and WebSocket; client `count(...)` helpers.
+  - NIP-09 `kind: 5` author-scoped deletion (`e` / `a` tags) with persisted tombstones.
+  - NIP-40 `expiration` tag enforcement on ingest and query with lazy purge.
+  - Live subscriptions after `EOSE` with deduplicated snapshot/live delivery.
+  - NIP-01 kind ranges: replaceable (`0`, `3`, `10000-19999`), addressable (`30000-39999`), ephemeral (`20000-29999`, pushed live but never stored).
+  - NIP-65 `kind: 10002` relay-list parse/build/query helpers and replaceable storage.
+  - Optional NIP-86 management JSON-RPC over HTTP `POST` (token/Basic auth; bans, allows, stats) and optional NIP-77 `NEG-OPEN` hook surface (full negentropy not implemented).
+  - Optional SQLite persistence (`db_path` / `postbox serve --relay-db`) for events, tombstones, and admin entries.
+- **Docs:** `docs/01-PROTOCOL-SPEC-MIMP.md`, `docs/08-NIP-MIMP-SPEC.md`, and new `docs/31-NOSTR-RELAY.md`.
+- **Tests:** `tests/test_nostr_relay_mm2.py` (20 tests covering NIP-11/42/45/09/40/65/86, live subs, kind ranges, persistence).
+
 ## [`v0.5.0`] — 2026-12-19
 
 - Signed-request auth (`inbox/auth.py`, NIP-98-style kind 27235 events, BIP-340, replay cache, roles viewer/approver/admin; enabled by `INBOX_AUTH_KEYS`; webhooks and SSE exempt).

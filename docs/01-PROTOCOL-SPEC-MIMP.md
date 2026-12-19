@@ -173,7 +173,23 @@ MIMP never publishes plaintext headers to relays. Every email is wrapped in thre
 | `1402` | `MIMP_SIGNED_RECEIPT` | Hardware-signed execution receipt / telemetry attestation (the optional peaq adapter may anchor it for Machine Credit Rating). |
 | `13` | `NIP59_SEAL` | Standard NIP-59 sender-signed encrypted seal. |
 | `1059` | `NIP59_GIFT_WRAP` | Standard NIP-59 ephemeral-signed relay transport envelope. |
+| `5` | `NIP09_DELETE` | Author-scoped deletion request for referenced `e` event ids or `a` addressable coordinates. |
+| `10002` | `NIP65_RELAY_LIST` | Replaceable relay list with `r` tags and optional `read` / `write` markers. |
+| `22242` | `NIP42_AUTH` | Ephemeral client-to-relay AUTH event carrying `relay` and `challenge` tags (never stored). |
 | `10050` | `NIP17_DM_RELAYS` | Publishes the device's preferred inbox relays for Nostr clients when the optional `peaq` adapter is not used. |
+
+### 4.1 Relay Kind Ranges (NIP-01)
+
+`postboxd/nostr_relay.py` applies the standard kind ranges:
+
+| Range | Semantics |
+| :--- | :--- |
+| `0`, `3`, `10000-19999` | Replaceable per `(pubkey, kind)`; newest `created_at` wins, lowest id breaks ties. |
+| `20000-29999` | Ephemeral; validated and pushed to live subscribers but never stored. |
+| `30000-39999` | Addressable per `(pubkey, kind, d tag)`; newest `created_at` wins, lowest id breaks ties. |
+| other kinds | Regular; stored by id. |
+
+`kind: 5` delete requests remove same-author `e` targets and `a` coordinates and leave tombstones that reject resurrection. `expiration` tags (NIP-40) reject already-expired events on ingest and purge expired events from queries. See `docs/31-NOSTR-RELAY.md` for relay frames, NIP-11/42/45/65/86 details, and persistence wiring.
 
 ---
 
