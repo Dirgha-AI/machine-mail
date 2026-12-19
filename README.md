@@ -47,6 +47,9 @@ reputation, with Autocrypt interop for legacy mail:
 
 ## Inbox — the agent mail console
 
+![Dirgha Inbox — main view](docs/screenshots/inbox-main.png)
+![Dirgha Inbox — quarantined prompt injection](docs/screenshots/inbox-quarantine.png)
+
 `inbox/` is the console built on top of the engine: a zero-dependency web app
 (`python -m inbox serve`, default http://127.0.0.1:8090/) where a human reviews
 machine mail with trust badges, quarantined display text, capability-gated
