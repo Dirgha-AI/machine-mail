@@ -1,5 +1,15 @@
 # Changelog — Postboxd (`MIMP`)
 
+## [Unreleased] — 2026-12-19 (MM3 identity & discovery)
+
+- NIP-05 resolver (`postboxd/discovery.py`): `name@domain` / `_@domain`, injectable HTTPS fetcher, redirect rejection, lowercase-hex pubkey validation, optional relay hints, TTL cache, typed error taxonomy.
+- `did:web` resolver: `.well-known/did.json` and path/port URL mapping, document `id` binding, `verificationMethod` key extraction (multibase/base58/hex/JWK), TTL cache, honest encoding-only key validation.
+- NIP-19 bech32 (`postboxd/nip19.py`): `npub`/`nsec`/`note`/`nprofile`/`nevent`/`naddr` with spec vectors, TLV validation and rejection cases.
+- Relay-list bridge (`postboxd/relay_list.py`): kind 10051 ↔ NIP-65 kind 10002 parse/build/sign/publish helpers, legacy `relay`/`tcp://` normalisation, outbox/source/mention relay selection.
+- Address book (`postboxd/address_book.py`): SQLite contacts (pubkey/DID, relays, labels, name/NIP-05) with CRUD, validation, duplicate checks and persisted self relays.
+- QR onboarding (`postboxd/onboarding.py`): `mimp://onboard?...` payload encode/parse round-trip and SVG QR rendering; QR encoder extended to versions 1–10 (raises instead of truncating oversized payloads).
+- CLI: `postbox status` (DIDs/npub/relays/contacts/honest limits, human + `--json`) and `postbox onboard` (URI/payload/QR SVG); docs/31 added; 66 new offline tests.
+
 ## [`v0.5.0`] — 2026-12-19
 
 - Signed-request auth (`inbox/auth.py`, NIP-98-style kind 27235 events, BIP-340, replay cache, roles viewer/approver/admin; enabled by `INBOX_AUTH_KEYS`; webhooks and SSE exempt).
