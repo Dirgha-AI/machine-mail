@@ -1,0 +1,31 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
+  "bomFormat": "CycloneDX",
+  "components": [],
+  "metadata": {
+    "component": {
+      "bom-ref": "pkg:pypi/postboxd@0.5.0",
+      "description": "Machine Mail (MIMP): hardware-attested sovereign mail for machines and AI agents, plus Inbox \u2014 the agent mail console",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "name": "postboxd",
+      "purl": "pkg:pypi/postboxd@0.5.0",
+      "type": "application",
+      "version": "0.5.0"
+    },
+    "timestamp": "1980-01-01T00:00:00Z",
+    "tools": [
+      {
+        "name": "make_sbom.py",
+        "vendor": "Dirgha-AI",
+        "version": "1.0"
+      }
+    ]
+  },
+  "serialNumber": "urn:uuid:67dba14d-4ba0-52b4-acf9-b7cb32d71080",
+  "specVersion": "1.5",
+  "version": 1
+}

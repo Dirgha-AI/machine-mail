@@ -15,20 +15,23 @@ Protocol: **MIMP** (Machine Identity Mail Protocol).
 ## Status
 
 Research prototype, not a product. 300+ tests pass on Windows and Linux. Read
-[`SECURITY.md`](SECURITY.md) first: no independent audit yet, and several
-features are framed or modelled rather than fully implemented (`docs/13`).
+[`SECURITY.md`](SECURITY.md) first: no independent audit has been completed
+(see [`docs/32-AUDIT-RFP.md`](docs/32-AUDIT-RFP.md) for the audit scope and
+[`docs/31-THREAT-MODEL.md`](docs/31-THREAT-MODEL.md) for threats and accepted
+risks), and several features are framed or modelled rather than fully
+implemented (`docs/13`).
 
 ## What it does
 
 | Capability | State |
 |---|---|
 | Loopback SMTP :1025, IMAP :1143, JMAP/webmail :8080, MCP stdio | implemented |
-| Hardware-rooted `did:key` identity (secp256k1 + P-256), spec-conformant | implemented |
+| `did:key` identity (secp256k1 + P-256), spec-conformant; hardware-backed on Windows CNG | implemented |
 | NIP-44 v2 encryption (ChaCha20 + padding), official vectors | implemented |
-| NIP-59 sealed envelopes + Double Ratchet for pairwise sessions | implemented |
+| NIP-59-style sealed envelopes (JSON envelope encoding; third-party wire interop pending) + Double Ratchet for pairwise sessions | implemented |
 | Nostr relay (TCP + WebSocket) with id/signature verification | implemented |
 | BLE mesh, LoRa/LXMF, Iroh/Blossom transports | framing models / optional extras |
-| MLS groups (OpenMLS sidecar), Marmot envelopes | sidecar built; group interop evolving |
+| MLS groups (OpenMLS sidecar), Marmot envelopes | sidecar exists; in-process epochs are an HKDF ratchet, not RFC 9420 MLS; group interop evolving |
 | Hardware enclaves | Windows CNG live; Linux/macOS roadmap |
 
 ## The two hard problems
@@ -41,8 +44,9 @@ the transport. Full design and the open-source components to interoperate with:
 [`docs/20-SPAM-AND-DDOS-DEFENSE.md`](docs/20-SPAM-AND-DDOS-DEFENSE.md).
 
 **Verification.** Senders are verified through open, auditable infrastructure:
-hardware `did:key` -> enrolment attestation -> key-transparency log -> UCAN ->
-reputation, with Autocrypt interop for legacy mail:
+`did:key` (hardware-backed only where a live enclave exists) -> enrolment
+attestation (demo CA by default) -> key-transparency log -> UCAN -> reputation,
+with Autocrypt parsing for legacy mail:
 [`docs/21-SENDER-VERIFICATION.md`](docs/21-SENDER-VERIFICATION.md).
 
 ## Inbox — the agent mail console
@@ -54,14 +58,14 @@ reputation, with Autocrypt interop for legacy mail:
 (`python -m inbox serve`, default http://127.0.0.1:8090/) where a human reviews
 machine mail with trust badges, quarantined display text, capability-gated
 typed intents and one-click Approve / Reject / Slash actions. It ships a
-**Gmail-style monochrome UI** (folders, search, labels, stars, archive, trash,
+**monochrome mail UI** (folders, search, labels, stars, archive, trash,
 undo-send, reply threading, attachments, bulk actions, live SSE updates,
-light/dark theme), **SQLite persistence** (`--db inbox.db`), a **22-tool MCP
+light/dark theme), **SQLite persistence** (`--db inbox.db`), a **23-tool MCP
 server** (`python -m inbox mcp`) for agents, **Avatar teammates + bounded swarm
-triage**, a **Paid Inbox** (Earn.com-style priority access with auctions and
-ledger/Cashu/Abundance/Stripe/Razorpay/Lemon Squeezy/Paddle/x402 rails) and an
-**IMAP4rev1 + SMTP gateway** (ports 1143/1025) so K-9 Mail / Thunderbird can
-connect over the LAN.
+triage**, a **Paid Inbox** (priority-access auctions with
+ledger/Cashu/Abundance/fiat-provider/x402 rails) and an
+**IMAP4rev1 + SMTP gateway** (ports 1143/1025; development surface: any
+non-empty login, no TLS) so LAN mail clients can connect on a trusted network.
 Guides: [`docs/24-INBOX.md`](docs/24-INBOX.md) ·
 [`docs/25-INBOX-AGENTS-AVATARS.md`](docs/25-INBOX-AGENTS-AVATARS.md) ·
 [`docs/26-PAID-INBOX.md`](docs/26-PAID-INBOX.md) ·
@@ -92,6 +96,12 @@ Servers bind `127.0.0.1` by default; `--host 0.0.0.0` is for trusted LANs only
 - `docs/21` - sender verification architecture
 - `docs/22` - grant pitches
 - `docs/08` - MIMP wire specification
+- `docs/31` - threat model (assets, trust boundaries, STRIDE, accepted risks)
+- `docs/32` - independent audit RFP template and quote-request placeholders
+- `docs/33` - internal self-audit fix log
+- `docs/34` - reproducible builds and non-determinism notes
+- `docs/claim-evidence-map.tsv` - public claim -> test/code evidence map
+- `SECURITY.md` - security policy and known limitations
 
 ## Licence
 
