@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- DakYak mascot: a yak courier carrying mail. Flat geometric style. -->
+  <circle cx="256" cy="256" r="248" fill="#F4EAD8"/>
+  <circle cx="256" cy="256" r="232" fill="#FBF5EA"/>
+
+  <!-- horns -->
+  <path d="M150 190 C104 176 84 128 96 96 C118 120 136 140 168 150 Z" fill="#E9D8BE" stroke="#3E2A1E" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M362 190 C408 176 428 128 416 96 C394 120 376 140 344 150 Z" fill="#E9D8BE" stroke="#3E2A1E" stroke-width="8" stroke-linejoin="round"/>
+
+  <!-- ears -->
+  <ellipse cx="150" cy="238" rx="34" ry="18" fill="#6B4A33" stroke="#3E2A1E" stroke-width="7" transform="rotate(-18 150 238)"/>
+  <ellipse cx="362" cy="238" rx="34" ry="18" fill="#6B4A33" stroke="#3E2A1E" stroke-width="7" transform="rotate(18 362 238)"/>
+
+  <!-- shaggy head -->
+  <path d="M256 150 C330 150 386 204 386 278 C386 352 330 400 256 400 C182 400 126 352 126 278 C126 204 182 150 256 150 Z" fill="#6B4A33" stroke="#3E2A1E" stroke-width="9"/>
+
+  <!-- shaggy fringe -->
+  <path d="M196 168 l14 -26 12 24 14 -30 12 28 16 -30 12 30 14 -26 12 26" fill="none" stroke="#3E2A1E" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- muzzle -->
+  <ellipse cx="256" cy="330" rx="78" ry="52" fill="#D6B48F" stroke="#3E2A1E" stroke-width="8"/>
+  <ellipse cx="232" cy="322" rx="9" ry="12" fill="#3E2A1E"/>
+  <ellipse cx="280" cy="322" rx="9" ry="12" fill="#3E2A1E"/>
+  <path d="M236 352 q20 16 40 0" fill="none" stroke="#3E2A1E" stroke-width="7" stroke-linecap="round"/>
+
+  <!-- eyes -->
+  <circle cx="206" cy="262" r="14" fill="#2B1D14"/>
+  <circle cx="306" cy="262" r="14" fill="#2B1D14"/>
+  <circle cx="211" cy="257" r="5" fill="#FFF7EA"/>
+  <circle cx="311" cy="257" r="5" fill="#FFF7EA"/>
+
+  <!-- postbox carrying an envelope, strapped on -->
+  <g transform="translate(0 0)">
+    <rect x="200" y="60" width="112" height="66" rx="10" fill="#C0392B" stroke="#3E2A1E" stroke-width="8"/>
+    <rect x="212" y="78" width="88" height="38" rx="4" fill="#FFF7EA" stroke="#3E2A1E" stroke-width="6"/>
+    <path d="M216 84 L256 110 L296 84" fill="none" stroke="#3E2A1E" stroke-width="6" stroke-linejoin="round"/>
+    <path d="M226 126 C214 148 196 158 176 166" fill="none" stroke="#3E2A1E" stroke-width="8" stroke-linecap="round"/>
+    <path d="M286 126 C298 148 316 158 336 166" fill="none" stroke="#3E2A1E" stroke-width="8" stroke-linecap="round"/>
+  </g>
+</svg>

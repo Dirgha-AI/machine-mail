@@ -1,0 +1,102 @@
+# Changelog — Postboxd (`MIMP`)
+
+## [`v0.2.0`] — 2026-12-19 (pre-audit research release)
+
+First public-ready release: aggregates the entries below (security hardening,
+NIP-44 v2 conformance, spec-conformant `did:key`, canonical NIP-01 ids,
+Double Ratchet, refundable postage bonds, Abundance HODL wiring, UCAN
+signature verification, MIME interop, transport abstraction, cross-platform
+P-256 signer) plus the claims/naming cleanup. Not audited; see `SECURITY.md`.
+The previous `v1.0.0` label was a prototype milestone and is intentionally
+re-numbered to `0.x` until an external review.
+
+All notable architectural, cryptographic, protocol, and commercial clearinghouse milestones in `D:\Projects\Public\Machine-Mail` are tracked in this file.
+
+---
+
+## [Unreleased] — 2026-12-19 (naming & claims cleanup)
+
+### Changed (documentation and UI text only — no behavioural change)
+- **Group construction named accurately:** the group ratchet is `GroupEpochRatchet` — an HKDF/SHA-256 epoch-key ratchet modelled on MLS semantics, **not RFC 9420 MLS**. Public class/table names such as `MLSTeamInbox` are retained for API stability, and legacy wire labels (`MLS_PRIVATE_MESSAGE`, `MLS_BROADCAST_DELIVERED`) are unchanged for compatibility. Remaining "MLS" mentions in docs are either clearly labelled interoperability/roadmap references (Marmot, OpenMLS, RFC 9420) or removed.
+- **Identity and economics spec:** `docs/01-PROTOCOL-SPEC-MIMP.md` now specifies W3C `did:key` + hardware P-256 as the primary identity and a token-free economics model (PoW / Cashu postage); `peaq` / Machine RWA is documented as an OPTIONAL adapter, not a core dependency.
+- **Transport claims labelled:** README and docs now state that BLE/LoRa are Python framing models (no radio drivers) and `iroh://` points at a local content-addressed store (Iroh streams are roadmap), pointing to `docs/13-LANDSCAPE-AUDIT.md` and `docs/14-SWOT-AND-EXPLAINER.md`.
+- **Code docstrings/UI text:** `teams.py`, `crypto_hal.py`, `web_console.py`, `qr_onboarding.py`, `nostr_relay.py`, and `cli.py` no longer call this project's construction "MLS". Full suite (129 tests) stays green.
+
+---
+
+## [Unreleased] — 2026-12-19 (pre-publication hardening)
+
+### Security fixes
+- **Loopback-by-default CLI:** `postbox serve` previously bound the JMAP/webmail server to `0.0.0.0` while SMTP/IMAP/relay were loopback-only. All servers now bind `--host` (default `127.0.0.1`); non-loopback binds print a warning.
+- **TLS verification on by default:** `LNDRestHodlAdapter` used an unverified SSL context for all HTTPS calls. Verification is now the default; `POSTBOX_ALLOW_INSECURE_TLS=1` or `verify_tls=False` opts out explicitly for local dev.
+- **Demo factory CA labelled:** the built-in factory-CA root secret now reports `FACTORY_CA_IS_DEMO` and can be replaced via `MIMP_FACTORY_CA_SECRET_HEX`. See `SECURITY.md`.
+
+### Added
+- Dual licence files (`LICENSE-MIT`, `LICENSE-APACHE`), `SECURITY.md`, `CONTRIBUTING.md`, GitHub Actions test workflow (Python 3.11–3.13), and regression tests in `tests/test_security_defaults.py` (suite now 43 tests).
+- **Spec-conformant `did:key`:** replaced the home-grown `did:key:z6Mk<hex-truncated>` format with real w3c-ccg encoding (multicodec varint + compressed pubkey + base58btc) for secp256k1 (`zQ3sh…`, `0xe7`) and P-256 (`zDn…`, `0x1200`), verified against the generator-point test vector (`tests/test_did_key.py`). `HardwareEnclaveHAL` now also exposes `p256_did_key`. Pre-release breaking change: previously persisted demo state under old-style DIDs must be re-provisioned.
+- Commercial/DePIN reference engines are now lazy package exports; `import postboxd` no longer pulls `commercial_cloud`/`machine_economy_depin`.
+- README rewritten to distinguish implemented / modelled / roadmap functionality.
+
+---
+
+## [`v1.0.0`] — 2026-11-09 (Mature Product Release — **29/29 End-to-End Integration Tests Passing**)
+
+### Added
+- **Opt-In Zero-Trust & Machine Privacy Profiles (`postboxd/crypto_hal.py`, `postboxd/teams.py`, `POST /api/v1/privacy/configure`):**
+  - Supports three selectable machine privacy modes: `PUBLIC_VERIFIED`, `STEALTH_BLINDED`, and `AIRGAPPED_ZERO_TRUST`.
+  - **Unlinkable `ZK-BLINDED:<HW>` Hardware Enclave Class Attestation:** Derives a one-time blinded P-256 scalar per message proving genuine hardware enclave origin (`TPM2.0`, `ATECC608B`, `StrongBox`) without exposing the machine's static public key or factory serial number.
+  - **Ratcheted Blinded Queue Routing (`["q", <blinded_tag>]`) & Fixed Power-of-Two Bucket Padding (`4096 B`):** Prevents untrusted relays from correlating recipient inboxes or inferring command types from ciphertext size.
+  - **Strict Zero-Trust UCAN Gate (`zero_trust_strict_ucan=True`):** Drops 100% of cold-contact mail at Stage 2 unless the sender holds a cryptographically signed `UCAN` capability.
+- **Live `BuckyDaemonHttpClient` Bridge to `Dirgha-AI/abundance-protocol` (`postboxd/abundance_escrow.py`):**
+  - Connects `postboxd` directly to `@dirgha/abundance-protocol`'s `BuckyDaemon` Hono HTTP server (`POST /api/tasks`, `GET /api/nodes`, `POST /api/governance`, `GET /api/health`).
+- **Drop-In `AgentMail` / `Resend` Killer SDK (`postboxd/agentmail_sdk.py`):**
+  - `AgentMailClient` (`inboxes.create`, `inboxes.list`, `messages.send`, `messages.reply`, `messages.search`, `threads.get`, `threads.list`, `webhooks.register`) providing 1-line migration from centralized cloud agent-email wrappers at `$0` marginal M2M cost.
+  - **`WebhookRegistry`:** Real-time HTTP `POST` webhook push signed by the recipient node's `NIST P-256` Hardware Enclave (`X-MIMP-Webhook-P256-Sig`).
+  - **`AttachmentStructuredExtractor`:** Deterministic, zero-LLM-token sandboxed parser converting CSV tables, SARIF 2.1.0 security reports, JSON payloads, and key-value telemetry into compact Markdown tables + JSON inside the `QUARANTINED_DISPLAY_ONLY` plane (~80% token savings).
+  - **Cryptographic Agent Identity Cards (`GET /.well-known/mimp-agent.json`):** Publishes device `did:key`, `NIST P-256` X.509 silicon certificate, public `*.mimp.to` alias, supported intents, satoshi task pricing, and live `TrustGrid` safety score.
+- **SQLite `FTS5` Full-Text & Ranked Semantic Thread Search (`postboxd/storage.py`):**
+  - Added automatic `messages_fts` `FTS5` virtual table indexing and `search_messages(query, box, limit)` exposed via `GET /api/v1/search`, the Webmail UI search bar, and MCP tool `postbox_search_messages`.
+- **Bitchat v2.0 Bluetooth Low Energy (`BLE`) 7-Hop Mesh & Courier Bridge (`postboxd/bitchat_ble_bridge.py`):**
+  - `<= 500-byte` BLE GATT MTU fragmentation & reassembly with a 94-byte binary header (`MAGIC="BC" || VER=2 || TTL<=7 || FRAG_IDX || FRAG_TOTAL || PKT_ID[8B] || DEST_ID[8B] || SRC_ID[8B] || P256_SIG[64B]`).
+  - 2048-bit 3-hash Bloom filter gossip deduplication and 7-hop controlled proximity flooding.
+  - **Spray-and-Wait Opportunistic Courier Spool (`copy_budget=3`):** Caches fragments when a destination machine is out of radio range and flushes automatically upon Bluetooth proximity encounter (`POST /api/v1/bitchat/courier_sync`).
+- **Public `TrustGrid` Safety Score, Gmail `RETVec` & Proton `PrivacyShield` (`postboxd/reputation_ledger.py`):**
+  - `GmailSecurityGuard`: Detects and strips invisible Unicode tag smuggling (`U+200B..U+200F`, `U+202A..U+202E`, `U+E0000..U+E007F`), Cyrillic/Greek homoglyph spoofing, and clusters bulk campaigns via 64-bit locality-sensitive `SimHash` (Hamming distance $\le 6$).
+  - `ProtonPrivacyShield` & `KeyTransparencyDirectory`: Strips 1x1 spy pixels and URL tracking parameters (`utm_*`, `fbclid`, `gclid`), manages burnable stealth aliases (`alias-xxxx@<org>.mimp`), and maintains an append-only Key Transparency (`KT`) Merkle directory.
+  - `PublicTrustGridLedger`: Instant baseline silicon score (`600` for hardware-attested vs. `350` for unattested), 7-category semantic + programmatic classification, and signed `kind: 1984` Cryptographic Slash Attestations.
+- **For-Profit Commercial Clearinghouse & OEM Root CA Reference Engine (`postboxd/commercial_cloud.py`):**
+  - `CommercialTrustGridCloud`: Instant zero-DNS `<handle>.<org>@mimp.to` public bridge alias allocation, OEM `PLATINUM_SILICON` factory X.509 enrollment (`850/1000` score), enterprise USD-to-Cashu `NUT-07` postage minting, **85% Victim / 15% Clearinghouse** spam-slash settlement, and signed **EU-CRA / SOC2** WORM compliance bundle export (`POST /api/v1/commercial/compliance_bundle`).
+- **Master Roadmap & Hardware Scaling Architecture (`docs/10-HARDWARE-SCALING-AND-LOCAL-LLM-ARCHITECTURE.md`, `docs/11-MASTER-ROADMAP-COMMERCIAL-AND-AGENTMAIL-STRATEGY.md`):**
+  - Separated internal confidential IP/patent filings (`internal_ip/`, git-ignored) from public developer and grant documentation (`docs/`).
+
+---
+
+## [`v0.9.0`] — 2026-11-08 (Local Small-LLM Split-Plane Router & Blossom / Cashu Mint Adapters — **22/22 Tests**)
+
+### Added
+- **`LocalLLMAgentBridge` (`postboxd/local_llm_agent.py`):**
+  - Automatic RAM-aware model selection (`recommend_local_model_for_ram`) across 10 ultra-small 2026 agentic models (`FunctionGemma-270M`, `LFM2-350M`, `SmolLM2-360M`, `Hammer2.1-0.5B`, `Qwen3-0.6B`, `Granite-3.1-MoE-1B`, `Gemma3-1B`, `Qwen3-1.7B`, `Phi-4-mini-3.8B`, `Qwen3-4B`).
+  - Strict separation between zero-token `PROGRAMMATIC_DETERMINISTIC` emails and `AGENTIC_LOCAL_LLM` proposals clamped by `PhysicsClamp` prior to enclave signing.
+- **Blossom HTTP (`BUD-01`) Server/Client & Cashu `NUT-07` HTTP Mint Adapter (`postboxd/storage.py`, `postboxd/firewall.py`):**
+  - Out-of-band encrypted blob upload (`PUT /upload`) and verified remote pull (`GET /blossom/<hash>`).
+  - Live Cashu Mint state verification (`POST /v1/checkstate`).
+
+---
+
+## [`v0.8.0`] — 2026-11-07 (Production Daemon, `Abundance` HODL Escrow & Zero-Shared-Memory Sync — **20/20 Tests**)
+
+### Added
+- **`AbundanceEscrowEngine` (`postboxd/abundance_escrow.py`):**
+  - Native `@dirgha/abundance-protocol` Bitcoin Lightning HODL Invoice escrow (`payment_hash = SHA256(preimage)`) + LND REST v2 adapter (`/v2/invoices/hodl`, `/v2/invoices/settle`) settling **70% Worker / 20% Protocol / 10% Treasury** upon dual-curve (`P-256` + `BIP-340`) `kind: 1402` execution receipts.
+- **Real Mathematical `secp256k1` (`BIP-340` Schnorr + ECDH) & `NIST P-256` (`postboxd/crypto_hal.py`, `postboxd/win_tpm_enclave.py`):**
+  - Pure-Python Jacobian curve arithmetic + live Windows CNG (`bcrypt.dll`) hardware P-256 signing.
+- **Zero-Shared-Memory Nostr Relay Sync (`postboxd/nostr_relay.py`, `postboxd/nostr_ws_client.py`):**
+  - Dual TCP + RFC 6455 WebSocket NIP-01 relay (`:7777`), background `RelaySyncDaemon`, and cross-machine `blob_payload` attachment replication.
+- **Bidirectional Legacy SMTP Gateway (`postboxd/legacy_smtp_gateway.py`), QR Invite Onboarding (`postboxd/qr_onboarding.py`), and Reticulum/LXMF 98B LoRa Bridge (`postboxd/lora_lxmf_bridge.py`).**
+
+---
+
+## [`v0.1.0`] — 2026-11-05 (Initial Protocol Core & Loopback Bridges — **5/5 Full-Stack Tests**)
+
+### Added
+- Core `NIP-MIMP` event kinds (`1401`, `1402`, `1403`, `10051`), `CaMeLFirewall`, `PhysicsClamp`, `UCANEngine`, `PowStampEngine`, `CashuPostageEngine`, `ServerlessOrgMesh` (`BROADCAST`, `ANYCAST_QUEUE`, `QUORUM_GATE`, `ESCORT_AUDIT`), and local `127.0.0.1` `SMTP`, `IMAP4rev1`, `JMAP`, and `MCP` bridges.

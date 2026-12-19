@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+*.db
+*.sqlite3
+.postboxd_data/
+internal_ip/
+rust/*/target/

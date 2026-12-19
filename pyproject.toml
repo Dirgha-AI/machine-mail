@@ -1,0 +1,64 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "postboxd"
+version = "0.2.0"
+description = "Hardware-Rooted Loopback Email, Multi-Machine Team Daemon, Bitchat BLE/LoRa Mesh & TrustGrid Safety Engine"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT OR Apache-2.0"}
+authors = [
+  {name = "Salik Shah"}
+]
+keywords = [
+  "agent",
+  "email",
+  "imap",
+  "jmap",
+  "machine-identity",
+  "mcp",
+  "mesh",
+  "nostr",
+  "postbox",
+  "smtp",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: System Administrators",
+  "License :: OSI Approved :: MIT License",
+  "License :: OSI Approved :: Apache Software License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Communications :: Email",
+  "Topic :: Security :: Cryptography",
+  "Topic :: System :: Networking",
+]
+# Core stays zero-dependency: everything in postboxd imports from the stdlib.
+dependencies = []
+
+[project.optional-dependencies]
+# Optional adapters only, lazily imported (never at module load). Groups mirror
+# the optional-extras ADR in docs/17 (in progress); see docs/18-PACKAGING-AND-CI.md.
+crypto = ["cryptography>=42"]
+pgp = ["PGPy>=0.6"]
+iroh = ["iroh>=0.1"]
+serial = ["pyserial>=3.5"]
+
+[project.urls]
+Homepage = "https://github.com/Dirgha-AI/machine-mail"
+Repository = "https://github.com/Dirgha-AI/machine-mail"
+Issues = "https://github.com/Dirgha-AI/machine-mail/issues"
+
+[project.scripts]
+postbox = "postboxd.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["postboxd*"]

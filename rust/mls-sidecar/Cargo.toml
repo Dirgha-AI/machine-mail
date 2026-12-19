@@ -1,0 +1,19 @@
+[package]
+name = "mls-sidecar"
+version = "0.1.0"
+edition = "2021"
+description = "OpenMLS (RFC 9420) JSON-lines sidecar for Machine Mail"
+license = "MIT OR Apache-2.0"
+
+[[bin]]
+name = "mls-sidecar"
+path = "src/main.rs"
+
+[dependencies]
+# OpenMLS is the engine of record (docs/13-LANDSCAPE-AUDIT.md). It stays in
+# this separate process: the Python daemon never links MLS code.
+openmls = "0.9.2"
+openmls_basic_credential = "0.6.0"
+openmls_rust_crypto = "0.6.0"
+serde_json = "1"
+base64 = "0.23"
