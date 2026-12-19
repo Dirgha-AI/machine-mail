@@ -7,6 +7,7 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from .store import InboxStore
+from .taxonomy import taxonomy
 from .ui import WEB_UI
 
 MAX_BODY = 64 * 1024
@@ -50,6 +51,18 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/state":
             self._json(200, store.state())
             return
+        if path == "/api/taxonomy":
+            self._json(200, taxonomy())
+            return
+        if path == "/api/avatars":
+            self._json(200, {"avatars": store.list_avatars()})
+            return
+        if path == "/api/search":
+            from urllib.parse import parse_qs
+
+            q = (parse_qs(urlparse(self.path).query).get("q") or [""])[0]
+            self._json(200, {"threads": store.search(q)})
+            return
         if path.startswith("/api/thread/"):
             tid = unquote(path[len("/api/thread/"):])
             t = store.thread(tid)
@@ -76,6 +89,36 @@ class _Handler(BaseHTTPRequestHandler):
 
         if path == "/api/action":
             code, payload = store.apply_action(str(body.get("thread_id", "")), str(body.get("action", "")))
+            self._json(code, payload)
+            return
+        if path == "/api/assign":
+            code, payload = store.assign_avatar(str(body.get("thread_id", "")), str(body.get("avatar_id", "")))
+            self._json(code, payload)
+            return
+        if path == "/api/swarm":
+            code, payload = store.run_swarm(str(body.get("thread_id", "")), int(body.get("max_legs", 3)))
+            self._json(code, payload)
+            return
+        if path == "/api/compose":
+            code, payload = store.compose(
+                str(body.get("from", "")), str(body.get("to", "")), str(body.get("subject", "")), str(body.get("body", ""))
+            )
+            self._json(code, payload)
+            return
+        if path == "/api/star":
+            code, payload = store.set_star(str(body.get("thread_id", "")), bool(body.get("starred", True)))
+            self._json(code, payload)
+            return
+        if path == "/api/trash":
+            code, payload = store.set_deleted(str(body.get("thread_id", "")), bool(body.get("deleted", True)))
+            self._json(code, payload)
+            return
+        if path == "/api/archive":
+            code, payload = store.set_archived(str(body.get("thread_id", "")), bool(body.get("archived", True)))
+            self._json(code, payload)
+            return
+        if path == "/api/label":
+            code, payload = store.set_label(str(body.get("thread_id", "")), str(body.get("label", "")))
             self._json(code, payload)
             return
         if path == "/api/reset":

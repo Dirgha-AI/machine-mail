@@ -1,0 +1,232 @@
+"""MCP (Model Context Protocol) stdio server for Inbox.
+
+Agents and humans share one inbox: this exposes the same store the web console
+uses, over JSON-RPC 2.0 on stdin/stdout. Tool taxonomy is modelled on the
+open-source agent-mail landscape (OpenAgentEmail's mail/task/approval split).
+
+Run:  python -m inbox mcp
+"""
+from __future__ import annotations
+
+import json
+import sys
+from typing import Any
+
+from .store import InboxStore
+from .taxonomy import taxonomy
+from .triage import triage_thread
+
+SERVER_INFO = {"name": "inbox", "version": "0.1.0"}
+PROTOCOL_VERSION = "2025-06-18"
+
+TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "inbox_list_threads",
+        "description": "List inbox threads. filter: all | needs_review | quarantined | verified.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "filter": {"type": "string", "enum": ["all", "needs_review", "quarantined", "verified"], "default": "all"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
+            },
+        },
+    },
+    {
+        "name": "inbox_get_thread",
+        "description": "Read one thread: messages, trust verdict, triage and fenced untrusted text.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"thread_id": {"type": "string"}},
+            "required": ["thread_id"],
+        },
+    },
+    {
+        "name": "inbox_triage_thread",
+        "description": "Classify a thread deterministically (PROGRAMMATIC_DETERMINISTIC | AGENTIC_LOCAL_LLM | QUARANTINED) with flags and rationale.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"thread_id": {"type": "string"}},
+            "required": ["thread_id"],
+        },
+    },
+    {
+        "name": "inbox_act",
+        "description": "Apply an action to a thread: approve | reject | slash | refund. Approve is gated (403 unless verified, not quarantined, capability matches).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "thread_id": {"type": "string"},
+                "action": {"type": "string", "enum": ["approve", "reject", "slash", "refund"]},
+            },
+            "required": ["thread_id", "action"],
+        },
+    },
+    {
+        "name": "inbox_search",
+        "description": "Search threads by subject, sender, intent or display text.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "inbox_stats",
+        "description": "Inbox counters: threads, verified, quarantined, sats refunded/slashed, average trust.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "inbox_taxonomy",
+        "description": "The shared vocabulary: trust levels, classifications, flags, actions, task states.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "inbox_list_avatars",
+        "description": "List the Avatar teammates (id, name, role, status, threads assigned).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "inbox_assign_avatar",
+        "description": "Assign a thread to an Avatar (or pass an empty avatar_id to unassign).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"thread_id": {"type": "string"}, "avatar_id": {"type": "string"}},
+            "required": ["thread_id"],
+        },
+    },
+    {
+        "name": "inbox_run_swarm",
+        "description": "Run a bounded Avatar swarm triage over a thread: independent legs propose a verdict, a host-side evaluator scores them, best is promoted. Proposes only; never executes.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "thread_id": {"type": "string"},
+                "max_legs": {"type": "integer", "minimum": 1, "maximum": 4, "default": 3},
+            },
+            "required": ["thread_id"],
+        },
+    },
+]
+
+
+class InboxMCPServer:
+    """Stateless JSON-RPC dispatcher over an InboxStore."""
+
+    def __init__(self, store: InboxStore | None = None) -> None:
+        self.store = store or InboxStore()
+
+    # ---- helpers ---------------------------------------------------------
+    @staticmethod
+    def _text_result(payload: Any, is_error: bool = False) -> dict[str, Any]:
+        return {
+            "content": [{"type": "text", "text": json.dumps(payload, indent=2, sort_keys=True)}],
+            "isError": is_error,
+        }
+
+    def _filter_threads(self, flt: str, limit: int) -> list[dict[str, Any]]:
+        threads = self.store.state()["threads"]
+        if flt == "quarantined":
+            threads = [t for t in threads if t["quarantined"] or t["trust"] == "QUARANTINED"]
+        elif flt == "verified":
+            threads = [t for t in threads if t["trust"] == "VERIFIED_MACHINE"]
+        elif flt == "needs_review":
+            threads = [t for t in threads if t["task_state"] in ("input-required", "submitted")]
+        return threads[: max(1, min(int(limit), 200))]
+
+    # ---- JSON-RPC --------------------------------------------------------
+    def handle(self, request: dict[str, Any]) -> dict[str, Any] | None:
+        """Handle one JSON-RPC request; returns a response dict (or None for notifications)."""
+        method = request.get("method", "")
+        req_id = request.get("id")
+        params = request.get("params") or {}
+
+        def ok(result: Any) -> dict[str, Any]:
+            return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+        def err(code: int, message: str) -> dict[str, Any]:
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+        if method == "notifications/initialized":
+            return None
+        if method == "initialize":
+            return ok({
+                "protocolVersion": params.get("protocolVersion") or PROTOCOL_VERSION,
+                "capabilities": {"tools": {}, "resources": {}},
+                "serverInfo": SERVER_INFO,
+            })
+        if method == "ping":
+            return ok({})
+        if method == "tools/list":
+            return ok({"tools": TOOLS})
+        if method == "resources/list":
+            return ok({"resources": [{"uri": "inbox://taxonomy", "name": "Inbox taxonomy", "mimeType": "application/json"}]})
+        if method == "resources/read":
+            if params.get("uri") != "inbox://taxonomy":
+                return err(-32602, f"unknown resource: {params.get('uri')}")
+            return ok({"contents": [{"uri": "inbox://taxonomy", "mimeType": "application/json", "text": json.dumps(taxonomy(), indent=2)}]})
+        if method == "tools/call":
+            return self._call_tool(req_id, str(params.get("name", "")), params.get("arguments") or {})
+        return err(-32601, f"method not found: {method}")
+
+    def _call_tool(self, req_id: Any, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        def ok(payload: Any) -> dict[str, Any]:
+            return {"jsonrpc": "2.0", "id": req_id, "result": self._text_result(payload)}
+
+        def fail(payload: Any) -> dict[str, Any]:
+            return {"jsonrpc": "2.0", "id": req_id, "result": self._text_result(payload, is_error=True)}
+
+        if name == "inbox_list_threads":
+            return ok({"threads": self._filter_threads(str(args.get("filter", "all")), int(args.get("limit", 50)))})
+        if name == "inbox_stats":
+            return ok(self.store.state()["stats"])
+        if name == "inbox_taxonomy":
+            return ok(taxonomy())
+        if name == "inbox_search":
+            return ok({"threads": self.store.search(str(args.get("query", "")))})
+        if name in ("inbox_get_thread", "inbox_triage_thread"):
+            t = self.store.thread(str(args.get("thread_id", "")))
+            if t is None:
+                return fail({"error": "thread not found"})
+            if name == "inbox_triage_thread":
+                return ok(t["triage"])
+            return ok(t)
+        if name == "inbox_act":
+            code, payload = self.store.apply_action(str(args.get("thread_id", "")), str(args.get("action", "")))
+            if code != 200:
+                return fail({"status": code, **payload})
+            return ok(payload)
+        if name == "inbox_list_avatars":
+            return ok({"avatars": self.store.list_avatars()})
+        if name == "inbox_assign_avatar":
+            code, payload = self.store.assign_avatar(str(args.get("thread_id", "")), str(args.get("avatar_id", "")))
+            if code != 200:
+                return fail({"status": code, **payload})
+            return ok(payload)
+        if name == "inbox_run_swarm":
+            code, payload = self.store.run_swarm(str(args.get("thread_id", "")), int(args.get("max_legs", 3)))
+            if code != 200:
+                return fail({"status": code, **payload})
+            return ok(payload)
+        return fail({"error": f"unknown tool: {name}"})
+
+
+def serve_stdio(store: InboxStore | None = None) -> None:
+    server = InboxMCPServer(store)
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            request = json.loads(line)
+        except json.JSONDecodeError:
+            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}) + "\n")
+            sys.stdout.flush()
+            continue
+        response = server.handle(request)
+        if response is not None:
+            sys.stdout.write(json.dumps(response) + "\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    serve_stdio()

@@ -1,4 +1,4 @@
-# Machine Mail (`postboxd` / MIMP)
+# Dirgha Mail — Machine Mail (`postboxd` / MIMP) + Dirgha Inbox
 
 **Author:** Salik Shah · **Licence:** MIT OR Apache-2.0 · **Status:** pre-audit research release (see below)
 
@@ -50,8 +50,11 @@ reputation, with Autocrypt interop for legacy mail:
 `inbox/` is the console built on top of the engine: a zero-dependency web app
 (`python -m inbox serve`, default http://127.0.0.1:8090/) where a human reviews
 machine mail with trust badges, quarantined display text, capability-gated
-typed intents and one-click Approve / Reject / Slash actions. Full guide:
-[`docs/24-INBOX.md`](docs/24-INBOX.md).
+typed intents and one-click Approve / Reject / Slash actions. Agents use the
+same inbox through the MCP server (`python -m inbox mcp`): list, triage, act,
+search, taxonomy, Avatar assignment and bounded **Avatar swarm triage**.
+Full guide: [`docs/24-INBOX.md`](docs/24-INBOX.md) ·
+[`docs/25-INBOX-AGENTS-AVATARS.md`](docs/25-INBOX-AGENTS-AVATARS.md).
 
 ## Quickstart
 

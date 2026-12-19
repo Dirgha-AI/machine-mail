@@ -12,9 +12,14 @@ def main() -> None:
     p_serve = sub.add_parser("serve", help="Run the Inbox web console")
     p_serve.add_argument("--host", default="127.0.0.1")
     p_serve.add_argument("--port", type=int, default=8090)
+    sub.add_parser("mcp", help="Run the Inbox MCP server over stdio")
     args = parser.parse_args()
     if args.cmd in (None, "serve"):
         serve(args.host, args.port)
+    elif args.cmd == "mcp":
+        from .mcp import serve_stdio
+
+        serve_stdio()
     else:
         parser.print_help()
 

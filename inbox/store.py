@@ -6,11 +6,14 @@ message is not quarantined. Untrusted prose can never unlock an action.
 """
 from __future__ import annotations
 
+import secrets
 import threading
 from typing import Any
 
+from .avatars import AvatarRegistry
 from .demo import ORG, QUARANTINED, VERIFIED_MACHINE, build_demo_threads
-from .triage import QUARANTINED as TRIAGE_QUARANTINED
+from .swarm import run_swarm
+from .taxonomy import fence_external
 from .triage import postage_is_locked, triage_message
 
 ALLOWED_ACTIONS = {"approve", "reject", "refund", "slash"}
@@ -22,6 +25,117 @@ class InboxStore:
         self.org = org
         self.threads: list[dict] = threads if threads is not None else build_demo_threads()
         self.events: list[dict[str, Any]] = []
+        self.avatars = AvatarRegistry()
+
+    # ---- avatars & swarm --------------------------------------------------
+    def _list_avatars_locked(self) -> list[dict[str, Any]]:
+        """Caller already holds self._lock (keeps state() deadlock-free)."""
+        assigned: dict[str, int] = {}
+        for t in self.threads:
+            aid = t.get("assignee")
+            if aid:
+                assigned[aid] = assigned.get(aid, 0) + 1
+        out = []
+        for av in self.avatars.all():
+            d = av.to_dict()
+            d["threads_assigned"] = assigned.get(av.id, 0)
+            out.append(d)
+        return out
+
+    def list_avatars(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return self._list_avatars_locked()
+
+    def assign_avatar(self, thread_id: str, avatar_id: str) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            thread = next((t for t in self.threads if t["id"] == thread_id), None)
+            if thread is None:
+                return 404, {"error": "thread not found"}
+            if avatar_id and self.avatars.get(avatar_id) is None:
+                return 404, {"error": f"unknown avatar: {avatar_id}"}
+            thread["assignee"] = avatar_id or None
+            self._event(thread_id, "assign", f"assigned to {avatar_id or 'nobody'}")
+            return 200, {"ok": True, "assignee": thread.get("assignee")}
+
+    def run_swarm(self, thread_id: str, max_legs: int = 3) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            thread = next((t for t in self.threads if t["id"] == thread_id), None)
+            if thread is None:
+                return 404, {"error": "thread not found"}
+            result = run_swarm(thread["messages"][-1], self.avatars.all(), max_legs=max_legs)
+            thread["swarm"] = result
+            best = result.get("best") or {}
+            self._event(thread_id, "swarm", f"best leg {best.get('leg')} ({best.get('avatar_name')}) scored {best.get('score')}")
+            return 200, result
+
+    # ---- Gmail-like actions: compose, star, trash -------------------------
+    def compose(self, from_addr: str, to_addr: str, subject: str, body: str) -> tuple[int, dict[str, Any]]:
+        subject = (subject or "").strip()
+        to_addr = (to_addr or "").strip()
+        if not to_addr or not subject:
+            return 400, {"error": "to and subject are required"}
+        with self._lock:
+            n = len([t for t in self.threads if t["id"].startswith("th-c")]) + 1
+            tid = f"th-c{n:03d}"
+            mid = f"m-c{n:03d}"
+            msg = {
+                "id": mid,
+                "from": from_addr or f"operator@{self.org}",
+                "from_did": "did:key:zQ3shOperator",
+                "trust": VERIFIED_MACHINE,
+                "trust_score": 900,
+                "intent": "mail.compose.v1",
+                "human_markdown": body or "",
+                "typed_intent": {"command": "mail.compose.v1", "args": {"to": to_addr}},
+                "postage": None,
+                "capability": "mail.compose.v1",
+                "created_at": int(__import__("time").time()),
+            }
+            thread = {
+                "id": tid, "subject": subject, "from": msg["from"], "from_did": msg["from_did"],
+                "trust": VERIFIED_MACHINE, "trust_score": 900, "created_at": msg["created_at"],
+                "folder": "sent", "messages": [msg],
+            }
+            self.threads.insert(0, thread)
+            self._event(tid, "compose", f"new message to {to_addr}")
+            return 200, {"ok": True, "thread": self._thread_summary(thread)}
+
+    def set_star(self, thread_id: str, starred: bool) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            thread = next((t for t in self.threads if t["id"] == thread_id), None)
+            if thread is None:
+                return 404, {"error": "thread not found"}
+            thread["starred"] = bool(starred)
+            return 200, {"ok": True, "starred": thread["starred"]}
+
+    def set_deleted(self, thread_id: str, deleted: bool) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            thread = next((t for t in self.threads if t["id"] == thread_id), None)
+            if thread is None:
+                return 404, {"error": "thread not found"}
+            thread["deleted"] = bool(deleted)
+            self._event(thread_id, "trash" if deleted else "restore", "moved to trash" if deleted else "restored")
+            return 200, {"ok": True, "deleted": thread["deleted"]}
+
+    def set_archived(self, thread_id: str, archived: bool) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            thread = next((t for t in self.threads if t["id"] == thread_id), None)
+            if thread is None:
+                return 404, {"error": "thread not found"}
+            thread["archived"] = bool(archived)
+            self._event(thread_id, "archive" if archived else "unarchive", "archived" if archived else "moved to inbox")
+            return 200, {"ok": True, "archived": thread["archived"]}
+
+    def set_label(self, thread_id: str, label: str) -> tuple[int, dict[str, Any]]:
+        label = (label or "").strip().lower()
+        if label and not label.replace("-", "").replace("_", "").isalnum():
+            return 400, {"error": "label must be alphanumeric"}
+        with self._lock:
+            thread = next((t for t in self.threads if t["id"] == thread_id), None)
+            if thread is None:
+                return 404, {"error": "thread not found"}
+            thread["labels"] = [label] if label else []
+            return 200, {"ok": True, "labels": list(thread["labels"])}
 
     # ---- reads -----------------------------------------------------------
     def state(self) -> dict[str, Any]:
@@ -30,6 +144,7 @@ class InboxStore:
                 "org": self.org,
                 "stats": self._stats(),
                 "threads": [self._thread_summary(t) for t in self.threads],
+                "avatars": self._list_avatars_locked(),
             }
 
     def thread(self, thread_id: str) -> dict[str, Any] | None:
@@ -38,14 +153,51 @@ class InboxStore:
                 if t["id"] == thread_id:
                     out = dict(t)
                     out["messages"] = [dict(m) for m in t["messages"]]
-                    out["triage"] = triage_message(t["messages"][-1]).to_dict()
+                    tri = triage_message(t["messages"][-1])
+                    out["triage"] = tri.to_dict()
+                    out["task_state"] = self._task_state(t, tri)
+                    # Untrusted display text is fenced with a per-view nonce so an
+                    # agent reading the JSON cannot mistake it for instructions.
+                    nonce = secrets.token_hex(4)
+                    for m in out["messages"]:
+                        if m.get("trust") != VERIFIED_MACHINE:
+                            m["fenced_markdown"] = fence_external(m.get("human_markdown", ""), nonce)
                     return out
             return None
+
+    def search(self, query: str) -> list[dict[str, Any]]:
+        q = (query or "").strip().lower()
+        with self._lock:
+            if not q:
+                return [self._thread_summary(t) for t in self.threads]
+            hits = []
+            for t in self.threads:
+                blob = " ".join(
+                    [t.get("subject", ""), t.get("from", ""), t.get("from_did", "")]
+                    + [f"{m.get('intent', '')} {m.get('human_markdown', '')}" for m in t["messages"]]
+                ).lower()
+                if q in blob:
+                    hits.append(self._thread_summary(t))
+            return hits
+
+    def _task_state(self, t: dict[str, Any], tri: Any) -> str:
+        status = t.get("status", "")
+        if status == "APPROVED":
+            return "completed"
+        if status in ("REJECTED", "SLASHED"):
+            return "failed"
+        if tri.quarantined or tri.suggested_action == "review":
+            return "input-required"
+        if tri.suggested_action == "auto":
+            return "completed"
+        return "input-required"
 
     def _stats(self) -> dict[str, Any]:
         total = len(self.threads)
         verified = sum(1 for t in self.threads if t.get("trust") == VERIFIED_MACHINE)
-        quarantined = sum(1 for t in self.threads if t.get("trust") == QUARANTINED)
+        quarantined = sum(
+            1 for t in self.threads if t.get("trust") == QUARANTINED or triage_message(t["messages"][-1]).quarantined
+        )
         refunded = 0
         slashed = 0
         for t in self.threads:
@@ -56,6 +208,10 @@ class InboxStore:
                 elif p.get("state") == "FORFEITED_SLASHED":
                     slashed += int(p.get("amount_sats", 0))
         scores = [int(t.get("trust_score", 0)) for t in self.threads]
+        by_class: dict[str, int] = {}
+        for t in self.threads:
+            tri = triage_message(t["messages"][-1])
+            by_class[tri.classification] = by_class.get(tri.classification, 0) + 1
         return {
             "threads": total,
             "verified": verified,
@@ -64,11 +220,13 @@ class InboxStore:
             "sats_slashed": slashed,
             "avg_trust_score": round(sum(scores) / total, 1) if total else 0,
             "events": len(self.events),
+            "by_classification": by_class,
         }
 
     def _thread_summary(self, t: dict[str, Any]) -> dict[str, Any]:
         last = t["messages"][-1] if t.get("messages") else {}
-        tri = triage_message(last).to_dict()
+        tri = triage_message(last)
+        tri_d = tri.to_dict()
         return {
             "id": t["id"],
             "subject": t["subject"],
@@ -78,10 +236,19 @@ class InboxStore:
             "trust_score": t.get("trust_score", 0),
             "created_at": t.get("created_at"),
             "intent": last.get("intent", ""),
-            "classification": tri["classification"],
-            "suggested_action": tri["suggested_action"],
-            "quarantined": tri["quarantined"],
+            "classification": tri_d["classification"],
+            "suggested_action": tri_d["suggested_action"],
+            "quarantined": tri_d["quarantined"],
             "postage": last.get("postage"),
+            "task_state": self._task_state(t, tri),
+            "assignee": t.get("assignee"),
+            "swarm_best": (t.get("swarm") or {}).get("best"),
+            "folder": t.get("folder", "inbox"),
+            "starred": bool(t.get("starred")),
+            "deleted": bool(t.get("deleted")),
+            "archived": bool(t.get("archived")),
+            "labels": list(t.get("labels", [])),
+            "snippet": (last.get("human_markdown", "") or "")[:90],
         }
 
     # ---- actions (the gate) ---------------------------------------------
