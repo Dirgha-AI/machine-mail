@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import json
+import os
 import queue
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .store import InboxStore
 from .taxonomy import taxonomy
@@ -134,6 +135,30 @@ class _Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0") or 0)
         if length > limit:
             self._json(413, {"error": "body too large"})
+            return
+        if path == "/api/webhooks/fiat":
+            # Provider webhook: the signature is computed over the raw body, so this
+            # branch runs before the generic JSON parsing below.
+            provider = (parse_qs(urlparse(self.path).query).get("provider") or ["stripe"])[0].lower()
+            secret = os.environ.get(f"INBOX_{provider.upper()}_WEBHOOK_SECRET") or os.environ.get("INBOX_FIAT_WEBHOOK_SECRET", "")
+            if not secret:
+                self._json(500, {"error": "webhook secret not configured"})
+                return
+            raw = self.rfile.read(length) if length else b""
+            sig = self.headers.get("Stripe-Signature" if provider == "stripe" else "X-Razorpay-Signature", "")
+            rail = store.paid.rails.get("fiat")
+            if rail is None:
+                self._json(500, {"error": "fiat rail not configured"})
+                return
+            try:
+                res = rail.handle_webhook(raw, sig, secret, provider)
+            except PermissionError as exc:
+                self._json(401, {"error": str(exc)})
+                return
+            except (ValueError, KeyError) as exc:
+                self._json(400, {"error": str(exc)})
+                return
+            self._json(200, {"ok": True, **res})
             return
         raw = self.rfile.read(length) if length else b"{}"
         try:

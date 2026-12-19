@@ -37,8 +37,13 @@ Threads in `PRIORITY` appear in the **Priority** folder; stats expose
 |---|---|---|
 | `ledger` | `LocalLedgerRail` | In-memory escrow; tests/demo |
 | `cashu` | `CashuBondRail` over `postboxd.postage.RefundableBondEngine` | NUT-10 bond semantics; verified against Nutshell 0.20.2 (docs/19) |
-| `abundance` | `AbundanceRail` | HODL escrow / x402 via the Abundance daemon (`abundance serve`, `/api/bank/escrows`, `:id/advance`); pending settlement when no daemon is configured |
-| `fiat` | `FiatInvoiceRail(provider)` | Card/bank invoice via **Stripe**, **Razorpay**, **Lemon Squeezy** or **Paddle**; webhook `mark_paid(invoice_id)` moves the bid into escrow; payout/on-ramp converts to sats |
+| `abundance` | `AbundanceRail` → `AbundanceHodlClient` | Live when `ABUNDANCE_URL` is set: `hold` = `POST /api/bank/escrows`, `capture` = `advance settle`, `release` = `advance refund`. Without a daemon it settles on a local ledger with `pending_settlement` |
+| `fiat` | `FiatInvoiceRail(provider)` | Card/bank invoice via **Stripe**, **Razorpay**, **Lemon Squeezy** or **Paddle**. Stripe (`Stripe-Signature`, `t=…,v1=…`, 300 s tolerance) and Razorpay (`X-Razorpay-Signature`) webhooks are verified with HMAC-SHA256 and mark the invoice paid; fiat bids stay `ESCROWED` until the webhook arrives |
+
+Webhook endpoint: `POST /api/webhooks/fiat?provider=stripe|razorpay` reads the raw body,
+verifies the signature with `INBOX_STRIPE_WEBHOOK_SECRET` / `INBOX_RAZORPAY_WEBHOOK_SECRET`
+(or `INBOX_FIAT_WEBHOOK_SECRET`), and marks the referenced invoice paid
+(401 on bad signature, 400 on unknown invoice, 500 when no secret is configured).
 
 ### Abundance rail (crypto)
 
@@ -70,9 +75,16 @@ GET  /api/price?recipient=operator@acme.mimp
 GET  /api/bids
 ```
 
-## 5. Pending
+## 5. Status and pending
 
-- Live wiring of `AbundanceRail` and `FiatInvoiceRail` webhooks against real
-  provider credentials (the interfaces and tests are in place).
+Done (2026-12-19): engine + auctions + four rails (`ledger`, `cashu`, `abundance`,
+`fiat`), live Abundance escrow wiring with a mock-daemon test, Stripe/Razorpay
+webhook signature verification and `/api/webhooks/fiat`, store/HTTP/MCP/UI
+integration, UI policy form.
+
+Pending:
+- Real provider credentials to run against a live Stripe/Razorpay account and a
+  live Abundance daemon (interfaces and mock tests are in place).
+- x402 (USDC on Base) rail for HTTP-style priority requests.
 - Recipient withdrawal/settlement bookkeeping and receipts.
-- UI for setting a recipient policy (currently default policy + bid controls).
+- Lemon Squeezy / Paddle webhook signatures (their schemes differ from Stripe/Razorpay).

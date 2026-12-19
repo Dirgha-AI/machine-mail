@@ -14,7 +14,7 @@ from typing import Any
 from .attachments import AttachmentStore
 from .avatars import AvatarRegistry
 from .demo import ORG, QUARANTINED, VERIFIED_MACHINE, build_demo_threads
-from .paid import Bid, LocalLedgerRail, PaidInboxEngine
+from .paid import Bid, LocalLedgerRail, PaidInboxEngine, default_rails
 from .persistence import SqlitePersistence
 from .swarm import run_swarm
 from .taxonomy import fence_external
@@ -33,7 +33,7 @@ class InboxStore:
         self.threads: list[dict] = []
         self.events: list[dict[str, Any]] = []
         self.avatars = AvatarRegistry()
-        self.paid = PaidInboxEngine()
+        self.paid = PaidInboxEngine(default_rails())
         # Default policy: the operator's inbox accepts paid priority messages.
         self.paid.set_policy("operator@acme.mimp", base_price_sats=100, auction=True, slots=3)
         snapshot = self.persistence.load_snapshot() if self.persistence else None
@@ -64,7 +64,7 @@ class InboxStore:
         self.threads = snap.get("threads") or []
         self.events = snap.get("events") or []
         paid = snap.get("paid") or {}
-        self.paid = PaidInboxEngine()
+        self.paid = PaidInboxEngine(default_rails())
         for pol in (paid.get("policies") or {}).values():
             self.paid.set_policy(
                 pol["recipient"], base_price_sats=pol["base_price_sats"], auction=pol["auction"], slots=pol["slots"],
@@ -524,6 +524,6 @@ class InboxStore:
         with self._lock:
             self.threads = build_demo_threads()
             self.events.clear()
-            self.paid = PaidInboxEngine()
+            self.paid = PaidInboxEngine(default_rails())
             self.paid.set_policy("operator@acme.mimp", base_price_sats=100, auction=True, slots=3)
             self._persist()

@@ -20,6 +20,10 @@ Payment rails are pluggable. The engine is pure stdlib and in-process:
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+import os
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -116,7 +120,8 @@ class CashuBondRail(PaymentRail):
             mint_url="cashu://local", locktime=3600, bond_id=bid_id,
         )
         self._bond_for_bid[bid_id] = bond.bond_id
-        return {"rail": self.name, "bond_id": bond.bond_id, "state": bond.state}
+        # Normalised rail contract: ESCROWED once the bond is held.
+        return {"rail": self.name, "bond_id": bond.bond_id, "state": ESCROWED, "bond_state": bond.state}
 
     def capture(self, bid_id: str) -> None:
         self.engine.accept(self._bond_for_bid[bid_id])
@@ -129,33 +134,67 @@ class CashuBondRail(PaymentRail):
 
 
 class AbundanceRail(PaymentRail):
-    """HODL / x402 settlement through the Abundance daemon.
+    """HODL escrow through the Abundance daemon (postboxd.abundance_escrow).
 
-    The network call is performed by postboxd.abundance_escrow.AbundanceHodlClient
-    when ABUNDANCE_URL is configured; without a live daemon this rail records
-    the intent and settles through the local ledger (marked pending_settlement).
+    With a daemon URL (argument or ABUNDANCE_URL) each bid becomes an escrow via
+    ``POST /api/bank/escrows``; capture settles it (``advance settle``), release
+    refunds it (``advance refund``), slash settles it to the treasury. Without a
+    daemon the rail records the intent and settles through a local ledger
+    (``pending_settlement``), so demos and tests still work offline.
     """
 
     name = "abundance"
 
-    def __init__(self, daemon_url: str | None = None) -> None:
-        self.daemon_url = daemon_url
+    def __init__(self, daemon_url: str | None = None, client: Any = None, sats_per_tusd8: float = 1000.0) -> None:
+        self.daemon_url = daemon_url or os.environ.get("ABUNDANCE_URL") or ""
+        self.sats_per_tusd8 = float(sats_per_tusd8)
+        if client is None and self.daemon_url:
+            from postboxd.abundance_escrow import AbundanceHodlClient  # same repo
+
+            client = AbundanceHodlClient(daemon_url=self.daemon_url)
+        self._client = client
         self._local = LocalLedgerRail()
+        self._escrows: dict[str, str] = {}
         self.pending_settlement: list[dict[str, Any]] = []
 
     def hold(self, bid_id: str, sender: str, recipient: str, amount_sats: int) -> dict[str, Any]:
-        rec = self._local.hold(bid_id, sender, recipient, amount_sats)
-        return {"rail": self.name, "bid_id": bid_id, "state": ESCROWED, "settlement": "pending" if not self.daemon_url else "hodl"}
+        if self._client is None:
+            self._local.hold(bid_id, sender, recipient, amount_sats)
+            return {"rail": self.name, "bid_id": bid_id, "state": ESCROWED, "settlement": "pending"}
+        doc = self._client.create_hodl_escrow(
+            description=f"Paid Inbox bid {bid_id}: {sender} -> {recipient}",
+            amount_tusd8=amount_sats / self.sats_per_tusd8,
+            entity_id=os.environ.get("ABUNDANCE_ENTITY_ID", "inbox"),
+            payer_agent_id=sender,
+        )
+        escrow = doc.get("escrow", doc) if isinstance(doc, dict) else {}
+        escrow_id = str(escrow.get("id") or doc.get("id") or "")
+        if not escrow_id:
+            raise RuntimeError("Abundance daemon did not return an escrow id")
+        self._escrows[bid_id] = escrow_id
+        return {"rail": self.name, "bid_id": bid_id, "escrow_id": escrow_id, "state": ESCROWED, "settlement": "hodl"}
+
+    def _advance(self, bid_id: str, action: str) -> None:
+        self._client.advance_hodl_escrow(self._escrows[bid_id], action)
 
     def capture(self, bid_id: str) -> None:
-        self._local.capture(bid_id)
-        self.pending_settlement.append({"bid_id": bid_id, "op": "capture"})
+        if self._client is None:
+            self._local.capture(bid_id)
+            self.pending_settlement.append({"bid_id": bid_id, "op": "capture"})
+            return
+        self._advance(bid_id, "settle")
 
     def release(self, bid_id: str) -> None:
-        self._local.release(bid_id)
+        if self._client is None:
+            self._local.release(bid_id)
+            return
+        self._advance(bid_id, "refund")
 
     def slash(self, bid_id: str) -> None:
-        self._local.slash(bid_id)
+        if self._client is None:
+            self._local.slash(bid_id)
+            return
+        self._advance(bid_id, "settle")
 
 
 class FiatInvoiceRail(PaymentRail):
@@ -204,6 +243,74 @@ class FiatInvoiceRail(PaymentRail):
     def slash(self, bid_id: str) -> None:
         self._require_paid(bid_id)
         self._local.slash(bid_id)
+
+    # ---- webhook verification --------------------------------------------
+    @staticmethod
+    def verify_stripe_signature(payload: bytes, header: str, secret: str, tolerance: int = 300, now: float | None = None) -> bool:
+        """Stripe-Signature: ``t=<unix>,v1=<hex hmac-sha256 of "t.payload">``."""
+        if not header or not secret:
+            return False
+        parts = dict(p.split("=", 1) for p in header.split(",") if "=" in p)
+        try:
+            ts = int(parts.get("t", ""))
+        except ValueError:
+            return False
+        v1 = parts.get("v1", "")
+        if not v1:
+            return False
+        now = time.time() if now is None else now
+        if abs(now - ts) > tolerance:
+            return False
+        expected = hmac.new(secret.encode("utf-8"), str(ts).encode("ascii") + b"." + payload, hashlib.sha256).hexdigest()
+        return hmac.compare_digest(expected, v1)
+
+    @staticmethod
+    def verify_razorpay_signature(payload: bytes, header: str, secret: str) -> bool:
+        """X-Razorpay-Signature: hex HMAC-SHA256 of the raw webhook body."""
+        if not header or not secret:
+            return False
+        expected = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+        return hmac.compare_digest(expected, header)
+
+    def _extract_invoice_id(self, event: dict[str, Any], provider: str | None = None) -> str | None:
+        if (provider or self.provider) == "stripe":
+            obj = ((event.get("data") or {}).get("object") or {})
+            meta = obj.get("metadata") or {}
+            return obj.get("client_reference_id") or meta.get("invoice_id") or meta.get("invoiceId")
+        # razorpay: {"payload":{"payment":{"entity":{"notes":{"invoice_id": ...}}}}}
+        entity = (((event.get("payload") or {}).get("payment") or {}).get("entity") or {})
+        notes = entity.get("notes") or {}
+        return notes.get("invoice_id") or notes.get("invoiceId") or entity.get("receipt")
+
+    def handle_webhook(self, payload: bytes, signature_header: str, secret: str, provider: str | None = None) -> dict[str, Any]:
+        """Verify the provider signature, find the invoice and mark it paid."""
+        prov = provider or self.provider
+        if prov == "stripe":
+            ok = self.verify_stripe_signature(payload, signature_header, secret)
+        elif prov == "razorpay":
+            ok = self.verify_razorpay_signature(payload, signature_header, secret)
+        else:
+            raise ValueError(f"unsupported webhook provider: {prov}")
+        if not ok:
+            raise PermissionError("invalid webhook signature")
+        try:
+            event = json.loads(payload.decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise ValueError("invalid webhook JSON") from exc
+        invoice_id = self._extract_invoice_id(event, prov)
+        if not invoice_id or invoice_id not in self.invoices:
+            raise KeyError(f"unknown invoice: {invoice_id}")
+        return self.mark_paid(invoice_id)
+
+
+def default_rails() -> dict[str, PaymentRail]:
+    """The rails an Inbox store starts with: ledger, cashu, abundance, fiat."""
+    return {
+        "ledger": LocalLedgerRail(),
+        "cashu": CashuBondRail(),
+        "abundance": AbundanceRail(),
+        "fiat": FiatInvoiceRail("stripe"),
+    }
 
 
 @dataclass
@@ -282,8 +389,9 @@ class PaidInboxEngine:
         receipt = self.rails[rail].hold(bid_id, sender, recipient, amount_sats)
         bid = Bid(bid_id, thread_id, sender, recipient, int(amount_sats), rail, ESCROWED, self.clock())
         self.bids[bid_id] = bid
-        if not policy.auction:
-            # Fixed-price paid inbox: accepted immediately into priority.
+        if not policy.auction and receipt.get("state") == ESCROWED:
+            # Fixed-price paid inbox: accepted immediately into priority once the
+            # rail reports the funds are actually held (fiat waits for its webhook).
             self.rails[rail].capture(bid_id)
             bid.state = PRIORITY
         return {**bid.to_dict(), "receipt": receipt}

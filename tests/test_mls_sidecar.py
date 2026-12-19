@@ -123,7 +123,9 @@ class FakeSidecarTests(unittest.TestCase):
         self.assertEqual(client.call("echo", value=2)["echo"]["value"], 2)
 
     def test_timeout_kills_process_and_next_call_recovers(self) -> None:
-        client = self.client(timeout=0.3)
+        # 1.0 s is still far below the fake sidecar's 30 s "slow" sleep, but leaves
+        # headroom for a process spawn on a loaded machine (0.3 s flaked in CI).
+        client = self.client(timeout=1.0)
         started = time.monotonic()
         with self.assertRaises(MlsSidecarTimeout):
             client.call("slow")
