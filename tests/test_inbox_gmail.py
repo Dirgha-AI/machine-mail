@@ -55,6 +55,24 @@ class TestStoreGmailOps(unittest.TestCase):
         self.assertEqual(self.store.set_archived("missing", True)[0], 404)
         self.assertEqual(self.store.set_label("missing", "ops")[0], 404)
 
+    def test_reply_appends_to_thread(self) -> None:
+        before = len(self.store.thread("th-002")["messages"])
+        code, payload = self.store.compose("operator@acme.mimp", "cnc-01@acme.mimp", "Re: CNC", "Warm-up approved.", reply_to_thread="th-002")
+        self.assertEqual(code, 200)
+        self.assertTrue(payload.get("replied"))
+        msgs = self.store.thread("th-002")["messages"]
+        self.assertEqual(len(msgs), before + 1)
+        self.assertEqual(msgs[-1]["intent"], "mail.reply.v1")
+        self.assertTrue(self.store.thread("th-002")["replied"])
+        self.assertEqual(self.store.compose("a@b", "c@d", "s", "b", reply_to_thread="missing")[0], 404)
+
+    def test_undo_send_is_trash_of_composed_thread(self) -> None:
+        code, payload = self.store.compose("operator@acme.mimp", "ops@acme.mimp", "Temp", "undo me")
+        self.assertEqual(code, 200)
+        tid = payload["thread"]["id"]
+        self.store.set_deleted(tid, True)
+        self.assertTrue(self.store.thread(tid)["deleted"])
+
     def test_summary_has_gmail_fields(self) -> None:
         s = self.store.state()["threads"][0]
         for k in ("starred", "deleted", "archived", "labels", "folder", "snippet", "task_state", "trust", "assignee"):
@@ -64,6 +82,11 @@ class TestStoreGmailOps(unittest.TestCase):
 class TestGmailUI(unittest.TestCase):
     def test_ui_markers(self) -> None:
         for marker in ("Dirgha Mail", "Compose", "Starred", "Needs review", "Quarantined", "Sent", "Archive", "Trash", "Search mail", "/api/compose", "/api/star", "/api/trash", "/api/archive", "/api/label", "Avatars", "Mail-0/Zero"):
+            self.assertIn(marker, WEB_UI, marker)
+
+    def test_polish_markers(self) -> None:
+        for marker in ('data-theme="light"', "prefers-reduced-motion", "focus-visible", 'aria-modal="true"',
+                       "reply_to_thread", "undoToast", "Undo", "themebtn", "pol-save", "thread-open", "Paid inbox"):
             self.assertIn(marker, WEB_UI, marker)
 
 

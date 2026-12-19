@@ -22,7 +22,15 @@ WEB_UI = r"""<!doctype html>
   --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Geist","Inter","Segoe UI",system-ui,sans-serif;
   --mono:"SF Mono","Geist Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
+html[data-theme="light"]{
+  --bg:#f7f7f8;--bg-elev:#f0f0f2;--surface:#ffffff;--surface-2:#f4f4f6;--surface-3:#ebebee;
+  --border:rgba(0,0,0,.08);--border-strong:rgba(0,0,0,.16);
+  --text:#1d1d1f;--text-2:#515154;--text-3:#86868b;
+  --accent:#007aff;--green:#1f9d45;--amber:#b7791f;--red:#d70015;
+}
+@media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
 *{box-sizing:border-box}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--text);font:13.5px/1.45 var(--font);-webkit-font-smoothing:antialiased;overflow:hidden}
 button,input,textarea,select{font:inherit;color:inherit}
@@ -135,6 +143,22 @@ select{background:var(--surface-2);border:1px solid var(--border-strong);border-
 .composer textarea{min-height:150px;border-bottom:0;line-height:1.55}
 .composer .cfoot{display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--border)}
 footer{padding:5px 16px;border-top:1px solid var(--border);color:var(--text-3);font-size:11px;display:flex;gap:12px;flex-wrap:wrap;background:var(--bg-elev)}
+.themebtn{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;background:transparent;border:1px solid transparent;color:var(--text-2);cursor:pointer}
+.themebtn:hover{background:rgba(255,255,255,.06);color:var(--text)}
+.sideform{padding:8px 10px;display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--text-3)}
+.sideform input,.sideform select{width:100%;background:var(--surface-2);border:1px solid var(--border);border-radius:7px;padding:5px 8px;font-size:12px;color:var(--text)}
+.sideform button{padding:6px 10px;font-size:12px}
+.toast button{padding:3px 9px;font-size:11.5px;margin-left:8px}
+@media (max-width: 980px){
+  .sidebar{position:fixed;left:0;top:56px;bottom:0;z-index:15;box-shadow:0 0 40px rgba(0,0,0,.5)}
+  .sidebar.collapsed{display:none}
+  .listcol{width:100%;flex:1 1 auto}
+  .pane{display:none}
+  .layout.thread-open .listcol{display:none}
+  .layout.thread-open .pane{display:block;flex:1}
+  .search{max-width:none}
+  .chip{display:none}
+}
 kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--border-strong);border-radius:4px;padding:1px 5px;background:var(--surface-2);color:var(--text-2)}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:rgba(255,255,255,.1);border-radius:999px;border:3px solid transparent;background-clip:content-box}::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.18);border:3px solid transparent;background-clip:content-box}
 </style>
@@ -148,10 +172,11 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--border-strong)
     <span class="chip">verified <b id="c-verified">0</b></span>
     <span class="chip">quarantined <b id="c-quar">0</b></span>
     <span class="chip">sats slashed <b id="c-slash">0</b></span>
+    <button class="themebtn" id="themebtn" title="Toggle light / dark" aria-label="Toggle theme"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5 5l1.4 1.4M17.6 17.6L19 19M19 5l-1.4 1.4M6.4 17.6L5 19"/></svg></button>
     <div class="me" title="operator@acme.mimp">OP</div>
   </div>
 </div>
-<div class="layout">
+<div class="layout" id="layout">
   <aside class="sidebar" id="sidebar">
     <button class="compose" id="btn-compose"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>Compose</button>
     <div class="nav sel" data-f="inbox"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l2.5-7.5A2 2 0 0 1 7.4 4h9.2a2 2 0 0 1 1.9 1.5L21 13"/><path d="M3 13v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4h-5.5a2.5 2.5 0 0 1-5 0H3z"/></svg>Inbox<span class="count" id="n-inbox"></span></div>
@@ -164,6 +189,13 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--border-strong)
     <div class="nav" data-f="trash"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/></svg>Trash<span class="count" id="n-trash"></span></div>
     <div class="side-title">Avatars</div>
     <div id="avatars"></div>
+    <div class="side-title">Paid inbox</div>
+    <div class="sideform" aria-label="Paid inbox policy">
+      <label>Reserve (sats)<input id="pol-price" type="number" min="0" value="100"/></label>
+      <label><input id="pol-auction" type="checkbox" checked style="width:auto"/> Auction</label>
+      <label>Slots<input id="pol-slots" type="number" min="1" value="3"/></label>
+      <button id="pol-save">Save policy</button>
+    </div>
   </aside>
   <section class="listcol">
     <div class="listhead" id="tabs"></div>
@@ -172,12 +204,13 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--border-strong)
   <section class="pane" id="pane"><div class="pane-inner"><div class="empty">Select a conversation<br><span style="font-size:12px">j / k move · c compose · a approve · r reject · s slash · e trash</span></div></div></section>
 </div>
 <footer id="legend"></footer>
-<div class="overlay" id="compose-ov"><div class="composer"><header><span>New message</span><span id="c-close" style="cursor:pointer;color:var(--text-3)">✕</span></header>
+<div class="overlay" id="compose-ov"><div class="composer" role="dialog" aria-modal="true" aria-label="Compose message"><header><span>New message</span><span id="c-close" style="cursor:pointer;color:var(--text-3)" role="button" aria-label="Close">✕</span></header>
 <div class="fields"><input id="c-to" placeholder="Recipients (e.g. cnc-01@acme.mimp)"/><input id="c-subj" placeholder="Subject"/><textarea id="c-body" placeholder="Write a message…"></textarea></div>
 <div class="cfoot"><button class="primary" id="c-send">Send</button><button id="c-cancel">Discard</button></div></div></div>
 <div class="toast" id="toast"></div>
 <script>
-let STATE=null, SEL=null, FOLDER='inbox', QUERY='';
+let STATE=null, SEL=null, FOLDER='inbox', QUERY='', REPLY_THREAD=null;
+(function(){try{const t=localStorage.getItem('inbox-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}})();
 const el=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function initials(s){const n=String(s||'?').split('@')[0].replace(/[^a-z0-9]+/gi,' ').trim().split(/\s+/);return ((n[0]||'?')[0]+(n[1]?n[1][0]:'')).toUpperCase()}
@@ -211,6 +244,7 @@ function renderChrome(){const s=STATE.stats;const ts=STATE.threads;
  el('n-sent').textContent=ts.filter(t=>t.folder==='sent'&&!t.deleted).length;
  el('n-trash').textContent=ts.filter(t=>t.deleted).length;
  el('avatars').innerHTML=(STATE.avatars||[]).map(a=>`<div class="avrow" title="${esc(a.instructions)}"><span class="avdot"></span><b>${esc(a.name)}</b> · ${esc(a.role)}${a.threads_assigned?`<span class="n">${a.threads_assigned}</span>`:''}</div>`).join('');
+ const pp=STATE.price_policy||{};if(document.activeElement!==el('pol-price'))el('pol-price').value=pp.base_price_sats??100;el('pol-auction').checked=!!pp.auction;if(document.activeElement!==el('pol-slots'))el('pol-slots').value=pp.slots??3;
  const tabs=[['inbox','Inbox'],['priority','Priority'],['needs_review','Needs review'],['quarantined','Quarantined'],['starred','Starred'],['sent','Sent'],['archive','Archive'],['trash','Trash']];
  el('tabs').innerHTML=tabs.map(([f,l])=>`<span class="tab ${FOLDER===f?'sel':''}" data-f="${f}">${l}</span>`).join('');
  document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{FOLDER=t.dataset.f;syncNav();renderChrome();renderList()});
@@ -232,7 +266,7 @@ function renderList(){const ts=visibleThreads();el('list').innerHTML=ts.length?t
 }
 function avatarOptions(sel){const av=STATE.avatars||[];return `<option value="">Unassigned</option>`+av.map(a=>`<option value="${esc(a.id)}" ${a.id===sel?'selected':''}>${esc(a.name)} · ${esc(a.role)}</option>`).join('')}
 function swarmHtml(sw){if(!sw||!sw.legs)return '<div class="msg">No swarm run yet.</div>';return `<div class="msg">status <b style="color:var(--text-2)">${esc(sw.status)}</b> · policy says <b style="color:var(--text-2)">${esc(sw.policy_action)}</b></div>`+sw.legs.map(l=>`<div class="msg" style="margin-top:8px;border-left:2px solid var(--border-strong);padding-left:10px"><b style="color:var(--text-2)">${esc(l.avatar_name)}</b> → <b style="color:var(--text-2)">${esc(l.action)}</b> · score ${esc(l.score)} ${l.promoted?'<span class="badge b-ok">promoted</span>':''}<br>${esc(l.rationale)}</div>`).join('')}
-async function openThread(id){SEL=id;const r=await fetch('/api/thread/'+encodeURIComponent(id));const t=await r.json();if(!t||t.error){el('pane').innerHTML='<div class="pane-inner"><div class="empty">Conversation not found</div></div>';return}
+async function openThread(id){SEL=id;document.getElementById('layout').classList.add('thread-open');const r=await fetch('/api/thread/'+encodeURIComponent(id));const t=await r.json();if(!t||t.error){el('pane').innerHTML='<div class="pane-inner"><div class="empty">Conversation not found</div></div>';return}
  renderList();const m=t.messages[t.messages.length-1];const tri=t.triage;const q=tri.quarantined;const fenced=m.fenced_markdown||m.human_markdown;
  const cur=STATE.threads.find(x=>x.id===id)||{};
  el('pane').innerHTML=`<div class="pane-inner">
@@ -268,8 +302,8 @@ async function openThread(id){SEL=id;const r=await fetch('/api/thread/'+encodeUR
    <button id="b-assign">Assign</button>
    <button id="b-swarm" class="primary">Run swarm triage</button></div>
   <div id="swarm-out" style="margin-top:10px">${swarmHtml(t.swarm)}</div></div></div>`;
- el('b-back').onclick=()=>{};
- el('b-reply').onclick=()=>{el('c-to').value=m.from;el('c-subj').value='Re: '+t.subject;el('c-body').value='';openCompose()};
+ el('b-back').onclick=()=>{document.getElementById('layout').classList.remove('thread-open')};
+ el('b-reply').onclick=()=>{REPLY_THREAD=id;el('c-to').value=m.from;el('c-subj').value='Re: '+t.subject;el('c-body').value='';openCompose(true)};
  el('b-archive').onclick=async()=>{await fetch('/api/archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:id,archived:!(cur.archived)})});toast(cur.archived?'Unarchived':'Archived');SEL=null;await load()};
  el('label-sel').onchange=async()=>{await fetch('/api/label',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:id,label:el('label-sel').value})});toast('Label updated');await load()};
  el('b-star').onclick=async()=>{await fetch('/api/star',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:id,starred:!(cur.starred)})});await load()};
@@ -286,11 +320,14 @@ function move(d){const ts=visibleThreads();if(!ts.length)return;let i=ts.findInd
 document.querySelectorAll('.nav').forEach(n=>n.onclick=()=>{FOLDER=n.dataset.f;syncNav();renderChrome();renderList();const ts=visibleThreads();if(ts.length)openThread(ts[0].id)});
 el('burger').onclick=()=>el('sidebar').classList.toggle('collapsed');
 el('q').addEventListener('input',e=>{QUERY=e.target.value;renderList()});
-function openComposeGuard(){}
-function openCompose(){el('compose-ov').classList.add('open');el('c-to').focus()}
-function closeCompose(){el('compose-ov').classList.remove('open')}
-el('btn-compose').onclick=openCompose;el('c-close').onclick=closeCompose;el('c-cancel').onclick=closeCompose;
-el('c-send').onclick=async()=>{const r=await fetch('/api/compose',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:'operator@acme.mimp',to:el('c-to').value,subject:el('c-subj').value,body:el('c-body').value})});const j=await r.json();if(!r.ok){toast('Compose · '+(j.error||'error'));return}el('c-to').value='';el('c-subj').value='';el('c-body').value='';closeCompose();FOLDER='sent';syncNav();await load();toast('Message sent')};
+function openCompose(isReply){if(!isReply)REPLY_THREAD=null;el('compose-ov').classList.add('open');el('c-to').focus()}
+function closeCompose(){el('compose-ov').classList.remove('open');REPLY_THREAD=null}
+el('btn-compose').onclick=()=>{el('c-to').value='';el('c-subj').value='';el('c-body').value='';openCompose(false)};el('c-close').onclick=closeCompose;el('c-cancel').onclick=closeCompose;
+el('c-send').onclick=async()=>{const replyTo=REPLY_THREAD;const r=await fetch('/api/compose',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:'operator@acme.mimp',to:el('c-to').value,subject:el('c-subj').value,body:el('c-body').value,reply_to_thread:replyTo})});const j=await r.json();if(!r.ok){toast('Compose · '+(j.error||'error'));return}el('c-to').value='';el('c-subj').value='';el('c-body').value='';closeCompose();if(replyTo){await load();toast('Reply sent');return}const tid=(j.thread||{}).id;FOLDER='sent';syncNav();await load();undoToast('Message sent',tid)};
+function undoToast(msg,tid){const t=el('toast');t.innerHTML=esc(msg)+' <button id="undo-btn">Undo</button>';t.style.display='block';clearTimeout(window.__tt);window.__tt=setTimeout(()=>t.style.display='none',6000);el('undo-btn').onclick=async()=>{t.style.display='none';await fetch('/api/trash',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:tid,deleted:true})});FOLDER='inbox';syncNav();await load();toast('Send undone')}}
+el('themebtn').onclick=()=>{const cur=document.documentElement.dataset.theme==='light'?'':'light';document.documentElement.dataset.theme=cur;try{localStorage.setItem('inbox-theme',cur)}catch(e){}};
+el('pol-save').onclick=async()=>{const r=await fetch('/api/price',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recipient:'operator@acme.mimp',base_price_sats:parseInt(el('pol-price').value||'0',10),auction:el('pol-auction').checked,slots:parseInt(el('pol-slots').value||'1',10)})});const j=await r.json();toast(r.ok?'Policy saved':'Policy error');await load()};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&el('compose-ov').classList.contains('open'))closeCompose()});
 document.addEventListener('keydown',e=>{if(e.target&&(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'||e.target.tagName==='SELECT'))return;if(e.key==='/'){e.preventDefault();el('q').focus()}else if(e.key==='c'){openCompose()}else if(e.key==='j')move(1);else if(e.key==='k')move(-1);else if(e.key==='a'&&SEL){const b=el('b-approve');if(b&&!b.disabled)act(SEL,'approve')}else if(e.key==='r'&&SEL)act(SEL,'reject');else if(e.key==='s'&&SEL){const b=el('b-slash');if(b&&!b.disabled)act(SEL,'slash')}else if(e.key==='e'&&SEL){fetch('/api/trash',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:SEL,deleted:true})}).then(()=>{SEL=null;load()})}});
 fetch('/api/taxonomy').then(r=>r.json()).then(tx=>{el('legend').innerHTML='<span><b style="color:var(--text-2)">Trust</b> '+Object.keys(tx.trust_levels).map(k=>`<span class="flag" title="${esc(tx.trust_levels[k])}">${esc(k)}</span>`).join(' ')+'</span><span><b style="color:var(--text-2)">States</b> '+Object.keys(tx.task_states).map(k=>`<span class="flag" title="${esc(tx.task_states[k])}">${esc(k)}</span>`).join(' ')+'</span>'}).catch(()=>{});
 load();

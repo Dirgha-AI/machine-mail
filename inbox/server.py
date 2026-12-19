@@ -113,7 +113,8 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/compose":
             code, payload = store.compose(
-                str(body.get("from", "")), str(body.get("to", "")), str(body.get("subject", "")), str(body.get("body", ""))
+                str(body.get("from", "")), str(body.get("to", "")), str(body.get("subject", "")), str(body.get("body", "")),
+                reply_to_thread=body.get("reply_to_thread") or None,
             )
             self._json(code, payload)
             return

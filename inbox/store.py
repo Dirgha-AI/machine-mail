@@ -119,12 +119,28 @@ class InboxStore:
             return 200, result
 
     # ---- Gmail-like actions: compose, star, trash -------------------------
-    def compose(self, from_addr: str, to_addr: str, subject: str, body: str) -> tuple[int, dict[str, Any]]:
+    def compose(self, from_addr: str, to_addr: str, subject: str, body: str, reply_to_thread: str | None = None) -> tuple[int, dict[str, Any]]:
         subject = (subject or "").strip()
         to_addr = (to_addr or "").strip()
         if not to_addr or not subject:
             return 400, {"error": "to and subject are required"}
         with self._lock:
+            if reply_to_thread:
+                thread = next((t for t in self.threads if t["id"] == reply_to_thread), None)
+                if thread is None:
+                    return 404, {"error": "thread to reply to not found"}
+                n = len(thread["messages"]) + 1
+                msg = {
+                    "id": f"{thread['id']}-r{n}", "from": from_addr or f"operator@{self.org}",
+                    "from_did": "did:key:zQ3shOperator", "trust": VERIFIED_MACHINE, "trust_score": 900,
+                    "intent": "mail.reply.v1", "human_markdown": body or "",
+                    "typed_intent": {"command": "mail.reply.v1", "args": {"to": to_addr, "in_reply_to": thread["messages"][-1]["id"]}},
+                    "postage": None, "capability": "mail.reply.v1", "created_at": int(__import__("time").time()),
+                }
+                thread["messages"].append(msg)
+                thread["replied"] = True
+                self._event(thread["id"], "reply", f"reply to {to_addr}")
+                return 200, {"ok": True, "thread": self._thread_summary(thread), "replied": True}
             n = len([t for t in self.threads if t["id"].startswith("th-c")]) + 1
             tid = f"th-c{n:03d}"
             mid = f"m-c{n:03d}"
