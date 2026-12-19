@@ -1,5 +1,12 @@
 # Changelog — Postboxd (`MIMP`)
 
+## [Unreleased] — 2026-12-19 (payments: Cashu wallet client, settlement receipts)
+
+- **Cashu wallet-shaped client** (`postboxd/payments/cashu_wallet.py`): mint quote/mint, send/receive, swap and check-state over an injectable HTTP transport; real BDHKE blind/unblind over the repo's secp256k1; NUT-12 DLEQ verification when the mint provides it, otherwise an explicit `keyset-only` limited level; V3 `cashuA` token encode/decode (V4 `cashuB` rejected explicitly); local replay plus mint `SPENT`/`PENDING` double-spend handling; in-memory `DryRunMintTransport` for offline runs.
+- **Abundance HODL settlement adapter** (`postboxd/payments/settlement.py`): maps create/settle onto the existing daemon client; testnet by default; mainnet refused unless explicitly allowed and then warns loudly; idempotent `settle` (replay returns the same receipt, no second backend call; key/order reuse conflicts); dry-run backend.
+- **Signed settlement receipts**: canonical JSON + from-spec Ed25519 (`postboxd/payments/ed25519.py`, RFC 8032 vectors); verify and tamper detection; carries order id, amount, unit, mint, network, payment hash and preimage hash (never the preimage).
+- **Dry-run mode**: `python -m postboxd.payments` runs the full Cashu + settlement flow against in-memory fakes and prints the plan with zero network calls; `tests/test_postage_live.py` is the opt-in live testnet check (skipped by default); `docs/31-PAYMENTS-AND-SETTLEMENT.md` documents the live testnet checklist.
+
 ## [`v0.5.0`] — 2026-12-19
 
 - Signed-request auth (`inbox/auth.py`, NIP-98-style kind 27235 events, BIP-340, replay cache, roles viewer/approver/admin; enabled by `INBOX_AUTH_KEYS`; webhooks and SSE exempt).
