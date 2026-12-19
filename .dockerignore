@@ -1,0 +1,14 @@
+.git
+.github
+__pycache__
+*.py[cod]
+*.db
+*.db-wal
+*.db-shm
+.postboxd_data
+.venv
+dist
+build
+*.egg-info
+rust/*/target
+docs/screenshots

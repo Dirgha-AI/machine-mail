@@ -1,5 +1,13 @@
 # Changelog — Postboxd (`MIMP`)
 
+## [`v0.5.0`] — 2026-12-19
+
+- Signed-request auth (`inbox/auth.py`, NIP-98-style kind 27235 events, BIP-340, replay cache, roles viewer/approver/admin; enabled by `INBOX_AUTH_KEYS`; webhooks and SSE exempt).
+- Live Nostr rail bridge (`inbox/nostr_sync.py`: pull kind-1059 gift wraps from public relays into threads, publish threads back; `python -m inbox nostr-sync`).
+- Zero-cost deployment kit (`Dockerfile`, `docker-compose.yml`, `docs/30-FREE-DEPLOYMENT.md`).
+- Key transparency log (`postboxd/keytransparency.py`: Merkle inclusion proofs, signed checkpoints, split-view detection).
+- Paper v0.5.
+
 ## [`v0.4.1`] — 2026-12-19
 
 - Replay-safe fiat/x402 settlement (idempotent mark_paid/mark_settled), shared ledger for ledger-settled rails, fixed-price auto-capture on webhook settlement, `POST /api/x402/settle`.

@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from postboxd.ratelimit import TokenBucketLimiter
 
+from .auth import AuthError, AuthPolicy, load_keys_from_env, verify_signed_request
 from .store import InboxStore
 from .taxonomy import taxonomy
 from .ui import WEB_UI
@@ -24,11 +25,15 @@ class InboxHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, addr: tuple[str, int], store: InboxStore, limiter: TokenBucketLimiter | None = None) -> None:
+    def __init__(self, addr: tuple[str, int], store: InboxStore, limiter: TokenBucketLimiter | None = None,
+                 auth: AuthPolicy | None = None) -> None:
         self.store = store
         # Per-IP token bucket; generous defaults so a browser (HTML + API + SSE)
         # never notices, while floods get 429.
         self.limiter = limiter if limiter is not None else TokenBucketLimiter(rate=50.0, burst=200.0)
+        # Signed-request auth turns on automatically when keys are configured
+        # (INBOX_AUTH_KEYS / INBOX_AUTH_KEYS_FILE); otherwise it stays off.
+        self.auth = auth if auth is not None else AuthPolicy(load_keys_from_env())
         super().__init__(addr, _Handler)
 
 
@@ -52,12 +57,46 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _authorize(self, method: str, body: bytes) -> bool:
+        """Enforce signed-request auth when enabled. Returns True when the
+        request may proceed; otherwise sends 401/403 and returns False."""
+        policy = getattr(self.server, "auth", None)
+        if policy is None or not policy.enabled:
+            return True
+        path = urlparse(self.path).path
+        # Exemptions: / and /healthz are public; the SSE stream cannot carry an
+        # Authorization header from EventSource; provider webhooks authenticate
+        # with their own HMAC signature (Stripe/Razorpay/LS/Paddle) in the handler.
+        if method == "GET" and path in ("/", "/healthz", "/api/events"):
+            return True
+        if method == "POST" and path.startswith("/api/webhooks/"):
+            return True
+        try:
+            pubkey = verify_signed_request(
+                self.headers.get("Authorization", ""), method, self.path, body
+            )
+        except AuthError:
+            self._json(401, {"error": "auth required"})
+            return False
+        role = policy.role_for(pubkey)
+        if role is None:
+            self._json(401, {"error": "auth required"})
+            return False
+        if not policy.can(role, method, urlparse(self.path).path):
+            self._json(403, {"error": "forbidden"})
+            return False
+        return True
+
     def do_GET(self) -> None:  # noqa: N802
         store: InboxStore = self.server.store  # type: ignore[attr-defined]
         if not self.server.limiter.allow(str(self.client_address[0])):  # type: ignore[attr-defined]
             self._json(429, {"error": "rate limited"})
             return
         path = urlparse(self.path).path
+        auth = getattr(self.server, "auth", None)
+        if auth is not None and auth.enabled and path not in ("/", "/healthz"):
+            if not self._authorize("GET", b""):
+                return
         if path == "/":
             self._html(200, WEB_UI)
             return
@@ -164,6 +203,11 @@ class _Handler(BaseHTTPRequestHandler):
         if length > limit:
             self._json(413, {"error": "body too large"})
             return
+        # Read the exact body bytes up front so the signed payload hash can be
+        # verified before any routing or JSON parsing.
+        raw_bytes = self.rfile.read(length) if length else b""
+        if not self._authorize("POST", raw_bytes):
+            return
         if path == "/api/webhooks/fiat":
             # Provider webhook: the signature is computed over the raw body, so this
             # branch runs before the generic JSON parsing below.
@@ -172,12 +216,12 @@ class _Handler(BaseHTTPRequestHandler):
             if not secret:
                 self._json(500, {"error": "webhook secret not configured"})
                 return
-            raw = self.rfile.read(length) if length else b""
+            raw = raw_bytes
             sig = self.headers.get("Stripe-Signature" if provider == "stripe" else "X-Razorpay-Signature", "")
             code, res = store.handle_fiat_webhook(raw, sig, secret, provider)
             self._json(code, res)
             return
-        raw = self.rfile.read(length) if length else b"{}"
+        raw = raw_bytes if raw_bytes else b"{}"
         try:
             body = json.loads(raw.decode("utf-8") or "{}")
         except (json.JSONDecodeError, UnicodeDecodeError):

@@ -1,3 +1,3 @@
 """Inbox - the agent mail console for machines (built on Machine Mail / MIMP)."""
 
-__version__ = "0.4.1"
+__version__ = "0.5.0"

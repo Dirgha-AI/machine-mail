@@ -1,0 +1,59 @@
+# Dirgha Inbox — free/local compose stack.
+#
+#   docker compose up -d --build
+#   open http://127.0.0.1:8090/
+#
+# The web console + JSON API is bound to loopback ONLY (127.0.0.1). The app has
+# no built-in authentication in this tree (there is no inbox/auth.py yet), so do
+# not change the port mapping to 0.0.0.0 or put a public tunnel in front of it.
+# See docs/30-FREE-DEPLOYMENT.md.
+
+services:
+  inbox:
+    build: .
+    image: dirgha-inbox:local
+    container_name: dirgha-inbox
+    ports:
+      - "127.0.0.1:8090:8090"
+    volumes:
+      - inbox-data:/data
+    restart: unless-stopped
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=4).status == 200 else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # OPTIONAL, DISABLED BY DEFAULT — Cloudflare quick tunnel (free, no account).
+  #
+  #   docker compose --profile tunnel up -d
+  #
+  # WARNING: a quick tunnel gives a PUBLIC random https://*.trycloudflare.com URL
+  # with NO authentication. Anyone who learns the URL can read every thread and
+  # call every mutating endpoint (compose, reset, import, webhooks, MCP, ...).
+  # Inbox currently ships NO request authentication, so enabling this exposes an
+  # unauthenticated admin API to the internet. Enable it only after an
+  # authenticating layer is in place (e.g. a reverse proxy that enforces auth, or
+  # a future signed-request auth via INBOX_AUTH_KEYS). Prefer Tailscale Serve /
+  # LAN instead — see docs/30-FREE-DEPLOYMENT.md.
+  # ---------------------------------------------------------------------------
+  # inbox-tunnel:
+  #   image: cloudflare/cloudflared:latest
+  #   command: tunnel --no-autoupdate --url http://inbox:8090
+  #   restart: unless-stopped
+  #   depends_on:
+  #     inbox:
+  #       condition: service_healthy
+  #   profiles: ["tunnel"]
+
+volumes:
+  inbox-data:
