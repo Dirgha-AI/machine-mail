@@ -25,6 +25,14 @@ Initialisation follows the Signal spec: Alice (initiator) knows Bob's initial
 ratchet public key and immediately performs a DH ratchet step; Bob starts with
 a root key equal to the shared secret and performs his first DH ratchet step
 when Alice's first message arrives.
+
+Header confidentiality is provided by the transport (the whole envelope,
+header included, is encrypted by NIP-44 inside NIP-59), not by this module.
+The header is authenticated as associated data by the per-message MAC.
+
+``dh_key_factory`` is a test/vector seam: production callers never pass it and
+the default is `secrets.token_hex(32)`. Deterministic factories let
+``tests/test_ratchet_vectors.py`` pin a reproducible transcript.
 """
 
 from __future__ import annotations
@@ -32,6 +40,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+from collections.abc import Callable
 from typing import Any
 
 from postboxd.crypto_hal import (
@@ -59,6 +68,11 @@ MAX_COUNTER = 2**32
 STATE_SCHEMA_VERSION = 1
 
 _HEADER_SEP = b":"  # dh is fixed-width hex, so "dh:pn:n" is unambiguous
+
+
+def _generate_dh_priv() -> str:
+    """Fresh 32-byte secp256k1 ratchet private key as hex (the default DH source)."""
+    return secrets.token_hex(32)
 
 
 # ---------------------------------------------------------------------------
@@ -136,7 +150,9 @@ class DoubleRatchetSession:
     message, matching the Signal specification.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, dh_key_factory: Callable[[], str] | None = None) -> None:
+        # Test/vector seam only: production always uses the default CSPRNG source.
+        self._dh_key_factory: Callable[[], str] = dh_key_factory or _generate_dh_priv
         self.dh_priv: str = ""
         self.dh_pub: str = ""
         self.remote_pub: str | None = None
@@ -152,11 +168,16 @@ class DoubleRatchetSession:
     # -- construction -------------------------------------------------------
 
     @classmethod
-    def init_as_alice(cls, shared_secret: bytes, remote_pub_x_hex: str) -> "DoubleRatchetSession":
+    def init_as_alice(
+        cls,
+        shared_secret: bytes,
+        remote_pub_x_hex: str,
+        dh_key_factory: Callable[[], str] | None = None,
+    ) -> "DoubleRatchetSession":
         """Initiator: immediately performs a DH ratchet step against the peer's ratchet key."""
         secret = _check_shared_secret(shared_secret)
-        self = cls()
-        self.dh_priv = secrets.token_hex(32)
+        self = cls(dh_key_factory=dh_key_factory)
+        self.dh_priv = self._dh_key_factory()
         self.dh_pub = schnorr_derive_pubkey(self.dh_priv)
         self.remote_pub = remote_pub_x_hex
         self.root_key, self.ck_s = _kdf_rk(
@@ -165,10 +186,15 @@ class DoubleRatchetSession:
         return self
 
     @classmethod
-    def init_as_bob(cls, shared_secret: bytes, own_priv_hex: str) -> "DoubleRatchetSession":
+    def init_as_bob(
+        cls,
+        shared_secret: bytes,
+        own_priv_hex: str,
+        dh_key_factory: Callable[[], str] | None = None,
+    ) -> "DoubleRatchetSession":
         """Responder: owns the initial ratchet key pair; the root key starts at the shared secret."""
         secret = _check_shared_secret(shared_secret)
-        self = cls()
+        self = cls(dh_key_factory=dh_key_factory)
         self.dh_priv = own_priv_hex
         self.dh_pub = schnorr_derive_pubkey(own_priv_hex)
         self.root_key = secret
@@ -207,13 +233,16 @@ class DoubleRatchetSession:
 
     @classmethod
     def from_dict(
-        cls, data: dict[str, Any], max_skipped: int = MAX_SKIP_STORE
+        cls,
+        data: dict[str, Any],
+        max_skipped: int = MAX_SKIP_STORE,
+        dh_key_factory: Callable[[], str] | None = None,
     ) -> "DoubleRatchetSession":
         """Restore a session from :meth:`to_dict`.
 
-        Rejects unknown schema versions, malformed keys/counters and states
-        holding more than ``max_skipped`` skipped keys (default
-        :data:`MAX_SKIP_STORE`).
+        Rejects unknown schema versions, malformed keys/counters, a public key
+        that does not match its private key, and states holding more than
+        ``max_skipped`` skipped keys (default :data:`MAX_SKIP_STORE`).
 
         SECURITY: restored state contains private DH and chain keys - it is as
         sensitive as the device's long-term keys; keep it in encrypted storage.
@@ -225,9 +254,11 @@ class DoubleRatchetSession:
         if not isinstance(max_skipped, int) or isinstance(max_skipped, bool) or max_skipped < 0:
             raise ValueError("max_skipped must be a non-negative int")
 
-        session = cls()
+        session = cls(dh_key_factory=dh_key_factory)
         session.dh_priv = _parse_hex32(data.get("dh_priv"), "dh_priv").hex()
         session.dh_pub = _parse_hex32(data.get("dh_pub"), "dh_pub").hex()
+        if schnorr_derive_pubkey(session.dh_priv) != session.dh_pub:
+            raise ValueError("invalid ratchet state: dh_pub does not match dh_priv")
         remote_pub = data.get("remote_pub")
         session.remote_pub = (
             None if remote_pub is None else _parse_hex32(remote_pub, "remote_pub").hex()
@@ -394,7 +425,7 @@ class DoubleRatchetSession:
         self.root_key, self.ck_r = _kdf_rk(
             self.root_key, secp256k1_ecdh(self.dh_priv, remote_pub)
         )
-        self.dh_priv = secrets.token_hex(32)
+        self.dh_priv = self._dh_key_factory()
         self.dh_pub = schnorr_derive_pubkey(self.dh_priv)
         self.root_key, self.ck_s = _kdf_rk(
             self.root_key, secp256k1_ecdh(self.dh_priv, remote_pub)
