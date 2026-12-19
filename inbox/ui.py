@@ -17,20 +17,24 @@ WEB_UI = r"""<!doctype html>
   --bg:#0a0a0b;--bg-elev:#0f0f11;--surface:#141416;--surface-2:#1a1a1d;--surface-3:#202024;
   --border:rgba(255,255,255,.07);--border-strong:rgba(255,255,255,.13);
   --text:#f5f5f7;--text-2:#a1a1aa;--text-3:#71717a;
-  --accent:#0a84ff;--green:#30d158;--amber:#ffd60a;--red:#ff453a;
+  --accent:#f5f5f7;
   --radius:12px;--radius-sm:8px;
-  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Geist","Inter","Segoe UI",system-ui,sans-serif;
-  --mono:"SF Mono","Geist Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --mono:"SF Mono","JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
+html[data-theme="light"] .b-ok{background:rgba(0,0,0,.07);color:var(--text)}
+html[data-theme="light"] .b-warn{background:rgba(0,0,0,.04);color:var(--text-2)}
+html[data-theme="light"] .b-bad{background:transparent;color:var(--text-2)}
+html[data-theme="light"] .b-mut{background:rgba(0,0,0,.03);color:var(--text-3)}
 html[data-theme="light"]{
   --bg:#f7f7f8;--bg-elev:#f0f0f2;--surface:#ffffff;--surface-2:#f4f4f6;--surface-3:#ebebee;
   --border:rgba(0,0,0,.08);--border-strong:rgba(0,0,0,.16);
   --text:#1d1d1f;--text-2:#515154;--text-3:#86868b;
-  --accent:#007aff;--green:#1f9d45;--amber:#b7791f;--red:#d70015;
+  --accent:#1d1d1f;
 }
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
 *{box-sizing:border-box}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+:focus-visible{outline:2px solid var(--text);outline-offset:2px;border-radius:6px}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--text);font:13.5px/1.45 var(--font);-webkit-font-smoothing:antialiased;overflow:hidden}
 button,input,textarea,select{font:inherit;color:inherit}
@@ -79,10 +83,10 @@ svg{display:block;flex:none}
 .row{display:flex;align-items:flex-start;gap:10px;padding:11px 12px 11px 10px;border-bottom:1px solid var(--border);cursor:pointer;position:relative;transition:background .12s}
 .row:hover{background:rgba(255,255,255,.025)}
 .row.sel{background:rgba(255,255,255,.065)}
-.row.sel::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:2px;border-radius:2px;background:var(--accent)}
+.row.sel::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:2px;border-radius:2px;background:var(--text)}
 .row .star{color:var(--text-3);opacity:.55;padding-top:2px;cursor:pointer;transition:color .12s,opacity .12s}
 .row .star:hover{opacity:1;color:var(--text-2)}
-.row .star.on{color:var(--amber);opacity:1}
+.row .star.on{color:var(--text);opacity:1}
 .avatar{width:32px;height:32px;flex:0 0 32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:var(--text-2);background:linear-gradient(180deg,#26262a,#1b1b1e);border:1px solid var(--border);letter-spacing:.02em}
 .rowmain{flex:1;min-width:0}
 .rowline1{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
@@ -94,11 +98,11 @@ svg{display:block;flex:none}
 .snip{font-size:12px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
 .rowflags{margin-top:6px;display:flex;gap:4px;flex-wrap:wrap;align-items:center}
 .badge{font-size:10px;font-weight:600;padding:2px 7px;border-radius:999px;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap;background:rgba(255,255,255,.06);color:var(--text-2)}
-.b-ok{background:rgba(48,209,88,.12);color:#5ee08a}
-.b-warn{background:rgba(255,214,10,.12);color:#ffd84d}
-.b-bad{background:rgba(255,69,58,.14);color:#ff6961}
-.b-acc{background:rgba(10,132,255,.15);color:#6cb4ff}
-.b-mut{background:rgba(255,255,255,.06);color:var(--text-3)}
+.b-ok{background:rgba(255,255,255,.10);color:var(--text)}
+.b-warn{background:rgba(255,255,255,.05);color:var(--text-2)}
+.b-bad{background:transparent;color:var(--text-2);box-shadow:inset 0 0 0 1px var(--border-strong)}
+.b-acc{background:rgba(255,255,255,.07);color:var(--text-2)}
+.b-mut{background:rgba(255,255,255,.04);color:var(--text-3)}
 .flag{display:inline-block;font-size:10.5px;padding:2px 7px;border-radius:6px;background:rgba(255,255,255,.05);border:1px solid var(--border);color:var(--text-2);font-family:var(--mono)}
 
 /* reading pane */
@@ -118,7 +122,7 @@ svg{display:block;flex:none}
 .card h3{margin:0 0 10px;font-size:10.5px;font-weight:600;color:var(--text-3);text-transform:uppercase;letter-spacing:.08em}
 .mono{font-family:var(--mono);font-size:11.5px;word-break:break-all;color:var(--text-2)}
 .prose{background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:12px 14px;white-space:pre-wrap;color:var(--text);font-size:13.5px;line-height:1.55}
-.prose.q{border-color:rgba(255,69,58,.3);background:rgba(255,69,58,.05)}
+.prose.q{border-color:var(--border-strong);background:var(--surface-2)}
 pre{background:var(--bg-elev);border:1px solid var(--border);border-radius:10px;padding:12px 14px;overflow:auto;font-size:12px;margin:0;font-family:var(--mono);color:#d4d4d8;line-height:1.5}
 .actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center}
 button{background:rgba(255,255,255,.06);color:var(--text);border:1px solid var(--border-strong);border-radius:8px;padding:7px 14px;cursor:pointer;font-weight:500;font-size:12.5px;transition:background .12s,border-color .12s,transform .08s}
@@ -126,8 +130,8 @@ button:hover{background:rgba(255,255,255,.1)}
 button:active{transform:scale(.99)}
 button.primary{background:#f5f5f7;color:#0a0a0b;border-color:transparent;font-weight:600}
 button.primary:hover{background:#ffffff}
-button.danger{background:rgba(255,69,58,.1);border-color:rgba(255,69,58,.35);color:#ff6961}
-button.danger:hover{background:rgba(255,69,58,.16)}
+button.danger{background:transparent;border-color:var(--border-strong);color:var(--text-2)}
+button.danger:hover{background:rgba(255,255,255,.06);color:var(--text)}
 button:disabled{opacity:.35;cursor:not-allowed;transform:none}
 select{background:var(--surface-2);border:1px solid var(--border-strong);border-radius:8px;padding:7px 10px;color:var(--text);font-size:12.5px;outline:none}
 .msg{font-size:12px;color:var(--text-3);margin-top:8px;line-height:1.5}
@@ -282,7 +286,7 @@ async function openThread(id){SEL=id;document.getElementById('layout').classList
  <div class="senderline">${av(m.from,36)}<div><div class="who">${esc(m.from)} ${badge(t.trust)}</div><div class="meta mono">${esc(m.from_did||'no did:key · legacy sender')}</div></div><span class="time">${fmtTime(m.created_at)} · trust ${esc(t.trust_score)} · ${stateBadge(t.task_state)}</span></div>
  <div class="card"><h3>Message · display-only plane</h3>
   <div class="prose ${q?'q':''}">${esc(fenced)}</div>
-  ${q?'<div class="msg" style="color:#ff6961">Quarantined · this text can never trigger an action.</div>':''}</div>
+  ${q?'<div class="msg" style="color:var(--text-2)">Quarantined · this text can never trigger an action.</div>':''}</div>
  <div class="card"><h3>Typed intent · capability-gated plane</h3>
   <pre>${esc(JSON.stringify(m.typed_intent,null,2))}</pre>
   <div class="msg">capability <span class="mono">${esc(m.capability||'none')}</span> · postage ${m.postage?`<span class="mono">${esc(m.postage.bond_id)} · ${esc(m.postage.amount_sats)} sats · ${esc(m.postage.state)}</span>`:'none'}</div>
@@ -296,7 +300,7 @@ async function openThread(id){SEL=id;document.getElementById('layout').classList
   <div class="msg">${esc(tri.rationale)}</div></div>
  <div class="card"><h3>Paid inbox · priority access</h3>
   <div class="msg" style="margin-top:0">Reserve <b style="color:var(--text-2)">${esc((STATE.price_policy||{}).base_price_sats||0)} sats</b> · ${((STATE.price_policy||{}).auction)?'auction · '+esc((STATE.price_policy||{}).slots)+' slots':'fixed price'} · refund on reply ${((STATE.price_policy||{}).refund_on_reply)?'on':'off'}</div>
-  ${cur.priority?`<div class="msg" style="color:#5ee08a">In priority inbox · ${esc(cur.bid_amount)} sats</div>`:`<div class="actions"><input id="bid-amt" type="number" min="1" value="${esc((STATE.price_policy||{}).base_price_sats||100)}" style="width:110px;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:8px;padding:7px 10px;color:var(--text)"/><button class="primary" id="b-bid">Pay to prioritise</button><button id="b-close-auction">Close auction</button></div>`}</div>
+  ${cur.priority?`<div class="msg" style="color:var(--text-2)">In priority inbox · ${esc(cur.bid_amount)} sats</div>`:`<div class="actions"><input id="bid-amt" type="number" min="1" value="${esc((STATE.price_policy||{}).base_price_sats||100)}" style="width:110px;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:8px;padding:7px 10px;color:var(--text)"/><button class="primary" id="b-bid">Pay to prioritise</button><button id="b-close-auction">Close auction</button></div>`}</div>
  <div class="card"><h3>Avatars &amp; swarm</h3>
   <div class="actions" style="margin-top:0"><select id="assign-sel">${avatarOptions(t.assignee)}</select>
    <button id="b-assign">Assign</button>
