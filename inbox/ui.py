@@ -12,6 +12,14 @@ WEB_UI = r"""<!doctype html>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>Dirgha Mail — Inbox</title>
+<link rel="manifest" href="/manifest.webmanifest"/>
+<meta name="theme-color" content="#0a0a0b"/>
+<meta name="application-name" content="Dirgha Mail"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-title" content="Dirgha Mail"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<link rel="apple-touch-icon" href="/icon-192.png"/>
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png"/>
 <style>
 :root{
   --bg:#0a0a0b;--bg-elev:#0f0f11;--surface:#141416;--surface-2:#1a1a1d;--surface-3:#202024;
@@ -356,6 +364,7 @@ fetch('/api/taxonomy').then(r=>r.json()).then(tx=>{el('legend').innerHTML='<span
 let __live=null;
 if(!location.search.includes('noevents')){try{const es=new EventSource('/api/events');es.onmessage=()=>{clearTimeout(__live);__live=setTimeout(()=>{if(!el('compose-ov').classList.contains('open'))load()},150)};}catch(e){}}
 load().then(()=>{try{const p=new URLSearchParams(location.search);const f=p.get('folder');const th=p.get('thread');if(f){FOLDER=f;syncNav();renderChrome();renderList()}if(th)openThread(th)}catch(e){}});
+if('serviceWorker' in navigator && location.protocol!=='file:'){navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(()=>{})}
 </script>
 </body>
 </html>
