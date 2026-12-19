@@ -51,6 +51,8 @@ def _rfc822(entry: dict[str, Any]) -> bytes:
 
 
 class _IMAPHandler(socketserver.StreamRequestHandler):
+    timeout = 60  # idle/slow clients cannot hold a handler thread forever
+
     def handle(self) -> None:  # noqa: C901 - protocol loop
         store: InboxStore = self.server.store  # type: ignore[attr-defined]
         self.wfile.write(b"* OK Dirgha Inbox IMAP4rev1 ready\r\n")
@@ -205,6 +207,8 @@ class _IMAPHandler(socketserver.StreamRequestHandler):
 
 
 class _SMTPHandler(socketserver.StreamRequestHandler):
+    timeout = 60  # idle/slow clients cannot hold a handler thread forever
+
     def handle(self) -> None:
         store: InboxStore = self.server.store  # type: ignore[attr-defined]
         self.wfile.write(b"220 Dirgha Inbox SMTP ready\r\n")

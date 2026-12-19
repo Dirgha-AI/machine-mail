@@ -4,9 +4,12 @@ from __future__ import annotations
 import json
 import os
 import queue
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
+
+from postboxd.ratelimit import TokenBucketLimiter
 
 from .store import InboxStore
 from .taxonomy import taxonomy
@@ -14,14 +17,18 @@ from .ui import WEB_UI
 
 MAX_BODY = 64 * 1024
 MAX_ATTACH_BODY = 12 * 1024 * 1024  # base64 of an 8 MiB attachment plus JSON overhead
+_START = time.time()
 
 
 class InboxHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, addr: tuple[str, int], store: InboxStore) -> None:
+    def __init__(self, addr: tuple[str, int], store: InboxStore, limiter: TokenBucketLimiter | None = None) -> None:
         self.store = store
+        # Per-IP token bucket; generous defaults so a browser (HTML + API + SSE)
+        # never notices, while floods get 429.
+        self.limiter = limiter if limiter is not None else TokenBucketLimiter(rate=50.0, burst=200.0)
         super().__init__(addr, _Handler)
 
 
@@ -47,6 +54,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         store: InboxStore = self.server.store  # type: ignore[attr-defined]
+        if not self.server.limiter.allow(str(self.client_address[0])):  # type: ignore[attr-defined]
+            self._json(429, {"error": "rate limited"})
+            return
         path = urlparse(self.path).path
         if path == "/":
             self._html(200, WEB_UI)
@@ -75,6 +85,15 @@ class _Handler(BaseHTTPRequestHandler):
                 pass
             finally:
                 store.unsubscribe(q)
+            return
+        if path == "/healthz":
+            st = store.state()["stats"]
+            self._json(200, {"ok": True, "org": store.org, "threads": st["threads"], "uptime_s": int(time.time() - _START)})
+            return
+        if path == "/api/metrics":
+            st = store.state()["stats"]
+            self._json(200, {"uptime_s": int(time.time() - _START), **st,
+                             "attachments": len(store.attachments._mem), "bids": len(store.list_bids())})
             return
         if path == "/api/state":
             self._json(200, store.state())
@@ -136,6 +155,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         store: InboxStore = self.server.store  # type: ignore[attr-defined]
+        if not self.server.limiter.allow(str(self.client_address[0])):  # type: ignore[attr-defined]
+            self._json(429, {"error": "rate limited"})
+            return
         path = urlparse(self.path).path
         limit = MAX_ATTACH_BODY if path == "/api/attach" else MAX_BODY
         length = int(self.headers.get("Content-Length", "0") or 0)
@@ -152,25 +174,41 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             raw = self.rfile.read(length) if length else b""
             sig = self.headers.get("Stripe-Signature" if provider == "stripe" else "X-Razorpay-Signature", "")
-            rail = store.paid.rails.get("fiat")
-            if rail is None:
-                self._json(500, {"error": "fiat rail not configured"})
-                return
-            try:
-                res = rail.handle_webhook(raw, sig, secret, provider)
-            except PermissionError as exc:
-                self._json(401, {"error": str(exc)})
-                return
-            except (ValueError, KeyError) as exc:
-                self._json(400, {"error": str(exc)})
-                return
-            self._json(200, {"ok": True, **res})
+            code, res = store.handle_fiat_webhook(raw, sig, secret, provider)
+            self._json(code, res)
             return
         raw = self.rfile.read(length) if length else b"{}"
         try:
             body = json.loads(raw.decode("utf-8") or "{}")
         except (json.JSONDecodeError, UnicodeDecodeError):
             self._json(400, {"error": "invalid JSON body"})
+            return
+        if path == "/api/x402/settle":
+            code, res = store.handle_x402_settled(str(body.get("invoice_id", "")), str(body.get("tx_hash", "")))
+            self._json(code, res)
+            return
+        if path == "/api/import":
+            rumor = body.get("rumor") if isinstance(body.get("rumor"), dict) else body
+            code, res = store.import_mimp_rumor(
+                rumor, trust=str(body.get("trust", "UNVERIFIED_LEGACY")), trust_score=int(body.get("trust_score", 350))
+            )
+            self._json(code, res)
+            return
+        if path == "/mcp":
+            # MCP JSON-RPC over HTTP (streamable-HTTP style request/response).
+            from .mcp import InboxMCPServer
+
+            srv = getattr(self.server, "mcp_server", None)
+            if srv is None:
+                srv = InboxMCPServer(store)
+                self.server.mcp_server = srv  # type: ignore[attr-defined]
+            resp = srv.handle(body if isinstance(body, dict) else {})
+            if resp is None:
+                self.send_response(202)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self._json(200, resp)
             return
 
         if path == "/api/action":

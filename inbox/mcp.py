@@ -213,6 +213,19 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["avatar_id", "sats"],
         },
     },
+    {
+        "name": "inbox_import_rumor",
+        "description": "Import a MIMP-shaped rumor (postboxd build_and_wrap_nip59 output) as a new Inbox thread.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "rumor": {"type": "object"},
+                "trust": {"type": "string", "default": "UNVERIFIED_LEGACY"},
+                "trust_score": {"type": "integer", "default": 350},
+            },
+            "required": ["rumor"],
+        },
+    },
 ]
 
 
@@ -375,6 +388,14 @@ class InboxMCPServer:
             return ok(payload)
         if name == "inbox_avatar_spend":
             code, payload = self.store.avatar_spend(str(args.get("avatar_id", "")), int(args.get("sats", 0)))
+            if code != 200:
+                return fail({"status": code, **payload})
+            return ok(payload)
+        if name == "inbox_import_rumor":
+            code, payload = self.store.import_mimp_rumor(
+                args.get("rumor") if isinstance(args.get("rumor"), dict) else {},
+                str(args.get("trust", "UNVERIFIED_LEGACY")), int(args.get("trust_score", 350)),
+            )
             if code != 200:
                 return fail({"status": code, **payload})
             return ok(payload)

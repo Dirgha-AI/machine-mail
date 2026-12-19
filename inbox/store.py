@@ -191,6 +191,49 @@ class InboxStore:
     def receipts(self, recipient: str | None = None) -> list[dict[str, Any]]:
         return self.paid.receipts(recipient)
 
+    def _apply_rail_settlement_locked(self, bid_id: str) -> dict[str, Any] | None:
+        bid = self.paid.on_rail_settled(bid_id)
+        if bid is None:
+            return None
+        for t in self.threads:
+            if t["id"] == bid["thread_id"]:
+                t["bid"] = bid
+                if bid.get("state") == "PRIORITY":
+                    t["priority"] = True
+        return bid
+
+    def handle_fiat_webhook(self, payload: bytes, signature: str, secret: str, provider: str = "stripe") -> tuple[int, dict[str, Any]]:
+        rail = self.paid.rails.get("fiat")
+        if rail is None:
+            return 500, {"error": "fiat rail not configured"}
+        try:
+            res = rail.handle_webhook(payload, signature, secret, provider)
+        except PermissionError as exc:
+            return 401, {"error": str(exc)}
+        except (ValueError, KeyError) as exc:
+            return 400, {"error": str(exc)}
+        with self._lock:
+            bid = self._apply_rail_settlement_locked(res["bid_id"]) if res.get("bid_id") else None
+            if bid is not None:
+                self._event(bid["thread_id"], "bid", f"{provider} settled ({bid.get('state')})")
+            self._persist()
+        return 200, {"ok": True, **res, "bid": bid}
+
+    def handle_x402_settled(self, invoice_id: str, tx_hash: str = "") -> tuple[int, dict[str, Any]]:
+        rail = self.paid.rails.get("x402")
+        if rail is None:
+            return 500, {"error": "x402 rail not configured"}
+        try:
+            res = rail.mark_settled(invoice_id, tx_hash)
+        except KeyError as exc:
+            return 404, {"error": str(exc)}
+        with self._lock:
+            bid = self._apply_rail_settlement_locked(res["bid_id"]) if res.get("bid_id") else None
+            if bid is not None:
+                self._event(bid["thread_id"], "bid", f"x402 settled ({bid.get('state')})")
+            self._persist()
+        return 200, {"ok": True, **res, "bid": bid}
+
     # ---- avatar budgets ---------------------------------------------------
     def set_avatar_budget(self, avatar_id: str, budget_sats: int) -> tuple[int, dict[str, Any]]:
         with self._lock:
@@ -258,6 +301,29 @@ class InboxStore:
             self._event(thread_id, "swarm", f"best leg {best.get('leg')} ({best.get('avatar_name')}) scored {best.get('score')}")
             self._persist()
             return 200, result
+
+    # ---- MIMP bridge ------------------------------------------------------
+    def import_mimp_rumor(self, rumor: dict[str, Any], trust: str = "UNVERIFIED_LEGACY", trust_score: int = 350) -> tuple[int, dict[str, Any]]:
+        """Import a MIMP-shaped rumor (postboxd build_and_wrap_nip59 output) as a thread."""
+        from .bridge import from_mimp_rumor
+
+        if not isinstance(rumor, dict) or not rumor.get("id"):
+            return 400, {"error": "rumor must be an object with an id"}
+        msg = from_mimp_rumor(rumor, trust=trust, trust_score=trust_score)
+        with self._lock:
+            n = len([t for t in self.threads if t["id"].startswith("th-imp-")]) + 1
+            tid = f"th-imp-{n:03d}"
+            msg["id"] = msg["id"] or f"m-imp-{n:03d}"
+            thread = {
+                "id": tid, "subject": msg.get("intent") or f"Imported {msg['id'][:8]}",
+                "from": msg.get("from") or "unknown@acme.mimp", "from_did": msg.get("from_did", ""),
+                "trust": trust, "trust_score": int(trust_score), "created_at": int(msg.get("created_at") or 0),
+                "messages": [msg],
+            }
+            self.threads.insert(0, thread)
+            self._event(tid, "import", "imported MIMP rumor")
+            self._persist()
+            return 200, {"ok": True, "thread": self._thread_summary(thread)}
 
     # ---- attachments ------------------------------------------------------
     def attach(self, filename: str, mime: str, data_b64: str) -> tuple[int, dict[str, Any]]:
@@ -399,18 +465,48 @@ class InboxStore:
             return None
 
     def search(self, query: str) -> list[dict[str, Any]]:
+        """Free-text search with operators: from:, label:, is:quarantined|priority|starred|archived|unread, has:attachment."""
         q = (query or "").strip().lower()
         with self._lock:
             if not q:
                 return [self._thread_summary(t) for t in self.threads]
+            terms: list[str] = []
+            ops: dict[str, list[str]] = {}
+            for tok in q.split():
+                if ":" in tok:
+                    k, v = tok.split(":", 1)
+                    if k in ("from", "label", "is", "has") and v:
+                        ops.setdefault(k, []).append(v)
+                        continue
+                terms.append(tok)
             hits = []
             for t in self.threads:
+                last = t["messages"][-1] if t.get("messages") else {}
+                tri = triage_message(last)
                 blob = " ".join(
                     [t.get("subject", ""), t.get("from", ""), t.get("from_did", "")]
                     + [f"{m.get('intent', '')} {m.get('human_markdown', '')}" for m in t["messages"]]
                 ).lower()
-                if q in blob:
-                    hits.append(self._thread_summary(t))
+                if any(term not in blob for term in terms):
+                    continue
+                senders = " ".join([t.get("from", "")] + [m.get("from", "") for m in t["messages"]]).lower()
+                if any(v not in senders for v in ops.get("from", [])):
+                    continue
+                labels = [str(x).lower() for x in t.get("labels", [])]
+                if any(v not in labels for v in ops.get("label", [])):
+                    continue
+                states = {
+                    "quarantined": tri.quarantined or t.get("trust") == QUARANTINED,
+                    "priority": bool(t.get("priority")),
+                    "starred": bool(t.get("starred")),
+                    "archived": bool(t.get("archived")),
+                    "unread": self._task_state(t, tri) == "input-required",
+                }
+                if any(not states.get(v, False) for v in ops.get("is", [])):
+                    continue
+                if any(v != "attachment" or not (last.get("attachments") or []) for v in ops.get("has", [])):
+                    continue
+                hits.append(self._thread_summary(t))
             return hits
 
     def _task_state(self, t: dict[str, Any], tri: Any) -> str:

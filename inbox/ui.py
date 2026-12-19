@@ -287,6 +287,11 @@ function swarmHtml(sw){if(!sw||!sw.legs)return '<div class="msg">No swarm run ye
 async function openThread(id){SEL=id;document.getElementById('layout').classList.add('thread-open');const r=await fetch('/api/thread/'+encodeURIComponent(id));const t=await r.json();if(!t||t.error){el('pane').innerHTML='<div class="pane-inner"><div class="empty">Conversation not found</div></div>';return}
  renderList();const m=t.messages[t.messages.length-1];const tri=t.triage;const q=tri.quarantined;const fenced=m.fenced_markdown||m.human_markdown;
  const cur=STATE.threads.find(x=>x.id===id)||{};
+ const msgs=t.messages.map((mm,idx)=>{const last=idx===t.messages.length-1;const atts=(mm.attachments||[]).length?`<div class="msg">${mm.attachments.map(a=>`<a href="/api/attach/${esc(a.hash)}" style="color:var(--text-2);text-decoration:underline">${esc(a.filename)}</a> <span>(${esc(a.size)} B)</span>`).join(' · ')}</div>`:'';return `<div class="card"><h3>${last?'Latest message':'Earlier message'} ${idx+1} / ${t.messages.length} · display-only plane</h3>
+  <div class="msg" style="margin-top:0"><b style="color:var(--text-2)">${esc(mm.from)}</b> ${badge(mm.trust)} · ${fmtTime(mm.created_at)}</div>
+  <div class="prose ${last&&q?'q':''}" style="margin-top:8px">${esc(mm.fenced_markdown||mm.human_markdown||'')}</div>
+  ${last&&q?'<div class="msg" style="color:var(--text-2)">Quarantined · this text can never trigger an action.</div>':''}
+  ${atts}</div>`}).join('');
  el('pane').innerHTML=`<div class="pane-inner">
  <div class="ptool">
   <button class="iconbtn" id="b-back" title="Back">${I.back}</button>
@@ -298,10 +303,7 @@ async function openThread(id){SEL=id;document.getElementById('layout').classList
  </div>
  <div class="psubject">${esc(t.subject)}</div>
  <div class="senderline">${av(m.from,36)}<div><div class="who">${esc(m.from)} ${badge(t.trust)}</div><div class="meta mono">${esc(m.from_did||'no did:key · legacy sender')}</div></div><span class="time">${fmtTime(m.created_at)} · trust ${esc(t.trust_score)} · ${stateBadge(t.task_state)}</span></div>
- <div class="card"><h3>Message · display-only plane</h3>
-  <div class="prose ${q?'q':''}">${esc(fenced)}</div>
-  ${q?'<div class="msg" style="color:var(--text-2)">Quarantined · this text can never trigger an action.</div>':''}
-  ${(m.attachments||[]).length?`<div class="msg">${m.attachments.map(a=>`<a href="/api/attach/${esc(a.hash)}" style="color:var(--text-2);text-decoration:underline">${esc(a.filename)}</a> <span>(${esc(a.size)} B)</span>`).join(' · ')}</div>`:''}</div>
+ ${msgs}
  <div class="card"><h3>Typed intent · capability-gated plane</h3>
   <pre>${esc(JSON.stringify(m.typed_intent,null,2))}</pre>
   <div class="msg">capability <span class="mono">${esc(m.capability||'none')}</span> · postage ${m.postage?`<span class="mono">${esc(m.postage.bond_id)} · ${esc(m.postage.amount_sats)} sats · ${esc(m.postage.state)}</span>`:'none'}</div>
@@ -353,7 +355,7 @@ document.addEventListener('keydown',e=>{if(e.target&&(e.target.tagName==='INPUT'
 fetch('/api/taxonomy').then(r=>r.json()).then(tx=>{el('legend').innerHTML='<span><b style="color:var(--text-2)">Trust</b> '+Object.keys(tx.trust_levels).map(k=>`<span class="flag" title="${esc(tx.trust_levels[k])}">${esc(k)}</span>`).join(' ')+'</span><span><b style="color:var(--text-2)">States</b> '+Object.keys(tx.task_states).map(k=>`<span class="flag" title="${esc(tx.task_states[k])}">${esc(k)}</span>`).join(' ')+'</span>'}).catch(()=>{});
 let __live=null;
 if(!location.search.includes('noevents')){try{const es=new EventSource('/api/events');es.onmessage=()=>{clearTimeout(__live);__live=setTimeout(()=>{if(!el('compose-ov').classList.contains('open'))load()},150)};}catch(e){}}
-load();
+load().then(()=>{try{const p=new URLSearchParams(location.search);const f=p.get('folder');const th=p.get('thread');if(f){FOLDER=f;syncNav();renderChrome();renderList()}if(th)openThread(th)}catch(e){}});
 </script>
 </body>
 </html>

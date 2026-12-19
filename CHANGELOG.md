@@ -1,5 +1,11 @@
 # Changelog — Postboxd (`MIMP`)
 
+## [`v0.4.1`] — 2026-12-19
+
+- Replay-safe fiat/x402 settlement (idempotent mark_paid/mark_settled), shared ledger for ledger-settled rails, fixed-price auto-capture on webhook settlement, `POST /api/x402/settle`.
+- Inbox HTTP rate limiting (per-IP token bucket, 429), `/healthz`, `/api/metrics`, MCP over HTTP (`POST /mcp`, 23 tools), MIMP import (`/api/import` + `inbox_import_rumor`).
+- Full thread view, search operators, demo URL params, IMAP/SMTP gateway idle timeout, fuzz tests (460 total).
+
 ## [`v0.4.0`] — 2026-12-19
 
 - **Inbox console (Gmail-style)**: monochrome polished UI (Apple/Gemini-like), folders (Inbox, Priority, Starred, Needs review, Quarantined, Sent, Archive, Trash), search, labels, stars, archive, trash, undo-send, reply threading, attachments, bulk actions, SSE live updates, light/dark theme, responsive drawer, reduced-motion + focus rings, compose modal a11y.

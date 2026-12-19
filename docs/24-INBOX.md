@@ -49,6 +49,19 @@ postboxd (engine)  --MIMP envelopes-->  inbox/bridge.py  -->  inbox/store.py
 - **Live updates**: `GET /api/events` is a Server-Sent Events stream; every mutation notifies subscribers and the UI refreshes via `EventSource` (append `?noevents=1` to disable, e.g. for headless screenshots).
 - **Bulk actions**: row checkboxes + select-all + a bulk bar; `POST /api/bulk` and MCP `inbox_bulk_action` support approve / reject / slash / refund / archive / unarchive / trash / restore / star / unstar with per-thread results (the gate still applies per thread).
 
+## Hardening closes (post-v0.4.0)
+
+- **Replay-safe settlement**: fiat/x402 `mark_paid`/`mark_settled` are idempotent (a replayed provider webhook never re-holds or resets a settled bid); ledger-settled rails share one ledger so `earnings`/`withdraw` see every capture; fixed-price fiat/x402 bids auto-capture on settlement (`POST /api/x402/settle`).
+- **HTTP rate limit**: per-IP token bucket on every GET/POST (429 on flood; generous defaults 50/s burst 200).
+- **Full thread view**: every message in a conversation is rendered (earlier messages read-only, latest keeps the gate actions).
+- **Search operators**: `from:`, `label:`, `is:quarantined|priority|starred|archived|unread`, `has:attachment`.
+- **Ops surface**: `GET /healthz`, `GET /api/metrics`.
+- **MCP over HTTP**: `POST /mcp` (JSON-RPC request/response; 202 for notifications) alongside the stdio server — 23 tools.
+- **MIMP import**: `POST /api/import` and MCP `inbox_import_rumor` bring a postboxd NIP-59 rumor into Inbox as a thread.
+- **Gateway hardening**: 60 s idle timeout on IMAP/SMTP handlers; garbage/oversized lines do not break the session.
+- **Demo URLs**: `?thread=th-004`, `?folder=quarantined` (any folder name), `?noevents=1`.
+- **Fuzz tests**: deterministic random inputs against attachment base64, webhook signatures, triage, bulk/search.
+
 ## Demo script (4 minutes)
 
 1. Open the console — six threads, stats row (verified, quarantined, sats refunded/slashed).

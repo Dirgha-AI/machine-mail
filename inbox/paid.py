@@ -209,12 +209,12 @@ class FiatInvoiceRail(PaymentRail):
 
     PROVIDERS = ("stripe", "razorpay", "lemonsqueezy", "paddle")
 
-    def __init__(self, provider: str = "stripe") -> None:
+    def __init__(self, provider: str = "stripe", ledger: LocalLedgerRail | None = None) -> None:
         if provider not in self.PROVIDERS:
             raise ValueError(f"unsupported fiat provider: {provider}")
         self.provider = provider
         self.invoices: dict[str, dict[str, Any]] = {}
-        self._local = LocalLedgerRail()
+        self._local = ledger if ledger is not None else LocalLedgerRail()
 
     def hold(self, bid_id: str, sender: str, recipient: str, amount_sats: int) -> dict[str, Any]:
         inv_id = f"inv_{secrets.token_hex(6)}"
@@ -224,6 +224,10 @@ class FiatInvoiceRail(PaymentRail):
 
     def mark_paid(self, invoice_id: str) -> dict[str, Any]:
         inv = self.invoices[invoice_id]
+        if inv["paid"]:
+            # Idempotent: providers retry webhooks. Never re-hold or reset a
+            # bid that may already be captured/settled.
+            return {"ok": True, "bid_id": inv["bid_id"], "state": "ALREADY_PAID", "idempotent": True}
         inv["paid"] = True
         self._local.hold(inv["bid_id"], inv["sender"], inv["recipient"], inv["amount_sats"])
         return {"ok": True, "bid_id": inv["bid_id"], "state": ESCROWED}
@@ -344,12 +348,12 @@ class X402Rail(PaymentRail):
 
     name = "x402"
 
-    def __init__(self, network: str = "base", asset: str = "USDC", sats_per_usdc: int = 1000) -> None:
+    def __init__(self, network: str = "base", asset: str = "USDC", sats_per_usdc: int = 1000, ledger: LocalLedgerRail | None = None) -> None:
         self.network = network
         self.asset = asset
         self.sats_per_usdc = sats_per_usdc
         self.invoices: dict[str, dict[str, Any]] = {}
-        self._local = LocalLedgerRail()
+        self._local = ledger if ledger is not None else LocalLedgerRail()
 
     def hold(self, bid_id: str, sender: str, recipient: str, amount_sats: int) -> dict[str, Any]:
         inv_id = f"x402_{secrets.token_hex(6)}"
@@ -365,6 +369,8 @@ class X402Rail(PaymentRail):
 
     def mark_settled(self, invoice_id: str, tx_hash: str = "") -> dict[str, Any]:
         inv = self.invoices[invoice_id]
+        if inv["paid"]:
+            return {"ok": True, "bid_id": inv["bid_id"], "state": "ALREADY_PAID", "idempotent": True, "tx_hash": inv["tx_hash"]}
         inv["paid"] = True
         inv["tx_hash"] = tx_hash
         self._local.hold(inv["bid_id"], inv["sender"], inv["recipient"], inv["amount_sats"])
@@ -388,13 +394,18 @@ class X402Rail(PaymentRail):
 
 
 def default_rails() -> dict[str, PaymentRail]:
-    """The rails an Inbox store starts with: ledger, cashu, abundance, fiat, x402."""
+    """The rails an Inbox store starts with: ledger, cashu, abundance, fiat, x402.
+
+    Ledger-settled rails (ledger, fiat, x402) share one LocalLedgerRail so the
+    recipient's balance, earnings and withdrawals see every captured payment.
+    """
+    ledger = LocalLedgerRail()
     return {
-        "ledger": LocalLedgerRail(),
+        "ledger": ledger,
         "cashu": CashuBondRail(),
         "abundance": AbundanceRail(),
-        "fiat": FiatInvoiceRail("stripe"),
-        "x402": X402Rail(),
+        "fiat": FiatInvoiceRail("stripe", ledger=ledger),
+        "x402": X402Rail(ledger=ledger),
     }
 
 
@@ -572,6 +583,19 @@ class PaidInboxEngine:
         if bid is None:
             raise KeyError(f"unknown bid: {bid_id}")
         return bid
+
+    def on_rail_settled(self, bid_id: str) -> dict[str, Any]:
+        """Called after a delayed rail (fiat/x402) reports the funds are held.
+
+        For fixed-price policies the bid is captured immediately (the recipient
+        gets paid); auction policies wait for ``close_auction``.
+        """
+        bid = self._require(bid_id)
+        policy = self.policies.get(bid.recipient)
+        if bid.state == ESCROWED and (policy is None or not policy.auction):
+            self.rails[bid.rail].capture(bid_id)
+            bid.state = PRIORITY
+        return bid.to_dict()
 
     def list_bids(self, recipient: str | None = None) -> list[dict[str, Any]]:
         bids = [b for b in self.bids.values() if recipient is None or b.recipient == recipient]
