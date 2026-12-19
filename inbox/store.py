@@ -19,6 +19,7 @@ from .persistence import SqlitePersistence
 from .swarm import run_swarm
 from .taxonomy import fence_external
 from .triage import postage_is_locked, triage_message
+from .verification import VerificationCenter
 
 ALLOWED_ACTIONS = {"approve", "reject", "refund", "slash"}
 
@@ -33,6 +34,7 @@ class InboxStore:
         self.threads: list[dict] = []
         self.events: list[dict[str, Any]] = []
         self.avatars = AvatarRegistry()
+        self.verification = VerificationCenter()
         self.paid = PaidInboxEngine(default_rails())
         # Default policy: the operator's inbox accepts paid priority messages.
         self.paid.set_policy("operator@acme.mimp", base_price_sats=100, auction=True, slots=3)
@@ -61,6 +63,7 @@ class InboxStore:
                 "memory": {a.id: list(a.memory) for a in self.avatars.all()},
                 "budgets": {a.id: {"budget_sats": a.budget_sats, "spent_sats": a.spent_sats} for a in self.avatars.all()},
             },
+            "verification": self.verification.to_dict(),
         }
 
     def _restore(self, snap: dict[str, Any]) -> None:
@@ -95,6 +98,7 @@ class InboxStore:
             if av is not None:
                 av.budget_sats = int(b.get("budget_sats", 0))
                 av.spent_sats = int(b.get("spent_sats", 0))
+        self.verification = VerificationCenter.from_dict(snap.get("verification"))
 
     def _persist(self) -> None:
         if self.persistence is not None:
@@ -435,6 +439,45 @@ class InboxStore:
             self._persist()
             return 200, {"ok": True, "labels": list(thread["labels"])}
 
+    # ---- sender key verification & quarantine ----------------------------
+    def verification_state(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "pins": {address: dict(pin) for address, pin in self.verification.pins.items()},
+                "pending": self.verification.pending(),
+                "changes": [dict(c) for c in self.verification.changes],
+            }
+
+    def observe_sender_key(
+        self,
+        address: str,
+        fingerprint: str,
+        key: str = "",
+        reason: str = "contact_change",
+        kt_seq: int | None = None,
+    ) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            try:
+                change = self.verification.observe(address, fingerprint, key, reason=reason, kt_seq=kt_seq)
+            except ValueError as exc:
+                return 400, {"error": str(exc)}
+            if change is not None:
+                self._event(address, "verification", f"key change staged ({change['reason']})")
+            self._persist()
+            return 200, {"ok": True, "change": change, "pending": self.verification.pending(address)}
+
+    def decide_sender_key(self, address: str, action: str) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            try:
+                resolved = self.verification.decide(address, action)
+            except KeyError as exc:
+                return 404, {"error": str(exc)}
+            except ValueError as exc:
+                return 400, {"error": str(exc)}
+            self._event(address, "verification", f"key change {resolved['state']} ({action})")
+            self._persist()
+            return 200, {"ok": True, "change": resolved, "view": self.verification.view_for(address)}
+
     # ---- reads -----------------------------------------------------------
     def state(self) -> dict[str, Any]:
         with self._lock:
@@ -455,6 +498,7 @@ class InboxStore:
                     tri = triage_message(t["messages"][-1])
                     out["triage"] = tri.to_dict()
                     out["task_state"] = self._task_state(t, tri)
+                    out["verification"] = self.verification.view_for(str(t.get("from", "")))
                     # Untrusted display text is fenced with a per-view nonce so an
                     # agent reading the JSON cannot mistake it for instructions.
                     nonce = secrets.token_hex(4)
@@ -515,6 +559,8 @@ class InboxStore:
             return "completed"
         if status in ("REJECTED", "SLASHED"):
             return "failed"
+        if self.verification.pending(str(t.get("from", ""))):
+            return "input-required"
         if tri.quarantined or tri.suggested_action == "review":
             return "input-required"
         if tri.suggested_action == "auto":
@@ -672,6 +718,7 @@ class InboxStore:
         with self._lock:
             self.threads = build_demo_threads()
             self.events.clear()
+            self.verification = VerificationCenter()
             self.paid = PaidInboxEngine(default_rails())
             self.paid.set_policy("operator@acme.mimp", base_price_sats=100, auction=True, slots=3)
             self._persist()
