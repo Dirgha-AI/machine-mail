@@ -12,6 +12,9 @@ import json
 import sys
 from typing import Any
 
+from postboxd.tool_receipts import ReceiptIssuer
+from postboxd.tool_scopes import ToolScopeEngine
+
 from .store import InboxStore
 from .taxonomy import taxonomy
 from .triage import triage_thread
@@ -230,10 +233,24 @@ TOOLS: list[dict[str, Any]] = [
 
 
 class InboxMCPServer:
-    """Stateless JSON-RPC dispatcher over an InboxStore."""
+    """Stateless JSON-RPC dispatcher over an InboxStore.
 
-    def __init__(self, store: InboxStore | None = None) -> None:
+    With a `tool_scope` engine configured, every `tools/call` must present a
+    valid UCAN-style tool scope (in `params._meta.ucan`) authorizing that exact
+    tool, and `tools/list` only advertises authorized tools: deny by default.
+    With a `receipt_issuer`, each executed call gets an Ed25519-signed receipt
+    attached at `result._meta.receipt`.
+    """
+
+    def __init__(
+        self,
+        store: InboxStore | None = None,
+        tool_scope: ToolScopeEngine | None = None,
+        receipt_issuer: ReceiptIssuer | None = None,
+    ) -> None:
         self.store = store or InboxStore()
+        self.tool_scope = tool_scope
+        self.receipt_issuer = receipt_issuer
 
     # ---- helpers ---------------------------------------------------------
     @staticmethod
@@ -252,6 +269,48 @@ class InboxMCPServer:
         elif flt == "needs_review":
             threads = [t for t in threads if t["task_state"] in ("input-required", "submitted")]
         return threads[: max(1, min(int(limit), 200))]
+
+    @staticmethod
+    def _meta(params: dict[str, Any]) -> dict[str, Any]:
+        meta = params.get("_meta")
+        return meta if isinstance(meta, dict) else {}
+
+    def _scope_token(self, params: dict[str, Any]) -> Any:
+        return self._meta(params).get("ucan")
+
+    def _caller_did(self, params: dict[str, Any]) -> str | None:
+        caller = self._meta(params).get("caller_did")
+        return caller if isinstance(caller, str) and caller else None
+
+    def _effective_caller(self, params: dict[str, Any]) -> str:
+        caller = self._caller_did(params)
+        if caller:
+            return caller
+        token = self._scope_token(params)
+        if isinstance(token, dict):
+            payload = token.get("payload")
+            if isinstance(payload, dict) and isinstance(payload.get("aud"), str) and payload["aud"]:
+                return payload["aud"]
+        return "did:key:anonymous"
+
+    def _authorized_tools(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        if self.tool_scope is None:
+            return TOOLS
+        allowed = set(
+            self.tool_scope.allowed_tools(self._scope_token(params), self._caller_did(params))
+        )
+        return [tool for tool in TOOLS if tool["name"] in allowed]
+
+    def _denied(self, req_id: Any, name: str, params: dict[str, Any]) -> dict[str, Any]:
+        reason = "missing-token" if self._scope_token(params) is None else "invalid-or-insufficient-scope"
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": self._text_result(
+                {"error": "tool call denied by capability scope", "tool": name, "reason": reason},
+                is_error=True,
+            ),
+        }
 
     # ---- JSON-RPC --------------------------------------------------------
     def handle(self, request: dict[str, Any]) -> dict[str, Any] | None:
@@ -277,7 +336,7 @@ class InboxMCPServer:
         if method == "ping":
             return ok({})
         if method == "tools/list":
-            return ok({"tools": TOOLS})
+            return ok({"tools": self._authorized_tools(params)})
         if method == "resources/list":
             return ok({"resources": [{"uri": "inbox://taxonomy", "name": "Inbox taxonomy", "mimeType": "application/json"}]})
         if method == "resources/read":
@@ -285,7 +344,32 @@ class InboxMCPServer:
                 return err(-32602, f"unknown resource: {params.get('uri')}")
             return ok({"contents": [{"uri": "inbox://taxonomy", "mimeType": "application/json", "text": json.dumps(taxonomy(), indent=2)}]})
         if method == "tools/call":
-            return self._call_tool(req_id, str(params.get("name", "")), params.get("arguments") or {})
+            name = str(params.get("name", ""))
+            arguments = params.get("arguments") or {}
+            if not isinstance(arguments, dict):
+                return err(-32602, "arguments must be an object")
+            if self.tool_scope is not None and not self.tool_scope.authorize(
+                self._scope_token(params), name, self._caller_did(params)
+            ):
+                return self._denied(req_id, name, params)
+            try:
+                response = self._call_tool(req_id, name, arguments)
+            except Exception as exc:  # hostile arguments must not kill the server
+                detail = f"{type(exc).__name__}: {exc}"[:200]
+                response = {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": self._text_result({"error": "tool execution failed", "detail": detail}, is_error=True),
+                }
+            if self.receipt_issuer is not None and isinstance(response.get("result"), dict):
+                receipt = self.receipt_issuer.issue(
+                    name,
+                    arguments,
+                    response["result"],
+                    caller_did=self._effective_caller(params),
+                )
+                response["result"].setdefault("_meta", {})["receipt"] = receipt
+            return response
         return err(-32601, f"method not found: {method}")
 
     def _call_tool(self, req_id: Any, name: str, args: dict[str, Any]) -> dict[str, Any]:
