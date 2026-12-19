@@ -304,20 +304,51 @@ class InboxStore:
 
     # ---- MIMP bridge ------------------------------------------------------
     def import_mimp_rumor(self, rumor: dict[str, Any], trust: str = "UNVERIFIED_LEGACY", trust_score: int = 350) -> tuple[int, dict[str, Any]]:
-        """Import a MIMP-shaped rumor (postboxd build_and_wrap_nip59 output) as a thread."""
+        """Import a MIMP/NIP-17 rumor as a thread, or append a reply to its parent thread."""
         from .bridge import from_mimp_rumor
 
         if not isinstance(rumor, dict) or not rumor.get("id"):
             return 400, {"error": "rumor must be an object with an id"}
         msg = from_mimp_rumor(rumor, trust=trust, trust_score=trust_score)
         with self._lock:
+            reply_to = str(msg.get("reply_to") or "")
+            parent_thread = None
+            if reply_to:
+                for candidate in self.threads:
+                    if candidate.get("id") == reply_to or any(
+                        str(m.get("id", "")) == reply_to
+                        for m in candidate.get("messages", []) or []
+                    ):
+                        parent_thread = candidate
+                        break
+            if parent_thread is not None:
+                msg["id"] = msg["id"] or f"m-imp-{len(parent_thread['messages']) + 1:03d}"
+                parent_thread["messages"].append(msg)
+                if msg.get("subject"):
+                    parent_thread["subject"] = msg["subject"]
+                parent_thread["created_at"] = min(
+                    int(parent_thread.get("created_at") or msg["created_at"]),
+                    int(msg.get("created_at") or 0),
+                )
+                tid = parent_thread["id"]
+                self._event(tid, "import", "imported reply rumor")
+                self._persist()
+                return 200, {"ok": True, "thread": self._thread_summary(parent_thread), "replied": True}
             n = len([t for t in self.threads if t["id"].startswith("th-imp-")]) + 1
             tid = f"th-imp-{n:03d}"
             msg["id"] = msg["id"] or f"m-imp-{n:03d}"
+            is_nip17 = int(rumor.get("kind", 0) or 0) in (14, 15)
+            thread_subject = (
+                (msg.get("subject") or msg.get("intent")) if is_nip17 else msg.get("intent")
+            ) or f"Imported {msg['id'][:8]}"
             thread = {
-                "id": tid, "subject": msg.get("intent") or f"Imported {msg['id'][:8]}",
-                "from": msg.get("from") or "unknown@acme.mimp", "from_did": msg.get("from_did", ""),
-                "trust": trust, "trust_score": int(trust_score), "created_at": int(msg.get("created_at") or 0),
+                "id": tid,
+                "subject": thread_subject,
+                "from": msg.get("from") or "unknown@acme.mimp",
+                "from_did": msg.get("from_did", ""),
+                "trust": trust,
+                "trust_score": int(trust_score),
+                "created_at": int(msg.get("created_at") or 0),
                 "messages": [msg],
             }
             self.threads.insert(0, thread)
