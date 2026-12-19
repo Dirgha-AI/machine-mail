@@ -308,17 +308,23 @@ def serve(host: str = "127.0.0.1", port: int = 8090, db_path: str | None = None,
     if imap_port:
         from .mailgw import IMAPGateway
 
-        gw = IMAPGateway(store, host, imap_port)
-        gw.start()
-        gateways.append(gw)
-        print(f"  IMAP4rev1 gateway : {gw.host}:{gw.port} (LAN dev: any non-empty login)", flush=True)
+        try:
+            gw = IMAPGateway(store, host, imap_port)
+            gw.start()
+            gateways.append(gw)
+            print(f"  IMAP4rev1 gateway : {gw.host}:{gw.port} (LAN dev: any non-empty login)", flush=True)
+        except OSError as exc:
+            print(f"  IMAP gateway      : disabled ({exc}); pass --imap-port N or --no-mailgw", flush=True)
     if smtp_port:
         from .mailgw import SMTPGateway
 
-        gw = SMTPGateway(store, host, smtp_port)
-        gw.start()
-        gateways.append(gw)
-        print(f"  SMTP gateway      : {gw.host}:{gw.port}", flush=True)
+        try:
+            gw = SMTPGateway(store, host, smtp_port)
+            gw.start()
+            gateways.append(gw)
+            print(f"  SMTP gateway      : {gw.host}:{gw.port}", flush=True)
+        except OSError as exc:
+            print(f"  SMTP gateway      : disabled ({exc}); pass --smtp-port N or --no-mailgw", flush=True)
     print(f"Inbox running at http://{host}:{httpd.server_port}/  (org @{store.org}, db={db_path or 'memory'})", flush=True)
     try:
         httpd.serve_forever()
