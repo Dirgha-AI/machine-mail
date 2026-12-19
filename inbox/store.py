@@ -14,7 +14,7 @@ from typing import Any
 from .attachments import AttachmentStore
 from .avatars import AvatarRegistry
 from .demo import ORG, QUARANTINED, VERIFIED_MACHINE, build_demo_threads
-from .paid import Bid, LocalLedgerRail, PaidInboxEngine, default_rails
+from .paid import AbundanceRail, Bid, LocalLedgerRail, PaidInboxEngine, default_rails
 from .persistence import SqlitePersistence
 from .swarm import run_swarm
 from .taxonomy import fence_external
@@ -47,6 +47,8 @@ class InboxStore:
     def _snapshot(self) -> dict[str, Any]:
         lr = self.paid.rails.get("ledger")
         ledger = {"balances": dict(lr.balances), "state": dict(lr._state), "held": dict(lr.held)} if isinstance(lr, LocalLedgerRail) else {}
+        ab = self.paid.rails.get("abundance")
+        abundance = ab.snapshot_state() if isinstance(ab, AbundanceRail) else {}
         return {
             "org": self.org,
             "threads": self.threads,
@@ -55,6 +57,7 @@ class InboxStore:
                 "policies": {k: v.to_dict() for k, v in self.paid.policies.items()},
                 "bids": [b.to_dict() for b in self.paid.bids.values()],
                 "ledger": ledger,
+                "abundance": abundance,
                 "withdrawals": list(self.paid.withdrawals),
             },
             "avatars": {
@@ -84,6 +87,9 @@ class InboxStore:
             lr.balances = dict(ledger.get("balances") or {})
             lr._state = dict(ledger.get("state") or {})
             lr.held = dict(ledger.get("held") or {})
+        ab = self.paid.rails.get("abundance")
+        if isinstance(ab, AbundanceRail):
+            ab.restore_state(paid.get("abundance") or {})
         self.paid.withdrawals = list(paid.get("withdrawals") or [])
         av_snap = snap.get("avatars") or {}
         for aid, mem in (av_snap.get("memory") or {}).items():
@@ -137,15 +143,40 @@ class InboxStore:
     def get_price_policy(self, recipient: str) -> dict[str, Any]:
         return self.paid.get_policy(recipient)
 
-    def place_bid(self, thread_id: str, sender: str, recipient: str, amount_sats: int, rail: str = "ledger") -> tuple[int, dict[str, Any]]:
+    def place_bid(
+        self,
+        thread_id: str,
+        sender: str,
+        recipient: str,
+        amount_sats: int,
+        rail: str = "ledger",
+        *,
+        bid_id: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> tuple[int, dict[str, Any]]:
         with self._lock:
             thread = next((t for t in self.threads if t["id"] == thread_id), None)
             if thread is None:
                 return 404, {"error": "thread not found"}
             try:
-                bid = self.paid.place_bid(thread_id, sender, recipient, int(amount_sats), rail)
+                bid = self.paid.place_bid(
+                    thread_id,
+                    sender,
+                    recipient,
+                    int(amount_sats),
+                    rail,
+                    bid_id=bid_id,
+                    idempotency_key=idempotency_key,
+                )
             except (ValueError, KeyError) as exc:
                 return 400, {"error": str(exc)}
+            except RuntimeError as exc:
+                out: dict[str, Any] = {"error": str(exc)}
+                if getattr(exc, "reason_code", None):
+                    out["reason_code"] = exc.reason_code
+                if getattr(exc, "reason", None):
+                    out["reason"] = exc.reason
+                return 402, out
             thread["bid"] = bid
             if bid.get("state") == "PRIORITY":
                 thread["priority"] = True
