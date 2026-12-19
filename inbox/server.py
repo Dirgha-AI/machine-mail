@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import queue
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -11,6 +12,7 @@ from .taxonomy import taxonomy
 from .ui import WEB_UI
 
 MAX_BODY = 64 * 1024
+MAX_ATTACH_BODY = 12 * 1024 * 1024  # base64 of an 8 MiB attachment plus JSON overhead
 
 
 class InboxHTTPServer(ThreadingHTTPServer):
@@ -48,6 +50,31 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/":
             self._html(200, WEB_UI)
             return
+        if path == "/api/events":
+            # Server-Sent Events: one long-lived stream per UI client. Pings keep
+            # proxies from closing the connection; disconnects end the handler.
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            q = store.subscribe()
+            try:
+                self.wfile.write(b": connected\n\n")
+                self.wfile.flush()
+                while True:
+                    try:
+                        ev = q.get(timeout=10)
+                        self.wfile.write(f"data: {ev}\n\n".encode("ascii"))
+                        self.wfile.flush()
+                    except queue.Empty:
+                        self.wfile.write(b": ping\n\n")
+                        self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                pass
+            finally:
+                store.unsubscribe(q)
+            return
         if path == "/api/state":
             self._json(200, store.state())
             return
@@ -75,6 +102,21 @@ class _Handler(BaseHTTPRequestHandler):
             q = (parse_qs(urlparse(self.path).query).get("q") or [""])[0]
             self._json(200, {"threads": store.search(q)})
             return
+        if path.startswith("/api/attach/"):
+            content_hash = unquote(path[len("/api/attach/"):])
+            rec = store.attachments.get(content_hash)
+            if rec is None:
+                self._json(404, {"error": "attachment not found"})
+                return
+            data = rec["data"]
+            self.send_response(200)
+            self.send_header("Content-Type", rec.get("mime", "application/octet-stream"))
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", f'attachment; filename="{rec.get("filename", "attachment.bin")}"')
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path.startswith("/api/thread/"):
             tid = unquote(path[len("/api/thread/"):])
             t = store.thread(tid)
@@ -88,8 +130,9 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         store: InboxStore = self.server.store  # type: ignore[attr-defined]
         path = urlparse(self.path).path
+        limit = MAX_ATTACH_BODY if path == "/api/attach" else MAX_BODY
         length = int(self.headers.get("Content-Length", "0") or 0)
-        if length > MAX_BODY:
+        if length > limit:
             self._json(413, {"error": "body too large"})
             return
         raw = self.rfile.read(length) if length else b"{}"
@@ -111,10 +154,16 @@ class _Handler(BaseHTTPRequestHandler):
             code, payload = store.run_swarm(str(body.get("thread_id", "")), int(body.get("max_legs", 3)))
             self._json(code, payload)
             return
+        if path == "/api/attach":
+            code, payload = store.attach(str(body.get("filename", "attachment.bin")), str(body.get("mime", "application/octet-stream")), body.get("data_b64", ""))
+            self._json(code, payload)
+            return
         if path == "/api/compose":
+            atts = body.get("attachments") if isinstance(body.get("attachments"), list) else None
             code, payload = store.compose(
                 str(body.get("from", "")), str(body.get("to", "")), str(body.get("subject", "")), str(body.get("body", "")),
                 reply_to_thread=body.get("reply_to_thread") or None,
+                attachments=atts,
             )
             self._json(code, payload)
             return
@@ -157,6 +206,11 @@ class _Handler(BaseHTTPRequestHandler):
             code, payload = store.close_auction(str(body.get("recipient", "operator@acme.mimp")))
             self._json(code, payload)
             return
+        if path == "/api/bulk":
+            ids = body.get("thread_ids") if isinstance(body.get("thread_ids"), list) else []
+            code, payload = store.bulk_action(ids, str(body.get("action", "")))
+            self._json(code, payload)
+            return
         if path == "/api/reset":
             store.reset()
             self._json(200, {"ok": True, "stats": store.state()["stats"]})
@@ -164,10 +218,10 @@ class _Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
 
-def serve(host: str = "127.0.0.1", port: int = 8090) -> None:
-    store = InboxStore()
+def serve(host: str = "127.0.0.1", port: int = 8090, db_path: str | None = None) -> None:
+    store = InboxStore(db_path=db_path)
     httpd = InboxHTTPServer((host, port), store)
-    print(f"Inbox running at http://{host}:{httpd.server_port}/  (org @{store.org})", flush=True)
+    print(f"Inbox running at http://{host}:{httpd.server_port}/  (org @{store.org}, db={db_path or 'memory'})", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

@@ -42,6 +42,13 @@ postboxd (engine)  --MIMP envelopes-->  inbox/bridge.py  -->  inbox/store.py
                                        inbox/server.py  -->  inbox/ui.py (web)
 ```
 
+## Wave A features (persistence, attachments, live updates, bulk actions)
+
+- **SQLite persistence** (`inbox/persistence.py`): `python -m inbox serve --db inbox.db` keeps threads, events, paid-inbox policies/bids/ledger and avatar memory across restarts (WAL, one snapshot transaction per mutation). Attachments live in the `blobs` table.
+- **Attachments** (`inbox/attachments.py`): content-addressed by SHA-256, 8 MiB cap, filenames sanitised, served with `nosniff` + `Content-Disposition`; `POST /api/attach`, `GET /api/attach/<hash>`, MCP `inbox_attach` / `inbox_get_attachment`, file picker in Compose and links in the reading pane.
+- **Live updates**: `GET /api/events` is a Server-Sent Events stream; every mutation notifies subscribers and the UI refreshes via `EventSource` (append `?noevents=1` to disable, e.g. for headless screenshots).
+- **Bulk actions**: row checkboxes + select-all + a bulk bar; `POST /api/bulk` and MCP `inbox_bulk_action` support approve / reject / slash / refund / archive / unarchive / trash / restore / star / unstar with per-thread results (the gate still applies per thread).
+
 ## Demo script (4 minutes)
 
 1. Open the console — six threads, stats row (verified, quarantined, sats refunded/slashed).

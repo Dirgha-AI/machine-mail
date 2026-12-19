@@ -152,6 +152,36 @@ TOOLS: list[dict[str, Any]] = [
         "description": "List Paid Inbox bids (optionally for one recipient), highest first.",
         "inputSchema": {"type": "object", "properties": {"recipient": {"type": "string"}}},
     },
+    {
+        "name": "inbox_attach",
+        "description": "Store a content-addressed attachment (base64) and return its sha256 hash for use in compose/reply.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "filename": {"type": "string"},
+                "mime": {"type": "string", "default": "application/octet-stream"},
+                "data_b64": {"type": "string"},
+            },
+            "required": ["filename", "data_b64"],
+        },
+    },
+    {
+        "name": "inbox_get_attachment",
+        "description": "Fetch an attachment by sha256 hash (returns metadata and base64 data).",
+        "inputSchema": {"type": "object", "properties": {"hash": {"type": "string"}}, "required": ["hash"]},
+    },
+    {
+        "name": "inbox_bulk_action",
+        "description": "Apply one action to many threads: approve | reject | slash | refund | archive | unarchive | trash | restore | star | unstar. Returns per-thread results.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "thread_ids": {"type": "array", "items": {"type": "string"}},
+                "action": {"type": "string", "enum": ["approve", "reject", "slash", "refund", "archive", "unarchive", "trash", "restore", "star", "unstar"]},
+            },
+            "required": ["thread_ids", "action"],
+        },
+    },
 ]
 
 
@@ -278,6 +308,24 @@ class InboxMCPServer:
             return ok(payload)
         if name == "inbox_list_bids":
             return ok({"bids": self.store.list_bids(args.get("recipient") or None)})
+        if name == "inbox_attach":
+            code, payload = self.store.attach(str(args.get("filename", "attachment.bin")), str(args.get("mime", "application/octet-stream")), str(args.get("data_b64", "")))
+            if code != 200:
+                return fail({"status": code, **payload})
+            return ok(payload)
+        if name == "inbox_get_attachment":
+            rec = self.store.attachments.get(str(args.get("hash", "")))
+            if rec is None:
+                return fail({"error": "attachment not found"})
+            import base64 as _b64
+
+            return ok({"hash": rec["hash"], "filename": rec["filename"], "mime": rec["mime"], "size": rec["size"],
+                       "data_b64": _b64.b64encode(rec["data"]).decode("ascii")})
+        if name == "inbox_bulk_action":
+            code, payload = self.store.bulk_action(args.get("thread_ids") or [], str(args.get("action", "")))
+            if code != 200:
+                return fail({"status": code, **payload})
+            return ok(payload)
         return fail({"error": f"unknown tool: {name}"})
 
 

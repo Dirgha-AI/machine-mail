@@ -75,7 +75,12 @@ svg{display:block;flex:none}
 
 /* list column */
 .listcol{width:404px;flex:0 0 404px;border-right:1px solid var(--border);display:flex;flex-direction:column;min-height:0;background:var(--bg)}
-.listhead{padding:9px 12px;border-bottom:1px solid var(--border);display:flex;gap:6px;flex-wrap:wrap}
+.listhead{padding:9px 12px;border-bottom:1px solid var(--border);display:flex;gap:8px;flex-wrap:nowrap;align-items:center;overflow-x:auto}
+#tabs{display:flex;gap:6px;flex-wrap:nowrap}
+.row .chk{width:14px;height:14px;accent-color:#f5f5f7;margin-top:9px;cursor:pointer;flex:none}
+.bulkbar{display:none;align-items:center;gap:6px;padding:6px 12px;border-bottom:1px solid var(--border);background:var(--surface);font-size:12px;color:var(--text-2)}
+.bulkbar.on{display:flex}
+.bulkbar button{padding:4px 10px;font-size:11.5px}
 .tab{font-size:11.5px;padding:4px 10px;border-radius:999px;border:1px solid transparent;cursor:pointer;color:var(--text-3);transition:background .12s,color .12s}
 .tab:hover{color:var(--text-2);background:rgba(255,255,255,.04)}
 .tab.sel{background:rgba(255,255,255,.09);color:var(--text);border-color:var(--border)}
@@ -202,18 +207,20 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--border-strong)
     </div>
   </aside>
   <section class="listcol">
-    <div class="listhead" id="tabs"></div>
+    <div class="listhead"><input type="checkbox" id="chk-all" title="Select all" style="accent-color:#f5f5f7"/><div id="tabs" style="display:flex;gap:6px;flex-wrap:wrap"></div></div>
+    <div class="bulkbar" id="bulkbar"><span id="bulkcount"></span><button id="bulk-approve">Approve</button><button id="bulk-archive">Archive</button><button id="bulk-trash">Trash</button><button id="bulk-star">Star</button><button id="bulk-clear">Clear</button></div>
     <div id="list"></div>
   </section>
   <section class="pane" id="pane"><div class="pane-inner"><div class="empty">Select a conversation<br><span style="font-size:12px">j / k move · c compose · a approve · r reject · s slash · e trash</span></div></div></section>
 </div>
 <footer id="legend"></footer>
 <div class="overlay" id="compose-ov"><div class="composer" role="dialog" aria-modal="true" aria-label="Compose message"><header><span>New message</span><span id="c-close" style="cursor:pointer;color:var(--text-3)" role="button" aria-label="Close">✕</span></header>
-<div class="fields"><input id="c-to" placeholder="Recipients (e.g. cnc-01@acme.mimp)"/><input id="c-subj" placeholder="Subject"/><textarea id="c-body" placeholder="Write a message…"></textarea></div>
+<div class="fields"><input id="c-to" placeholder="Recipients (e.g. cnc-01@acme.mimp)"/><input id="c-subj" placeholder="Subject"/><textarea id="c-body" placeholder="Write a message…"></textarea>
+<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border)"><label style="font-size:12px;color:var(--text-3);cursor:pointer">Attach files<input id="c-files" type="file" multiple style="display:none"/></label><div id="c-atts" style="display:flex;gap:6px;flex-wrap:wrap"></div></div></div>
 <div class="cfoot"><button class="primary" id="c-send">Send</button><button id="c-cancel">Discard</button></div></div></div>
 <div class="toast" id="toast"></div>
 <script>
-let STATE=null, SEL=null, FOLDER='inbox', QUERY='', REPLY_THREAD=null;
+let STATE=null, SEL=null, FOLDER='inbox', QUERY='', REPLY_THREAD=null, PENDING_ATTS=[], SELECTED=new Set();
 (function(){try{const t=localStorage.getItem('inbox-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}})();
 const el=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -256,6 +263,7 @@ function renderChrome(){const s=STATE.stats;const ts=STATE.threads;
 function syncNav(){document.querySelectorAll('.nav').forEach(n=>n.classList.toggle('sel',n.dataset.f===FOLDER))}
 function renderList(){const ts=visibleThreads();el('list').innerHTML=ts.length?ts.map(t=>`
  <div class="row ${t.id===SEL?'sel':''} ${t.task_state==='input-required'?'unread':''}" data-id="${esc(t.id)}">
+  <input type="checkbox" class="chk" data-chk="${esc(t.id)}" ${SELECTED.has(t.id)?'checked':''} title="Select"/>
   <span class="star ${t.starred?'on':''}" data-star="${esc(t.id)}" title="Star">${t.starred?I.starf:I.star}</span>
   ${av(t.from)}
   <div class="rowmain">
@@ -265,9 +273,15 @@ function renderList(){const ts=visibleThreads();el('list').innerHTML=ts.length?t
    <div class="rowflags">${badge(t.trust)}${stateBadge(t.task_state)}${(t.labels||[]).map(l=>`<span class="flag">${esc(l)}</span>`).join('')}${t.assignee?`<span class="flag">@${esc(t.assignee)}</span>`:''}</div>
   </div>
  </div>`).join(''):'<div class="empty">No conversations in this view.</div>';
- document.querySelectorAll('.row').forEach(n=>n.onclick=e=>{if(e.target.closest('[data-star]'))return;openThread(n.dataset.id)});
+ document.querySelectorAll('.row').forEach(n=>n.onclick=e=>{if(e.target.closest('[data-star]')||e.target.classList.contains('chk'))return;openThread(n.dataset.id)});
  document.querySelectorAll('[data-star]').forEach(s=>s.onclick=async e=>{e.stopPropagation();const id=s.dataset.star;const cur=STATE.threads.find(t=>t.id===id);await fetch('/api/star',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:id,starred:!(cur&&cur.starred)})});await load()});
+ document.querySelectorAll('[data-chk]').forEach(c=>c.onchange=e=>{const id=c.dataset.chk;if(c.checked)SELECTED.add(id);else SELECTED.delete(id);renderBulk()});
+ const vis=visibleThreads().map(t=>t.id);el('chk-all').checked=vis.length>0&&vis.every(id=>SELECTED.has(id));renderBulk();
 }
+function renderBulk(){const n=SELECTED.size;el('bulkbar').classList.toggle('on',n>0);el('bulkcount').textContent=n+' selected'}
+async function bulk(action){if(!SELECTED.size)return;const ids=[...SELECTED];const r=await fetch('/api/bulk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_ids:ids,action})});const j=await r.json();if(!r.ok){toast('Bulk · '+(j.error||'error'));return}toast(action+' · '+j.applied+' applied, '+j.failed+' failed');SELECTED.clear();await load()}
+el('chk-all').onchange=e=>{const vis=visibleThreads().map(t=>t.id);if(e.target.checked)vis.forEach(id=>SELECTED.add(id));else vis.forEach(id=>SELECTED.delete(id));renderList()};
+el('bulk-approve').onclick=()=>bulk('approve');el('bulk-archive').onclick=()=>bulk('archive');el('bulk-trash').onclick=()=>bulk('trash');el('bulk-star').onclick=()=>bulk('star');el('bulk-clear').onclick=()=>{SELECTED.clear();renderList()};
 function avatarOptions(sel){const av=STATE.avatars||[];return `<option value="">Unassigned</option>`+av.map(a=>`<option value="${esc(a.id)}" ${a.id===sel?'selected':''}>${esc(a.name)} · ${esc(a.role)}</option>`).join('')}
 function swarmHtml(sw){if(!sw||!sw.legs)return '<div class="msg">No swarm run yet.</div>';return `<div class="msg">status <b style="color:var(--text-2)">${esc(sw.status)}</b> · policy says <b style="color:var(--text-2)">${esc(sw.policy_action)}</b></div>`+sw.legs.map(l=>`<div class="msg" style="margin-top:8px;border-left:2px solid var(--border-strong);padding-left:10px"><b style="color:var(--text-2)">${esc(l.avatar_name)}</b> → <b style="color:var(--text-2)">${esc(l.action)}</b> · score ${esc(l.score)} ${l.promoted?'<span class="badge b-ok">promoted</span>':''}<br>${esc(l.rationale)}</div>`).join('')}
 async function openThread(id){SEL=id;document.getElementById('layout').classList.add('thread-open');const r=await fetch('/api/thread/'+encodeURIComponent(id));const t=await r.json();if(!t||t.error){el('pane').innerHTML='<div class="pane-inner"><div class="empty">Conversation not found</div></div>';return}
@@ -286,7 +300,8 @@ async function openThread(id){SEL=id;document.getElementById('layout').classList
  <div class="senderline">${av(m.from,36)}<div><div class="who">${esc(m.from)} ${badge(t.trust)}</div><div class="meta mono">${esc(m.from_did||'no did:key · legacy sender')}</div></div><span class="time">${fmtTime(m.created_at)} · trust ${esc(t.trust_score)} · ${stateBadge(t.task_state)}</span></div>
  <div class="card"><h3>Message · display-only plane</h3>
   <div class="prose ${q?'q':''}">${esc(fenced)}</div>
-  ${q?'<div class="msg" style="color:var(--text-2)">Quarantined · this text can never trigger an action.</div>':''}</div>
+  ${q?'<div class="msg" style="color:var(--text-2)">Quarantined · this text can never trigger an action.</div>':''}
+  ${(m.attachments||[]).length?`<div class="msg">${m.attachments.map(a=>`<a href="/api/attach/${esc(a.hash)}" style="color:var(--text-2);text-decoration:underline">${esc(a.filename)}</a> <span>(${esc(a.size)} B)</span>`).join(' · ')}</div>`:''}</div>
  <div class="card"><h3>Typed intent · capability-gated plane</h3>
   <pre>${esc(JSON.stringify(m.typed_intent,null,2))}</pre>
   <div class="msg">capability <span class="mono">${esc(m.capability||'none')}</span> · postage ${m.postage?`<span class="mono">${esc(m.postage.bond_id)} · ${esc(m.postage.amount_sats)} sats · ${esc(m.postage.state)}</span>`:'none'}</div>
@@ -324,16 +339,20 @@ function move(d){const ts=visibleThreads();if(!ts.length)return;let i=ts.findInd
 document.querySelectorAll('.nav').forEach(n=>n.onclick=()=>{FOLDER=n.dataset.f;syncNav();renderChrome();renderList();const ts=visibleThreads();if(ts.length)openThread(ts[0].id)});
 el('burger').onclick=()=>el('sidebar').classList.toggle('collapsed');
 el('q').addEventListener('input',e=>{QUERY=e.target.value;renderList()});
-function openCompose(isReply){if(!isReply)REPLY_THREAD=null;el('compose-ov').classList.add('open');el('c-to').focus()}
-function closeCompose(){el('compose-ov').classList.remove('open');REPLY_THREAD=null}
+function openCompose(isReply){if(!isReply)REPLY_THREAD=null;PENDING_ATTS=[];renderAtts();el('compose-ov').classList.add('open');el('c-to').focus()}
+function closeCompose(){el('compose-ov').classList.remove('open');REPLY_THREAD=null;PENDING_ATTS=[];renderAtts()}
+function renderAtts(){el('c-atts').innerHTML=PENDING_ATTS.map(a=>`<span class="flag">${esc(a.filename)} · ${esc(a.size)} B</span>`).join('')}
+el('c-files').onchange=async e=>{for(const f of Array.from(e.target.files||[])){const b64=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]||'');r.onerror=rej;r.readAsDataURL(f)});const r=await fetch('/api/attach',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({filename:f.name,mime:f.type||'application/octet-stream',data_b64:b64})});const j=await r.json();if(r.ok){PENDING_ATTS.push(j);renderAtts()}else{toast('Attach · '+(j.error||'error'))}}e.target.value=''};
 el('btn-compose').onclick=()=>{el('c-to').value='';el('c-subj').value='';el('c-body').value='';openCompose(false)};el('c-close').onclick=closeCompose;el('c-cancel').onclick=closeCompose;
-el('c-send').onclick=async()=>{const replyTo=REPLY_THREAD;const r=await fetch('/api/compose',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:'operator@acme.mimp',to:el('c-to').value,subject:el('c-subj').value,body:el('c-body').value,reply_to_thread:replyTo})});const j=await r.json();if(!r.ok){toast('Compose · '+(j.error||'error'));return}el('c-to').value='';el('c-subj').value='';el('c-body').value='';closeCompose();if(replyTo){await load();toast('Reply sent');return}const tid=(j.thread||{}).id;FOLDER='sent';syncNav();await load();undoToast('Message sent',tid)};
+el('c-send').onclick=async()=>{const replyTo=REPLY_THREAD;const atts=PENDING_ATTS.map(a=>a.hash);const r=await fetch('/api/compose',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:'operator@acme.mimp',to:el('c-to').value,subject:el('c-subj').value,body:el('c-body').value,reply_to_thread:replyTo,attachments:atts})});const j=await r.json();if(!r.ok){toast('Compose · '+(j.error||'error'));return}el('c-to').value='';el('c-subj').value='';el('c-body').value='';closeCompose();if(replyTo){await load();toast('Reply sent');return}const tid=(j.thread||{}).id;FOLDER='sent';syncNav();await load();undoToast('Message sent',tid)};
 function undoToast(msg,tid){const t=el('toast');t.innerHTML=esc(msg)+' <button id="undo-btn">Undo</button>';t.style.display='block';clearTimeout(window.__tt);window.__tt=setTimeout(()=>t.style.display='none',6000);el('undo-btn').onclick=async()=>{t.style.display='none';await fetch('/api/trash',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:tid,deleted:true})});FOLDER='inbox';syncNav();await load();toast('Send undone')}}
 el('themebtn').onclick=()=>{const cur=document.documentElement.dataset.theme==='light'?'':'light';document.documentElement.dataset.theme=cur;try{localStorage.setItem('inbox-theme',cur)}catch(e){}};
 el('pol-save').onclick=async()=>{const r=await fetch('/api/price',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recipient:'operator@acme.mimp',base_price_sats:parseInt(el('pol-price').value||'0',10),auction:el('pol-auction').checked,slots:parseInt(el('pol-slots').value||'1',10)})});const j=await r.json();toast(r.ok?'Policy saved':'Policy error');await load()};
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&el('compose-ov').classList.contains('open'))closeCompose()});
 document.addEventListener('keydown',e=>{if(e.target&&(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'||e.target.tagName==='SELECT'))return;if(e.key==='/'){e.preventDefault();el('q').focus()}else if(e.key==='c'){openCompose()}else if(e.key==='j')move(1);else if(e.key==='k')move(-1);else if(e.key==='a'&&SEL){const b=el('b-approve');if(b&&!b.disabled)act(SEL,'approve')}else if(e.key==='r'&&SEL)act(SEL,'reject');else if(e.key==='s'&&SEL){const b=el('b-slash');if(b&&!b.disabled)act(SEL,'slash')}else if(e.key==='e'&&SEL){fetch('/api/trash',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:SEL,deleted:true})}).then(()=>{SEL=null;load()})}});
 fetch('/api/taxonomy').then(r=>r.json()).then(tx=>{el('legend').innerHTML='<span><b style="color:var(--text-2)">Trust</b> '+Object.keys(tx.trust_levels).map(k=>`<span class="flag" title="${esc(tx.trust_levels[k])}">${esc(k)}</span>`).join(' ')+'</span><span><b style="color:var(--text-2)">States</b> '+Object.keys(tx.task_states).map(k=>`<span class="flag" title="${esc(tx.task_states[k])}">${esc(k)}</span>`).join(' ')+'</span>'}).catch(()=>{});
+let __live=null;
+if(!location.search.includes('noevents')){try{const es=new EventSource('/api/events');es.onmessage=()=>{clearTimeout(__live);__live=setTimeout(()=>{if(!el('compose-ov').classList.contains('open'))load()},150)};}catch(e){}}
 load();
 </script>
 </body>

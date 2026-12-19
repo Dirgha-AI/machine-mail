@@ -6,13 +6,16 @@ message is not quarantined. Untrusted prose can never unlock an action.
 """
 from __future__ import annotations
 
+import queue
 import secrets
 import threading
 from typing import Any
 
+from .attachments import AttachmentStore
 from .avatars import AvatarRegistry
 from .demo import ORG, QUARANTINED, VERIFIED_MACHINE, build_demo_threads
-from .paid import PaidInboxEngine
+from .paid import Bid, LocalLedgerRail, PaidInboxEngine
+from .persistence import SqlitePersistence
 from .swarm import run_swarm
 from .taxonomy import fence_external
 from .triage import postage_is_locked, triage_message
@@ -21,22 +24,104 @@ ALLOWED_ACTIONS = {"approve", "reject", "refund", "slash"}
 
 
 class InboxStore:
-    def __init__(self, org: str = ORG, threads: list[dict] | None = None) -> None:
+    def __init__(self, org: str = ORG, threads: list[dict] | None = None, db_path: str | None = None) -> None:
         self._lock = threading.Lock()
         self.org = org
-        self.threads: list[dict] = threads if threads is not None else build_demo_threads()
+        self._subscribers: list["queue.Queue[str]"] = []
+        self.persistence = SqlitePersistence(db_path) if db_path else None
+        self.attachments = AttachmentStore(self.persistence)
+        self.threads: list[dict] = []
         self.events: list[dict[str, Any]] = []
         self.avatars = AvatarRegistry()
         self.paid = PaidInboxEngine()
         # Default policy: the operator's inbox accepts paid priority messages.
         self.paid.set_policy("operator@acme.mimp", base_price_sats=100, auction=True, slots=3)
+        snapshot = self.persistence.load_snapshot() if self.persistence else None
+        if snapshot:
+            self._restore(snapshot)
+        else:
+            self.threads = threads if threads is not None else build_demo_threads()
+            self._persist()
+
+    # ---- persistence ------------------------------------------------------
+    def _snapshot(self) -> dict[str, Any]:
+        lr = self.paid.rails.get("ledger")
+        ledger = {"balances": dict(lr.balances), "state": dict(lr._state), "held": dict(lr.held)} if isinstance(lr, LocalLedgerRail) else {}
+        return {
+            "org": self.org,
+            "threads": self.threads,
+            "events": self.events,
+            "paid": {
+                "policies": {k: v.to_dict() for k, v in self.paid.policies.items()},
+                "bids": [b.to_dict() for b in self.paid.bids.values()],
+                "ledger": ledger,
+            },
+            "avatars": {"memory": {a.id: list(a.memory) for a in self.avatars.all()}},
+        }
+
+    def _restore(self, snap: dict[str, Any]) -> None:
+        self.org = snap.get("org", self.org)
+        self.threads = snap.get("threads") or []
+        self.events = snap.get("events") or []
+        paid = snap.get("paid") or {}
+        self.paid = PaidInboxEngine()
+        for pol in (paid.get("policies") or {}).values():
+            self.paid.set_policy(
+                pol["recipient"], base_price_sats=pol["base_price_sats"], auction=pol["auction"], slots=pol["slots"],
+                window_seconds=pol["window_seconds"], free_senders=pol.get("free_senders"), refund_on_reply=pol.get("refund_on_reply", True),
+            )
+        for b in paid.get("bids") or []:
+            self.paid.bids[b["bid_id"]] = Bid(
+                b["bid_id"], b["thread_id"], b["sender"], b["recipient"], b["amount_sats"], b["rail"], b["state"], b["created_at"]
+            )
+        lr = self.paid.rails.get("ledger")
+        ledger = paid.get("ledger") or {}
+        if isinstance(lr, LocalLedgerRail):
+            lr.balances = dict(ledger.get("balances") or {})
+            lr._state = dict(ledger.get("state") or {})
+            lr.held = dict(ledger.get("held") or {})
+        for aid, mem in ((snap.get("avatars") or {}).get("memory") or {}).items():
+            av = self.avatars.get(aid)
+            if av is not None:
+                av.memory = list(mem)
+
+    def _persist(self) -> None:
+        if self.persistence is not None:
+            self.persistence.save_snapshot(self._snapshot())
+        self._notify()
+
+    # ---- live updates (Server-Sent Events subscribers) --------------------
+    def subscribe(self) -> "queue.Queue[str]":
+        q: "queue.Queue[str]" = queue.Queue(maxsize=32)
+        with self._lock:
+            self._subscribers.append(q)
+        return q
+
+    def unsubscribe(self, q: "queue.Queue[str]") -> None:
+        with self._lock:
+            if q in self._subscribers:
+                self._subscribers.remove(q)
+
+    def _notify(self) -> None:
+        for q in list(self._subscribers):
+            try:
+                q.put_nowait("changed")
+            except queue.Full:
+                pass
+
+    def close(self) -> None:
+        if self.persistence is not None:
+            self.persistence.close()
 
     # ---- paid inbox -------------------------------------------------------
     def set_price_policy(self, recipient: str, **kwargs: Any) -> tuple[int, dict[str, Any]]:
-        try:
-            return 200, self.paid.set_policy(recipient, **kwargs)
-        except ValueError as exc:
-            return 400, {"error": str(exc)}
+        with self._lock:
+            try:
+                out = self.paid.set_policy(recipient, **kwargs)
+            except ValueError as exc:
+                return 400, {"error": str(exc)}
+            self._persist()
+            return 200, out
 
     def get_price_policy(self, recipient: str) -> dict[str, Any]:
         return self.paid.get_policy(recipient)
@@ -54,6 +139,7 @@ class InboxStore:
             if bid.get("state") == "PRIORITY":
                 thread["priority"] = True
             self._event(thread_id, "bid", f"{sender} bid {amount_sats} sats ({bid.get('state')})")
+            self._persist()
             return 200, bid
 
     def close_auction(self, recipient: str) -> tuple[int, dict[str, Any]]:
@@ -72,6 +158,7 @@ class InboxStore:
                     if t["id"] == b["thread_id"]:
                         t["bid"] = b
             self._event("auction", "auction", f"{recipient}: {len(res['winners'])} winners, {len(res['losers'])} refunded")
+            self._persist()
             return 200, res
 
     def list_bids(self, recipient: str | None = None) -> list[dict[str, Any]]:
@@ -105,6 +192,7 @@ class InboxStore:
                 return 404, {"error": f"unknown avatar: {avatar_id}"}
             thread["assignee"] = avatar_id or None
             self._event(thread_id, "assign", f"assigned to {avatar_id or 'nobody'}")
+            self._persist()
             return 200, {"ok": True, "assignee": thread.get("assignee")}
 
     def run_swarm(self, thread_id: str, max_legs: int = 3) -> tuple[int, dict[str, Any]]:
@@ -116,15 +204,33 @@ class InboxStore:
             thread["swarm"] = result
             best = result.get("best") or {}
             self._event(thread_id, "swarm", f"best leg {best.get('leg')} ({best.get('avatar_name')}) scored {best.get('score')}")
+            self._persist()
             return 200, result
 
+    # ---- attachments ------------------------------------------------------
+    def attach(self, filename: str, mime: str, data_b64: str) -> tuple[int, dict[str, Any]]:
+        return self.attachments.put_b64(filename, mime, data_b64)
+
+    def _attachment_metas(self, hashes: list[str] | None) -> tuple[int, list[dict[str, Any]]]:
+        metas: list[dict[str, Any]] = []
+        for h in hashes or []:
+            meta = self.attachments.meta(str(h))
+            if meta is None:
+                return 400, [{"error": f"unknown attachment: {h}"}]
+            metas.append(meta)
+        return 200, metas
+
     # ---- Gmail-like actions: compose, star, trash -------------------------
-    def compose(self, from_addr: str, to_addr: str, subject: str, body: str, reply_to_thread: str | None = None) -> tuple[int, dict[str, Any]]:
+    def compose(self, from_addr: str, to_addr: str, subject: str, body: str, reply_to_thread: str | None = None,
+                attachments: list[str] | None = None) -> tuple[int, dict[str, Any]]:
         subject = (subject or "").strip()
         to_addr = (to_addr or "").strip()
         if not to_addr or not subject:
             return 400, {"error": "to and subject are required"}
         with self._lock:
+            code, metas = self._attachment_metas(attachments)
+            if code != 200:
+                return 400, metas[0]
             if reply_to_thread:
                 thread = next((t for t in self.threads if t["id"] == reply_to_thread), None)
                 if thread is None:
@@ -136,10 +242,12 @@ class InboxStore:
                     "intent": "mail.reply.v1", "human_markdown": body or "",
                     "typed_intent": {"command": "mail.reply.v1", "args": {"to": to_addr, "in_reply_to": thread["messages"][-1]["id"]}},
                     "postage": None, "capability": "mail.reply.v1", "created_at": int(__import__("time").time()),
+                    "attachments": metas,
                 }
                 thread["messages"].append(msg)
                 thread["replied"] = True
                 self._event(thread["id"], "reply", f"reply to {to_addr}")
+                self._persist()
                 return 200, {"ok": True, "thread": self._thread_summary(thread), "replied": True}
             n = len([t for t in self.threads if t["id"].startswith("th-c")]) + 1
             tid = f"th-c{n:03d}"
@@ -156,6 +264,7 @@ class InboxStore:
                 "postage": None,
                 "capability": "mail.compose.v1",
                 "created_at": int(__import__("time").time()),
+                "attachments": metas,
             }
             thread = {
                 "id": tid, "subject": subject, "from": msg["from"], "from_did": msg["from_did"],
@@ -164,6 +273,7 @@ class InboxStore:
             }
             self.threads.insert(0, thread)
             self._event(tid, "compose", f"new message to {to_addr}")
+            self._persist()
             return 200, {"ok": True, "thread": self._thread_summary(thread)}
 
     def set_star(self, thread_id: str, starred: bool) -> tuple[int, dict[str, Any]]:
@@ -172,6 +282,7 @@ class InboxStore:
             if thread is None:
                 return 404, {"error": "thread not found"}
             thread["starred"] = bool(starred)
+            self._persist()
             return 200, {"ok": True, "starred": thread["starred"]}
 
     def set_deleted(self, thread_id: str, deleted: bool) -> tuple[int, dict[str, Any]]:
@@ -181,6 +292,7 @@ class InboxStore:
                 return 404, {"error": "thread not found"}
             thread["deleted"] = bool(deleted)
             self._event(thread_id, "trash" if deleted else "restore", "moved to trash" if deleted else "restored")
+            self._persist()
             return 200, {"ok": True, "deleted": thread["deleted"]}
 
     def set_archived(self, thread_id: str, archived: bool) -> tuple[int, dict[str, Any]]:
@@ -190,6 +302,7 @@ class InboxStore:
                 return 404, {"error": "thread not found"}
             thread["archived"] = bool(archived)
             self._event(thread_id, "archive" if archived else "unarchive", "archived" if archived else "moved to inbox")
+            self._persist()
             return 200, {"ok": True, "archived": thread["archived"]}
 
     def set_label(self, thread_id: str, label: str) -> tuple[int, dict[str, Any]]:
@@ -201,6 +314,7 @@ class InboxStore:
             if thread is None:
                 return 404, {"error": "thread not found"}
             thread["labels"] = [label] if label else []
+            self._persist()
             return 200, {"ok": True, "labels": list(thread["labels"])}
 
     # ---- reads -----------------------------------------------------------
@@ -319,6 +433,7 @@ class InboxStore:
             "priority": bool(t.get("priority")),
             "bid_amount": (t.get("bid") or {}).get("amount_sats", 0),
             "labels": list(t.get("labels", [])),
+            "attachments": len(last.get("attachments") or []),
             "snippet": (last.get("human_markdown", "") or "")[:90],
         }
 
@@ -349,6 +464,7 @@ class InboxStore:
                 if postage_is_locked(postage):
                     postage["state"] = "ACCEPTED_REFUNDED"
                 self._event(thread_id, "approve", "typed intent approved")
+                self._persist()
                 return 200, {"ok": True, "status": "APPROVED", "thread": self._thread_summary(thread)}
 
             if action == "reject":
@@ -356,6 +472,7 @@ class InboxStore:
                 if postage_is_locked(postage):
                     postage["state"] = "ACCEPTED_REFUNDED"
                 self._event(thread_id, "reject", "message rejected; postage refunded if bonded")
+                self._persist()
                 return 200, {"ok": True, "status": "REJECTED", "thread": self._thread_summary(thread)}
 
             if action == "slash":
@@ -363,13 +480,42 @@ class InboxStore:
                     postage["state"] = "FORFEITED_SLASHED"
                 thread["status"] = "SLASHED"
                 self._event(thread_id, "slash", "postage bond forfeited to the treasury")
+                self._persist()
                 return 200, {"ok": True, "status": "SLASHED", "thread": self._thread_summary(thread)}
 
             # refund: return a locked bond without a verdict on the content
             if postage and postage.get("state") == "LOCKED":
                 postage["state"] = "ACCEPTED_REFUNDED"
             self._event(thread_id, "refund", "postage bond refunded")
+            self._persist()
             return 200, {"ok": True, "status": thread.get("status", "OPEN"), "thread": self._thread_summary(thread)}
+
+    # ---- bulk actions -----------------------------------------------------
+    BULK_ACTIONS = ("approve", "reject", "slash", "refund", "archive", "unarchive", "trash", "restore", "star", "unstar")
+
+    def bulk_action(self, thread_ids: list[str], action: str) -> tuple[int, dict[str, Any]]:
+        if action not in self.BULK_ACTIONS:
+            return 400, {"error": f"unknown bulk action: {action}"}
+        if not isinstance(thread_ids, list) or not thread_ids:
+            return 400, {"error": "thread_ids must be a non-empty list"}
+        # No outer lock here: each single-thread method takes the lock itself.
+        results: dict[str, dict[str, Any]] = {}
+        applied = 0
+        for tid in thread_ids:
+            tid = str(tid)
+            if action in ALLOWED_ACTIONS:
+                code, payload = self.apply_action(tid, action)
+            elif action in ("archive", "unarchive"):
+                code, payload = self.set_archived(tid, action == "archive")
+            elif action in ("trash", "restore"):
+                code, payload = self.set_deleted(tid, action == "trash")
+            else:  # star / unstar
+                code, payload = self.set_star(tid, action == "star")
+            ok = code == 200
+            if ok:
+                applied += 1
+            results[tid] = {"ok": ok, "status": code, **({"error": payload.get("error")} if not ok else {})}
+        return 200, {"action": action, "applied": applied, "failed": len(results) - applied, "results": results}
 
     def _event(self, thread_id: str, action: str, detail: str) -> None:
         self.events.append({"thread_id": thread_id, "action": action, "detail": detail})
@@ -378,3 +524,6 @@ class InboxStore:
         with self._lock:
             self.threads = build_demo_threads()
             self.events.clear()
+            self.paid = PaidInboxEngine()
+            self.paid.set_policy("operator@acme.mimp", base_price_sats=100, auction=True, slots=3)
+            self._persist()
