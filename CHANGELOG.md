@@ -1,5 +1,16 @@
 # Changelog — Postboxd (`MIMP`)
 
+## [Unreleased] — 2026-12-19
+
+- Release readiness (owner-gated): `docs/35-RELEASE-CHECKLIST.md` (version bump,
+  changelog cut, build/sign, SBOM, test matrix, PyPI trusted publisher,
+  announcement, rollback), `docs/36-ANNOUNCEMENT-DRAFT.md`, and
+  `scripts/release-dry-run.py` - validates version consistency, builds
+  sdist+wheel, installs the wheel into a throwaway venv, smokes both entry
+  points, proves the CycloneDX SBOM is reproducible and prints the upload plan
+  while performing zero uploads or network calls (`tests/test_release_dry_run.py`
+  blocks sockets in every child process to prove it).
+
 ## [`v0.5.0`] — 2026-12-19
 
 - Signed-request auth (`inbox/auth.py`, NIP-98-style kind 27235 events, BIP-340, replay cache, roles viewer/approver/admin; enabled by `INBOX_AUTH_KEYS`; webhooks and SSE exempt).
