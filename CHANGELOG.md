@@ -1,5 +1,14 @@
 # Changelog — Postboxd (`MIMP`)
 
+## [`v0.4.0`] — 2026-12-19
+
+- **Inbox console (Gmail-style)**: monochrome polished UI (Apple/Gemini-like), folders (Inbox, Priority, Starred, Needs review, Quarantined, Sent, Archive, Trash), search, labels, stars, archive, trash, undo-send, reply threading, attachments, bulk actions, SSE live updates, light/dark theme, responsive drawer, reduced-motion + focus rings, compose modal a11y.
+- **Agents**: 22-tool MCP stdio server, shared taxonomy, untrusted-text fencing, task states, Avatar teammates + bounded swarm triage, Avatar budgets.
+- **Paid Inbox**: recipient price policies, fixed price + GSP-style auctions, escrow rails (ledger, Cashu bonds, Abundance HODL, Stripe/Razorpay/Lemon Squeezy/Paddle webhooks, x402), earnings + withdraw receipts, webhook endpoint.
+- **Persistence & attachments**: SQLite WAL snapshot persistence (`--db`), content-addressed SHA-256 attachments (8 MiB cap).
+- **Mail gateway**: IMAP4rev1 + SMTP gateway (ports 1143/1025) for standard clients (K-9 Mail, Thunderbird).
+- Docs: `24`–`29` (Inbox, avatars/MCP, paid inbox, audit prep, demo script, Android/external mail).
+
 ## [`v0.3.0`] — 2026-12-19
 
 - **Inbox console (`inbox/`)**: zero-dependency web app for reviewing machine mail — trust badges, quarantined display plane, capability-gated typed intents, Approve / Reject / Slash with bond refund/slash accounting, deterministic triage engine (`inbox/triage.py`), MIMP bridge (`inbox/bridge.py`), 19 tests.

@@ -97,6 +97,12 @@ class _Handler(BaseHTTPRequestHandler):
             recipient = (parse_qs(urlparse(self.path).query).get("recipient") or [""])[0] or None
             self._json(200, {"bids": store.list_bids(recipient)})
             return
+        if path == "/api/earnings":
+            from urllib.parse import parse_qs
+
+            recipient = (parse_qs(urlparse(self.path).query).get("recipient") or ["operator@acme.mimp"])[0]
+            self._json(200, {**store.earnings(recipient), "receipts": store.receipts(recipient)})
+            return
         if path == "/api/search":
             from urllib.parse import parse_qs
 
@@ -236,6 +242,19 @@ class _Handler(BaseHTTPRequestHandler):
             code, payload = store.bulk_action(ids, str(body.get("action", "")))
             self._json(code, payload)
             return
+        if path == "/api/withdraw":
+            amount = body.get("amount_sats")
+            code, payload = store.withdraw(str(body.get("recipient", "operator@acme.mimp")), None if amount is None else int(amount))
+            self._json(code, payload)
+            return
+        if path == "/api/avatar/budget":
+            code, payload = store.set_avatar_budget(str(body.get("avatar_id", "")), int(body.get("budget_sats", 0)))
+            self._json(code, payload)
+            return
+        if path == "/api/avatar/spend":
+            code, payload = store.avatar_spend(str(body.get("avatar_id", "")), int(body.get("sats", 0)))
+            self._json(code, payload)
+            return
         if path == "/api/reset":
             store.reset()
             self._json(200, {"ok": True, "stats": store.state()["stats"]})
@@ -243,13 +262,34 @@ class _Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
 
-def serve(host: str = "127.0.0.1", port: int = 8090, db_path: str | None = None) -> None:
+def serve(host: str = "127.0.0.1", port: int = 8090, db_path: str | None = None,
+          imap_port: int = 1143, smtp_port: int = 1025) -> None:
     store = InboxStore(db_path=db_path)
     httpd = InboxHTTPServer((host, port), store)
+    gateways = []
+    if imap_port:
+        from .mailgw import IMAPGateway
+
+        gw = IMAPGateway(store, host, imap_port)
+        gw.start()
+        gateways.append(gw)
+        print(f"  IMAP4rev1 gateway : {gw.host}:{gw.port} (LAN dev: any non-empty login)", flush=True)
+    if smtp_port:
+        from .mailgw import SMTPGateway
+
+        gw = SMTPGateway(store, host, smtp_port)
+        gw.start()
+        gateways.append(gw)
+        print(f"  SMTP gateway      : {gw.host}:{gw.port}", flush=True)
     print(f"Inbox running at http://{host}:{httpd.server_port}/  (org @{store.org}, db={db_path or 'memory'})", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        for gw in gateways:
+            try:
+                gw.stop()
+            except Exception:
+                pass
         httpd.server_close()

@@ -182,6 +182,37 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["thread_ids", "action"],
         },
     },
+    {
+        "name": "inbox_earnings",
+        "description": "Paid Inbox earnings for a recipient: captured, escrowed, refunded, slashed sats and withdrawal receipts.",
+        "inputSchema": {"type": "object", "properties": {"recipient": {"type": "string", "default": "operator@acme.mimp"}}},
+    },
+    {
+        "name": "inbox_withdraw",
+        "description": "Withdraw captured sats from a recipient's ledger balance (amount_sats omitted = full balance). Returns a receipt.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"recipient": {"type": "string", "default": "operator@acme.mimp"}, "amount_sats": {"type": "integer", "minimum": 1}},
+        },
+    },
+    {
+        "name": "inbox_set_avatar_budget",
+        "description": "Set an Avatar's spend budget in sats (0 = unlimited).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"avatar_id": {"type": "string"}, "budget_sats": {"type": "integer", "minimum": 0}},
+            "required": ["avatar_id", "budget_sats"],
+        },
+    },
+    {
+        "name": "inbox_avatar_spend",
+        "description": "Record spend against an Avatar's budget; refuses (409) when the budget would be exceeded.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"avatar_id": {"type": "string"}, "sats": {"type": "integer", "minimum": 0}},
+            "required": ["avatar_id", "sats"],
+        },
+    },
 ]
 
 
@@ -323,6 +354,27 @@ class InboxMCPServer:
                        "data_b64": _b64.b64encode(rec["data"]).decode("ascii")})
         if name == "inbox_bulk_action":
             code, payload = self.store.bulk_action(args.get("thread_ids") or [], str(args.get("action", "")))
+            if code != 200:
+                return fail({"status": code, **payload})
+            return ok(payload)
+        if name == "inbox_earnings":
+            recipient = str(args.get("recipient", "operator@acme.mimp"))
+            return ok({**self.store.earnings(recipient), "receipts": self.store.receipts(recipient)})
+        if name == "inbox_withdraw":
+            code, payload = self.store.withdraw(
+                str(args.get("recipient", "operator@acme.mimp")),
+                None if args.get("amount_sats") is None else int(args["amount_sats"]),
+            )
+            if code != 200:
+                return fail({"status": code, **payload})
+            return ok(payload)
+        if name == "inbox_set_avatar_budget":
+            code, payload = self.store.set_avatar_budget(str(args.get("avatar_id", "")), int(args.get("budget_sats", 0)))
+            if code != 200:
+                return fail({"status": code, **payload})
+            return ok(payload)
+        if name == "inbox_avatar_spend":
+            code, payload = self.store.avatar_spend(str(args.get("avatar_id", "")), int(args.get("sats", 0)))
             if code != 200:
                 return fail({"status": code, **payload})
             return ok(payload)

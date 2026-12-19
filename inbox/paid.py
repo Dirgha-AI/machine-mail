@@ -272,11 +272,38 @@ class FiatInvoiceRail(PaymentRail):
         expected = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
         return hmac.compare_digest(expected, header)
 
+    @staticmethod
+    def verify_lemonsqueezy_signature(payload: bytes, header: str, secret: str) -> bool:
+        """X-Signature: hex HMAC-SHA256 of the raw webhook body (Lemon Squeezy)."""
+        if not header or not secret:
+            return False
+        expected = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+        return hmac.compare_digest(expected, header)
+
+    @staticmethod
+    def verify_paddle_signature(payload: bytes, header: str, secret: str) -> bool:
+        """Paddle-Signature: ``ts=<unix>;h1=<hex hmac-sha256 of "ts:payload">``."""
+        if not header or not secret:
+            return False
+        parts = dict(p.split("=", 1) for p in header.split(";") if "=" in p)
+        ts, h1 = parts.get("ts", ""), parts.get("h1", "")
+        if not ts or not h1:
+            return False
+        expected = hmac.new(secret.encode("utf-8"), ts.encode("ascii") + b":" + payload, hashlib.sha256).hexdigest()
+        return hmac.compare_digest(expected, h1)
+
     def _extract_invoice_id(self, event: dict[str, Any], provider: str | None = None) -> str | None:
         if (provider or self.provider) == "stripe":
             obj = ((event.get("data") or {}).get("object") or {})
             meta = obj.get("metadata") or {}
             return obj.get("client_reference_id") or meta.get("invoice_id") or meta.get("invoiceId")
+        prov = provider or self.provider
+        if prov == "lemonsqueezy":
+            custom = ((event.get("meta") or {}).get("custom_data") or {})
+            return custom.get("invoice_id") or custom.get("invoiceId")
+        if prov == "paddle":
+            custom = ((event.get("data") or {}).get("custom_data") or {})
+            return custom.get("invoice_id") or custom.get("invoiceId")
         # razorpay: {"payload":{"payment":{"entity":{"notes":{"invoice_id": ...}}}}}
         entity = (((event.get("payload") or {}).get("payment") or {}).get("entity") or {})
         notes = entity.get("notes") or {}
@@ -289,6 +316,10 @@ class FiatInvoiceRail(PaymentRail):
             ok = self.verify_stripe_signature(payload, signature_header, secret)
         elif prov == "razorpay":
             ok = self.verify_razorpay_signature(payload, signature_header, secret)
+        elif prov == "lemonsqueezy":
+            ok = self.verify_lemonsqueezy_signature(payload, signature_header, secret)
+        elif prov == "paddle":
+            ok = self.verify_paddle_signature(payload, signature_header, secret)
         else:
             raise ValueError(f"unsupported webhook provider: {prov}")
         if not ok:
@@ -303,13 +334,67 @@ class FiatInvoiceRail(PaymentRail):
         return self.mark_paid(invoice_id)
 
 
+class X402Rail(PaymentRail):
+    """x402-style HTTP 402 payment rail (USDC on Base by default).
+
+    `hold` returns a 402 challenge payload; the payer settles it through a
+    facilitator and calls `mark_settled(invoice_id, tx_hash)` before the bid can
+    be captured. In-process model: no chain call is made here.
+    """
+
+    name = "x402"
+
+    def __init__(self, network: str = "base", asset: str = "USDC", sats_per_usdc: int = 1000) -> None:
+        self.network = network
+        self.asset = asset
+        self.sats_per_usdc = sats_per_usdc
+        self.invoices: dict[str, dict[str, Any]] = {}
+        self._local = LocalLedgerRail()
+
+    def hold(self, bid_id: str, sender: str, recipient: str, amount_sats: int) -> dict[str, Any]:
+        inv_id = f"x402_{secrets.token_hex(6)}"
+        amount = f"{amount_sats / self.sats_per_usdc:.6f}"
+        challenge = {
+            "x402Version": 1,
+            "accepts": [{"scheme": "exact", "network": self.network, "asset": self.asset,
+                         "amount": amount, "payTo": recipient, "resource": f"inbox://bid/{bid_id}"}],
+        }
+        self.invoices[inv_id] = {"invoice_id": inv_id, "bid_id": bid_id, "sender": sender, "recipient": recipient,
+                                 "amount_sats": int(amount_sats), "challenge": challenge, "paid": False, "tx_hash": ""}
+        return {"rail": self.name, "invoice_id": inv_id, "state": "INVOICE_OPEN", "challenge": challenge}
+
+    def mark_settled(self, invoice_id: str, tx_hash: str = "") -> dict[str, Any]:
+        inv = self.invoices[invoice_id]
+        inv["paid"] = True
+        inv["tx_hash"] = tx_hash
+        self._local.hold(inv["bid_id"], inv["sender"], inv["recipient"], inv["amount_sats"])
+        return {"ok": True, "bid_id": inv["bid_id"], "state": ESCROWED, "tx_hash": tx_hash}
+
+    def _require_paid(self, bid_id: str) -> None:
+        if not any(i["bid_id"] == bid_id and i["paid"] for i in self.invoices.values()):
+            raise ValueError("x402 payment not settled yet")
+
+    def capture(self, bid_id: str) -> None:
+        self._require_paid(bid_id)
+        self._local.capture(bid_id)
+
+    def release(self, bid_id: str) -> None:
+        self._require_paid(bid_id)
+        self._local.release(bid_id)
+
+    def slash(self, bid_id: str) -> None:
+        self._require_paid(bid_id)
+        self._local.slash(bid_id)
+
+
 def default_rails() -> dict[str, PaymentRail]:
-    """The rails an Inbox store starts with: ledger, cashu, abundance, fiat."""
+    """The rails an Inbox store starts with: ledger, cashu, abundance, fiat, x402."""
     return {
         "ledger": LocalLedgerRail(),
         "cashu": CashuBondRail(),
         "abundance": AbundanceRail(),
         "fiat": FiatInvoiceRail("stripe"),
+        "x402": X402Rail(),
     }
 
 
@@ -353,7 +438,45 @@ class PaidInboxEngine:
         self.clock = clock
         self.policies: dict[str, PricePolicy] = {}
         self.bids: dict[str, Bid] = {}
+        self.withdrawals: list[dict[str, Any]] = []
         self._auction_closed_at: dict[str, float] = {}
+
+    # ---- earnings & withdrawal bookkeeping -------------------------------
+    def earnings(self, recipient: str) -> dict[str, Any]:
+        bids = [b for b in self.bids.values() if b.recipient == recipient]
+
+        def total(state: str) -> int:
+            return sum(b.amount_sats for b in bids if b.state == state)
+
+        return {
+            "recipient": recipient,
+            "captured_sats": total(PRIORITY),
+            "escrowed_sats": total(ESCROWED),
+            "refunded_sats": total(REFUNDED),
+            "slashed_sats": total(SLASHED),
+        }
+
+    def withdraw(self, recipient: str, amount_sats: int | None = None) -> dict[str, Any]:
+        """Move captured sats out of the recipient's ledger balance with a receipt."""
+        lr = self.rails.get("ledger")
+        if not isinstance(lr, LocalLedgerRail):
+            raise ValueError("no ledger rail configured")
+        balance = lr.balances.get(recipient, 0)
+        amount = balance if amount_sats is None else int(amount_sats)
+        if amount <= 0 or amount > balance:
+            raise ValueError(f"insufficient balance: have {balance}, requested {amount}")
+        lr.balances[recipient] = balance - amount
+        receipt = {
+            "receipt_id": f"rcpt_{secrets.token_hex(5)}",
+            "recipient": recipient,
+            "amount_sats": amount,
+            "created_at": self.clock(),
+        }
+        self.withdrawals.append(receipt)
+        return receipt
+
+    def receipts(self, recipient: str | None = None) -> list[dict[str, Any]]:
+        return [r for r in self.withdrawals if recipient is None or r["recipient"] == recipient]
 
     # ---- policy ----------------------------------------------------------
     def set_policy(self, recipient: str, base_price_sats: int = 100, auction: bool = False, slots: int = 3,

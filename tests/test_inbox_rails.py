@@ -160,7 +160,7 @@ class TestFiatWebhooks(unittest.TestCase):
 class TestStoreRails(unittest.TestCase):
     def test_default_rails_present(self) -> None:
         rails = default_rails()
-        self.assertEqual(set(rails), {"ledger", "cashu", "abundance", "fiat"})
+        self.assertEqual(set(rails), {"ledger", "cashu", "abundance", "fiat", "x402"})
 
     def test_store_bid_on_cashu_and_fiat(self) -> None:
         store = InboxStore()

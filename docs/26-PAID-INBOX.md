@@ -82,9 +82,12 @@ Done (2026-12-19): engine + auctions + four rails (`ledger`, `cashu`, `abundance
 webhook signature verification and `/api/webhooks/fiat`, store/HTTP/MCP/UI
 integration, UI policy form.
 
+Done (Wave C): x402 rail (`X402Rail`, 402 challenge + `mark_settled`), Lemon Squeezy
+(`X-Signature`) and Paddle (`Paddle-Signature: ts=…;h1=…`) webhook verification,
+earnings summary + `withdraw` with receipts (`/api/earnings`, `/api/withdraw`),
+Avatar budgets with over-budget refusal (409).
+
 Pending:
-- Real provider credentials to run against a live Stripe/Razorpay account and a
-  live Abundance daemon (interfaces and mock tests are in place).
-- x402 (USDC on Base) rail for HTTP-style priority requests.
-- Recipient withdrawal/settlement bookkeeping and receipts.
-- Lemon Squeezy / Paddle webhook signatures (their schemes differ from Stripe/Razorpay).
+- Real provider credentials to run against live Stripe/Razorpay/Abundance/x402
+  endpoints (interfaces and mock tests are in place).
+- A real facilitator for x402 settlement on Base.

@@ -50,11 +50,19 @@ reputation, with Autocrypt interop for legacy mail:
 `inbox/` is the console built on top of the engine: a zero-dependency web app
 (`python -m inbox serve`, default http://127.0.0.1:8090/) where a human reviews
 machine mail with trust badges, quarantined display text, capability-gated
-typed intents and one-click Approve / Reject / Slash actions. Agents use the
-same inbox through the MCP server (`python -m inbox mcp`): list, triage, act,
-search, taxonomy, Avatar assignment and bounded **Avatar swarm triage**.
-Full guide: [`docs/24-INBOX.md`](docs/24-INBOX.md) ·
-[`docs/25-INBOX-AGENTS-AVATARS.md`](docs/25-INBOX-AGENTS-AVATARS.md).
+typed intents and one-click Approve / Reject / Slash actions. It ships a
+**Gmail-style monochrome UI** (folders, search, labels, stars, archive, trash,
+undo-send, reply threading, attachments, bulk actions, live SSE updates,
+light/dark theme), **SQLite persistence** (`--db inbox.db`), a **22-tool MCP
+server** (`python -m inbox mcp`) for agents, **Avatar teammates + bounded swarm
+triage**, a **Paid Inbox** (Earn.com-style priority access with auctions and
+ledger/Cashu/Abundance/Stripe/Razorpay/Lemon Squeezy/Paddle/x402 rails) and an
+**IMAP4rev1 + SMTP gateway** (ports 1143/1025) so K-9 Mail / Thunderbird can
+connect over the LAN.
+Guides: [`docs/24-INBOX.md`](docs/24-INBOX.md) ·
+[`docs/25-INBOX-AGENTS-AVATARS.md`](docs/25-INBOX-AGENTS-AVATARS.md) ·
+[`docs/26-PAID-INBOX.md`](docs/26-PAID-INBOX.md) ·
+[`docs/29-ANDROID-AND-EXTERNAL-MAIL.md`](docs/29-ANDROID-AND-EXTERNAL-MAIL.md).
 
 ## Quickstart
 

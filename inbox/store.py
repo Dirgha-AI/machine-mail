@@ -55,8 +55,12 @@ class InboxStore:
                 "policies": {k: v.to_dict() for k, v in self.paid.policies.items()},
                 "bids": [b.to_dict() for b in self.paid.bids.values()],
                 "ledger": ledger,
+                "withdrawals": list(self.paid.withdrawals),
             },
-            "avatars": {"memory": {a.id: list(a.memory) for a in self.avatars.all()}},
+            "avatars": {
+                "memory": {a.id: list(a.memory) for a in self.avatars.all()},
+                "budgets": {a.id: {"budget_sats": a.budget_sats, "spent_sats": a.spent_sats} for a in self.avatars.all()},
+            },
         }
 
     def _restore(self, snap: dict[str, Any]) -> None:
@@ -80,10 +84,17 @@ class InboxStore:
             lr.balances = dict(ledger.get("balances") or {})
             lr._state = dict(ledger.get("state") or {})
             lr.held = dict(ledger.get("held") or {})
-        for aid, mem in ((snap.get("avatars") or {}).get("memory") or {}).items():
+        self.paid.withdrawals = list(paid.get("withdrawals") or [])
+        av_snap = snap.get("avatars") or {}
+        for aid, mem in (av_snap.get("memory") or {}).items():
             av = self.avatars.get(aid)
             if av is not None:
                 av.memory = list(mem)
+        for aid, b in (av_snap.get("budgets") or {}).items():
+            av = self.avatars.get(aid)
+            if av is not None:
+                av.budget_sats = int(b.get("budget_sats", 0))
+                av.spent_sats = int(b.get("spent_sats", 0))
 
     def _persist(self) -> None:
         if self.persistence is not None:
@@ -163,6 +174,47 @@ class InboxStore:
 
     def list_bids(self, recipient: str | None = None) -> list[dict[str, Any]]:
         return self.paid.list_bids(recipient)
+
+    def earnings(self, recipient: str) -> dict[str, Any]:
+        return self.paid.earnings(recipient)
+
+    def withdraw(self, recipient: str, amount_sats: int | None = None) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            try:
+                receipt = self.paid.withdraw(recipient, amount_sats)
+            except ValueError as exc:
+                return 400, {"error": str(exc)}
+            self._event("payout", "withdraw", f"{recipient} withdrew {receipt['amount_sats']} sats ({receipt['receipt_id']})")
+            self._persist()
+            return 200, receipt
+
+    def receipts(self, recipient: str | None = None) -> list[dict[str, Any]]:
+        return self.paid.receipts(recipient)
+
+    # ---- avatar budgets ---------------------------------------------------
+    def set_avatar_budget(self, avatar_id: str, budget_sats: int) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            if self.avatars.get(avatar_id) is None:
+                return 404, {"error": f"unknown avatar: {avatar_id}"}
+            if budget_sats < 0:
+                return 400, {"error": "budget_sats must be >= 0"}
+            self.avatars.set_budget(avatar_id, int(budget_sats))
+            self._persist()
+            return 200, {"ok": True, "avatar": self.avatars.get(avatar_id).to_dict()}
+
+    def avatar_spend(self, avatar_id: str, sats: int) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            try:
+                allowed, remaining = self.avatars.spend(avatar_id, int(sats))
+            except KeyError as exc:
+                return 404, {"error": str(exc)}
+            except ValueError as exc:
+                return 400, {"error": str(exc)}
+            if not allowed:
+                return 409, {"error": "budget exceeded", "remaining_sats": remaining}
+            self._event(avatar_id, "spend", f"avatar spent {sats} sats")
+            self._persist()
+            return 200, {"ok": True, "remaining_sats": remaining, "avatar": self.avatars.get(avatar_id).to_dict()}
 
     # ---- avatars & swarm --------------------------------------------------
     def _list_avatars_locked(self) -> list[dict[str, Any]]:
