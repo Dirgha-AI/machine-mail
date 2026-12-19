@@ -91,6 +91,7 @@ Servers bind `127.0.0.1` by default; `--host 0.0.0.0` is for trusted LANs only
 - `docs/20` - spam, abuse and DDoS defense
 - `docs/21` - sender verification architecture
 - `docs/22` - grant pitches
+- `docs/31` - transport licence boundary and realism matrix
 - `docs/08` - MIMP wire specification
 
 ## Licence
