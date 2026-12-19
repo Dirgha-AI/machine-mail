@@ -16,7 +16,7 @@ WEB_UI = r"""<!doctype html>
 :root{
   --bg:#0a0a0b;--bg-elev:#0f0f11;--surface:#141416;--surface-2:#1a1a1d;--surface-3:#202024;
   --border:rgba(255,255,255,.07);--border-strong:rgba(255,255,255,.13);
-  --text:#f5f5f7;--text-2:#a1a1aa;--text-3:#71717a;
+  --text:#f5f5f7;--text-2:#b6b6c0;--text-3:#8f8f9a;
   --accent:#f5f5f7;
   --radius:12px;--radius-sm:8px;
   --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
@@ -29,7 +29,7 @@ html[data-theme="light"] .b-mut{background:rgba(0,0,0,.03);color:var(--text-3)}
 html[data-theme="light"]{
   --bg:#f7f7f8;--bg-elev:#f0f0f2;--surface:#ffffff;--surface-2:#f4f4f6;--surface-3:#ebebee;
   --border:rgba(0,0,0,.08);--border-strong:rgba(0,0,0,.16);
-  --text:#1d1d1f;--text-2:#515154;--text-3:#86868b;
+  --text:#1d1d1f;--text-2:#424247;--text-3:#6e6e73;
   --accent:#1d1d1f;
 }
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
@@ -81,7 +81,7 @@ svg{display:block;flex:none}
 .bulkbar{display:none;align-items:center;gap:6px;padding:6px 12px;border-bottom:1px solid var(--border);background:var(--surface);font-size:12px;color:var(--text-2)}
 .bulkbar.on{display:flex}
 .bulkbar button{padding:4px 10px;font-size:11.5px}
-.tab{font-size:11.5px;padding:4px 10px;border-radius:999px;border:1px solid transparent;cursor:pointer;color:var(--text-3);transition:background .12s,color .12s}
+.tab{font-size:11.5px;padding:4px 10px;border-radius:999px;border:1px solid transparent;cursor:pointer;color:var(--text-2);transition:background .12s,color .12s}
 .tab:hover{color:var(--text-2);background:rgba(255,255,255,.04)}
 .tab.sel{background:rgba(255,255,255,.09);color:var(--text);border-color:var(--border)}
 #list{overflow:auto;flex:1}
@@ -100,14 +100,14 @@ svg{display:block;flex:none}
 .time{font-size:11px;color:var(--text-3);white-space:nowrap;font-variant-numeric:tabular-nums}
 .subj{font-size:13px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
 .row.unread .subj{color:var(--text);font-weight:600}
-.snip{font-size:12px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.snip{font-size:12px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
 .rowflags{margin-top:6px;display:flex;gap:4px;flex-wrap:wrap;align-items:center}
 .badge{font-size:10px;font-weight:600;padding:2px 7px;border-radius:999px;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap;background:rgba(255,255,255,.06);color:var(--text-2)}
 .b-ok{background:rgba(255,255,255,.10);color:var(--text)}
 .b-warn{background:rgba(255,255,255,.05);color:var(--text-2)}
 .b-bad{background:transparent;color:var(--text-2);box-shadow:inset 0 0 0 1px var(--border-strong)}
 .b-acc{background:rgba(255,255,255,.07);color:var(--text-2)}
-.b-mut{background:rgba(255,255,255,.04);color:var(--text-3)}
+.b-mut{background:rgba(255,255,255,.05);color:var(--text-2)}
 .flag{display:inline-block;font-size:10.5px;padding:2px 7px;border-radius:6px;background:rgba(255,255,255,.05);border:1px solid var(--border);color:var(--text-2);font-family:var(--mono)}
 
 /* reading pane */
@@ -139,7 +139,7 @@ button.danger{background:transparent;border-color:var(--border-strong);color:var
 button.danger:hover{background:rgba(255,255,255,.06);color:var(--text)}
 button:disabled{opacity:.35;cursor:not-allowed;transform:none}
 select{background:var(--surface-2);border:1px solid var(--border-strong);border-radius:8px;padding:7px 10px;color:var(--text);font-size:12.5px;outline:none}
-.msg{font-size:12px;color:var(--text-3);margin-top:8px;line-height:1.5}
+.msg{font-size:12px;color:var(--text-2);margin-top:8px;line-height:1.5}
 .empty{color:var(--text-3);padding:72px 24px;text-align:center;font-size:13px}
 .toast{position:fixed;bottom:22px;right:22px;background:#1f1f23;border:1px solid var(--border-strong);padding:10px 14px;border-radius:10px;font-size:12.5px;color:var(--text);box-shadow:0 12px 32px rgba(0,0,0,.5);display:none;z-index:30}
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.55);backdrop-filter:blur(4px);display:none;align-items:flex-end;justify-content:flex-end;z-index:20}
