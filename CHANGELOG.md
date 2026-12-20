@@ -1,5 +1,20 @@
 # Changelog — Postboxd (`MIMP`)
 
+## [Unreleased] — 2026-12-19 (MM8 verification UX & key transparency)
+
+### Added
+- RFC 9162 consistency proofs in `postboxd/keytransparency.py`: `consistency_proof()` generation and offline `verify_consistency()` verification (exhaustively tested for every prefix pair up to 17 leaves, plus tamper cases).
+- Witness cosignature mock (`Witness`, `verify_witness_cosignature`, `verify_witnessed_head`, `witness_signing_hash`): the witness signs the tree head and refuses unsigned, stale and forked heads; the verifier rejects heads without a valid witness cosignature and can enforce a max age.
+- Public log mirror as JSONL (`export_mirror_jsonl` / `import_mirror_jsonl`) with tamper detection: header size/root, entry sequence continuity, checkpoint prefix roots, checkpoint prev-hash chain and optional log signatures are re-verified on import.
+- Minimal Verifiable Credentials checks (`postboxd/verifiable_credentials.py`): `did:key` issuers, BIP-340 proofs over a domain-separated canonical form, expiry, trust lists, chain verification and a display helper.
+- Autocrypt ↔ key-transparency cross-check (`postboxd/verification.py`): match/mismatch/unverified with explicit flags; key-transparency entries may carry an optional `pgp_fingerprint`.
+- Verification UX vocabulary: four badge states (`verified`/`failed`/`unverified`/`stale`), each with a word, an icon and an `aria_label` (never colour-only).
+- Inbox key-change quarantine: sender keys are pinned, a changed key is staged for review with a split view of the old vs new key and explicit keep/accept decisions (`inbox/verification.py`, `GET /api/verification`, `POST /api/verification/observe`, `POST /api/verification/decide`), persisted with the inbox snapshot.
+- Static render fixture `docs/screenshots/mm8-verification.html` plus headless-Chromium captures of the fixture (`mm8-verification.png`) and of the live inbox quarantine split view (`mm8-inbox-quarantine.png`); an interactive walkthrough remains manual (`docs/31-VERIFICATION-UX.md`).
+- Docs: `docs/31-VERIFICATION-UX.md`; `docs/21-SENDER-VERIFICATION.md` roadmap updated.
+
+### Changed
+- Inbox thread JSON includes a `verification` view and a pending key change surfaces the thread as `input-required`.
 ## [Unreleased] — 2026-12-19 (payments: Cashu wallet client, settlement receipts)
 
 - **Cashu wallet-shaped client** (`postboxd/payments/cashu_wallet.py`): mint quote/mint, send/receive, swap and check-state over an injectable HTTP transport; real BDHKE blind/unblind over the repo's secp256k1; NUT-12 DLEQ verification when the mint provides it, otherwise an explicit `keyset-only` limited level; V3 `cashuA` token encode/decode (V4 `cashuB` rejected explicitly); local replay plus mint `SPENT`/`PENDING` double-spend handling; in-memory `DryRunMintTransport` for offline runs.

@@ -10,14 +10,22 @@ from postboxd.crypto_hal import HardwareEnclaveHAL, curve_verify, derive_pub, sh
 from postboxd.keytransparency import (
     EMPTY_ROOT,
     KeyTransparencyLog,
+    MirrorIntegrityError,
+    Witness,
+    WitnessError,
     canonical_checkpoint_json,
     checkpoint_digest,
     entries_root,
     entry_bytes,
+    export_mirror_jsonl,
+    import_mirror_jsonl,
     leaf_hash,
     node_hash,
     verify_checkpoint_consistency,
+    verify_consistency,
     verify_inclusion,
+    verify_witness_cosignature,
+    verify_witnessed_head,
 )
 
 
@@ -419,6 +427,273 @@ class TestSplitView(unittest.TestCase):
         self.assertTrue(KeyTransparencyLog.verify_checkpoint(b2, hal.nostr_pub_hex))
         self.assertTrue(KeyTransparencyLog.verify_checkpoint_chain([a1, a2], hal.nostr_pub_hex))
         self.assertTrue(KeyTransparencyLog.verify_checkpoint_chain([b1, b2], hal.nostr_pub_hex))
+
+
+class TestConsistencyProofs(unittest.TestCase):
+    @staticmethod
+    def _log(n: int) -> KeyTransparencyLog:
+        log = KeyTransparencyLog()
+        for i in range(n):
+            log.append(_make_entry(i))
+        return log
+
+    def test_every_prefix_verifies_for_small_trees(self) -> None:
+        for n in range(1, 18):
+            new = self._log(n)
+            for m in range(0, n + 1):
+                old = self._log(m)
+                proof = new.consistency_proof(m)
+                self.assertTrue(
+                    verify_consistency(m, old.root(), n, new.root(), proof),
+                    f"valid proof failed for old={m} new={n}",
+                )
+
+    def test_empty_and_equal_size_edges(self) -> None:
+        log = self._log(4)
+        self.assertEqual(log.consistency_proof(0), [])
+        self.assertEqual(log.consistency_proof(4), [])
+        # The empty tree is consistent with any root (RFC 9162).
+        self.assertTrue(verify_consistency(0, EMPTY_ROOT, 4, log.root(), []))
+        self.assertTrue(verify_consistency(0, b"\x00" * 32, 4, log.root(), []))
+        # Same size: consistent only with the same root and an empty proof.
+        self.assertTrue(verify_consistency(4, log.root(), 4, log.root(), []))
+        self.assertFalse(verify_consistency(4, _flip(log.root()), 4, log.root(), []))
+        self.assertFalse(verify_consistency(4, log.root(), 4, log.root(), [b"\x11" * 32]))
+
+    def test_tampered_proofs_and_roots_rejected(self) -> None:
+        old = self._log(6)
+        new = self._log(11)
+        proof = new.consistency_proof(6)
+        self.assertTrue(verify_consistency(6, old.root(), 11, new.root(), proof))
+        for i in range(len(proof)):
+            bad = list(proof)
+            bad[i] = _flip(bad[i])
+            self.assertFalse(verify_consistency(6, old.root(), 11, new.root(), bad), f"sibling {i}")
+        self.assertFalse(verify_consistency(6, old.root(), 11, new.root(), proof[:-1]))
+        self.assertFalse(verify_consistency(6, old.root(), 11, new.root(), proof + [b"\x22" * 32]))
+        self.assertFalse(verify_consistency(6, _flip(old.root()), 11, new.root(), proof))
+        self.assertFalse(verify_consistency(6, old.root(), 11, _flip(new.root()), proof))
+        self.assertFalse(verify_consistency(11, new.root(), 6, old.root(), proof))
+        self.assertFalse(verify_consistency(-1, old.root(), 11, new.root(), proof))
+        self.assertFalse(verify_consistency(6, b"short", 11, new.root(), proof))
+        self.assertFalse(verify_consistency(6, old.root(), 11, new.root(), [b"short"]))
+
+    def test_forked_tree_does_not_prove_consistency(self) -> None:
+        honest = self._log(8)
+        forked = KeyTransparencyLog()
+        for i in range(8):
+            forked.append(_make_entry(i) if i != 3 else {**_make_entry(i), "did_key": "did:key:zQ3sh-evil"})
+        proof = forked.consistency_proof(5)
+        self.assertFalse(verify_consistency(5, honest.root(), 8, honest.root(), proof))
+        self.assertTrue(verify_consistency(5, forked.entries and KeyTransparencyLog(forked.entries[:5]).root(), 8, forked.root(), proof))
+
+    def test_out_of_range(self) -> None:
+        log = self._log(3)
+        for bad in (-1, 4, True, "2"):
+            with self.assertRaises(ValueError):
+                log.consistency_proof(bad)  # type: ignore[arg-type]
+
+
+class TestWitness(unittest.TestCase):
+    def _hal(self, handle: str = "log") -> HardwareEnclaveHAL:
+        return HardwareEnclaveHAL(handle=handle, enclave_profile="TPM2.0", org_domain="lab.mimp")
+
+    def _setup(self, n: int = 4):
+        log_hal = self._hal("log")
+        wit_hal = self._hal("witness")
+        log = KeyTransparencyLog()
+        for i in range(n):
+            log.append(_make_entry(i))
+        ckpt = log.checkpoint(sign_priv_hex=log_hal._nostr_priv)
+        witness = Witness("witness-1", wit_hal._nostr_priv)
+        return log, log_hal, ckpt, witness
+
+    def test_cosign_and_verify(self) -> None:
+        log, log_hal, ckpt, witness = self._setup()
+        cosig = witness.cosign(ckpt, log_hal.nostr_pub_hex, now=1_700_000_000)
+        self.assertEqual(cosig["size"], ckpt["size"])
+        self.assertEqual(cosig["root_hex"], ckpt["root_hex"].lower())
+        self.assertEqual(cosig["witness"], "witness-1")
+        self.assertTrue(verify_witness_cosignature(cosig, ckpt, witness.pub_hex))
+        # Wrong witness key, tampered head, tampered signature.
+        other = Witness("witness-2", HardwareEnclaveHAL(handle="w2", enclave_profile="TPM2.0", org_domain="lab.mimp")._nostr_priv)
+        self.assertFalse(verify_witness_cosignature(cosig, ckpt, other.pub_hex))
+        self.assertFalse(verify_witness_cosignature(cosig, {**ckpt, "root_hex": _flip(log.root()).hex()}, witness.pub_hex))
+        self.assertFalse(verify_witness_cosignature({**cosig, "sig": _flip(bytes.fromhex(cosig["sig"])).hex()}, ckpt, witness.pub_hex))
+
+        verdict = verify_witnessed_head(ckpt, log_hal.nostr_pub_hex, [cosig], [witness.pub_hex])
+        self.assertEqual(verdict["state"], "verified")
+        self.assertTrue(verdict["ok"])
+        self.assertEqual(verdict["witnesses"], ["witness-1"])
+        # Unsigned head / no cosignature.
+        unsigned_verdict = verify_witnessed_head(log.checkpoint(), log_hal.nostr_pub_hex, [], [witness.pub_hex])
+        self.assertEqual(unsigned_verdict["state"], "failed")
+        self.assertIn("unsigned_log_head", unsigned_verdict["reasons"])
+        self.assertIn("no_valid_witness_cosignature", unsigned_verdict["reasons"])
+        self.assertEqual(
+            verify_witnessed_head(ckpt, log_hal.nostr_pub_hex, [], [witness.pub_hex])["reasons"],
+            ["no_valid_witness_cosignature"],
+        )
+
+    def test_refuses_unsigned_stale_and_forked_heads(self) -> None:
+        log, log_hal, ckpt, witness = self._setup(4)
+        with self.assertRaises(WitnessError):
+            witness.cosign(log.checkpoint(), log_hal.nostr_pub_hex)  # unsigned
+        witness.cosign(ckpt, log_hal.nostr_pub_hex)
+        # Grow, cosign the newer head, then a smaller head is stale.
+        log.append(_make_entry(4))
+        newer = log.checkpoint(sign_priv_hex=log_hal._nostr_priv)
+        witness.cosign(newer, log_hal.nostr_pub_hex)
+        older = KeyTransparencyLog(log.entries[:2]).checkpoint(sign_priv_hex=log_hal._nostr_priv)
+        with self.assertRaises(WitnessError) as ctx:
+            witness.cosign(older, log_hal.nostr_pub_hex)
+        self.assertIn("stale", str(ctx.exception))
+        # Same size as the last cosigned head, different root: a fork.
+        forked = KeyTransparencyLog()
+        for i in range(5):
+            forked.append({**_make_entry(i), "did_key": f"did:key:zQ3sh-fork-{i}"})
+        fork_head = forked.checkpoint(sign_priv_hex=log_hal._nostr_priv)
+        self.assertEqual(fork_head["size"], witness.last_head["size"])
+        self.assertNotEqual(fork_head["root_hex"], witness.last_head["root_hex"])
+        with self.assertRaises(WitnessError) as ctx:
+            witness.cosign(fork_head, log_hal.nostr_pub_hex)
+        self.assertIn("forked", str(ctx.exception))
+        # Re-cosigning the exact head is idempotent, not a fork.
+        again = witness.cosign(newer, log_hal.nostr_pub_hex)
+        self.assertTrue(verify_witness_cosignature(again, newer, witness.pub_hex))
+
+    def test_witnessed_head_flags_stale_fork_and_expiry(self) -> None:
+        log, log_hal, ckpt, witness = self._setup(3)
+        cosig = witness.cosign(ckpt, log_hal.nostr_pub_hex, now=1_000)
+        previous = {"size": ckpt["size"] + 1, "root_hex": ckpt["root_hex"]}
+        stale = verify_witnessed_head(ckpt, log_hal.nostr_pub_hex, [cosig], [witness.pub_hex], previous=previous)
+        self.assertEqual(stale["state"], "stale")
+        self.assertIn("stale_head", stale["reasons"])
+        forked_prev = {"size": ckpt["size"], "root_hex": _flip(log.root()).hex()}
+        forked = verify_witnessed_head(ckpt, log_hal.nostr_pub_hex, [cosig], [witness.pub_hex], previous=forked_prev)
+        self.assertEqual(forked["state"], "failed")
+        self.assertIn("forked_head", forked["reasons"])
+        expired = verify_witnessed_head(
+            ckpt, log_hal.nostr_pub_hex, [cosig], [witness.pub_hex], max_age_seconds=60, now=2_000
+        )
+        self.assertEqual(expired["state"], "stale")
+        self.assertIn("expired_head", expired["reasons"])
+
+
+class TestMirror(unittest.TestCase):
+    def _hal(self) -> HardwareEnclaveHAL:
+        return HardwareEnclaveHAL(handle="log", enclave_profile="TPM2.0", org_domain="lab.mimp")
+
+    def _log(self, n: int = 5, checkpoints: int = 2) -> tuple[KeyTransparencyLog, HardwareEnclaveHAL]:
+        hal = self._hal()
+        log = KeyTransparencyLog()
+        for i in range(n):
+            log.append({**_make_entry(i), "pgp_fingerprint": f"ab{i:02d}"})
+            if i == 2:
+                for _ in range(checkpoints):
+                    log.checkpoint(sign_priv_hex=hal._nostr_priv, ts=1_700_000_000 + i)
+        log.checkpoint(sign_priv_hex=hal._nostr_priv, ts=1_700_000_100)
+        return log, hal
+
+    def test_round_trip(self) -> None:
+        log, hal = self._log()
+        text = export_mirror_jsonl(log)
+        lines = [json.loads(line) for line in text.splitlines()]
+        self.assertEqual(lines[0]["type"], "header")
+        self.assertEqual(lines[0]["size"], log.size)
+        self.assertEqual(lines[0]["root_hex"], log.root_hex)
+        self.assertEqual(sum(1 for line in lines if line["type"] == "entry"), log.size)
+        self.assertEqual(sum(1 for line in lines if line["type"] == "checkpoint"), len(log.checkpoints))
+
+        imported = import_mirror_jsonl(text, log_pub_hex=hal.nostr_pub_hex)
+        self.assertEqual(imported["size"], log.size)
+        self.assertEqual(imported["root_hex"], log.root_hex)
+        self.assertEqual(imported["entries"], log.entries)
+        self.assertEqual(imported["checkpoints"], log.checkpoints)
+        self.assertEqual(imported["log"].root(), log.root())
+        self.assertEqual(imported["log"].lookup("worker2@lab.mimp")["pgp_fingerprint"], "AB02")
+        # Without checkpoints the header still pins the root.
+        self.assertEqual(import_mirror_jsonl(export_mirror_jsonl(log, include_checkpoints=False))["size"], log.size)
+
+    def test_tampered_entry_detected(self) -> None:
+        log, _ = self._log()
+        text = export_mirror_jsonl(log)
+        self.assertIn('"worker2@lab.mimp"', text)
+        tampered = text.replace('"worker2@lab.mimp"', '"evil@lab.mimp"')
+        with self.assertRaises(MirrorIntegrityError):
+            import_mirror_jsonl(tampered)
+        # Extra fields are dropped by log normalisation, so they are rejected explicitly.
+        lines = text.splitlines()
+        record = json.loads(lines[2])
+        record["entry"]["smuggled"] = "payload"
+        lines[2] = json.dumps(record, sort_keys=True, separators=(",", ":"))
+        with self.assertRaises(MirrorIntegrityError) as ctx:
+            import_mirror_jsonl("\n".join(lines))
+        self.assertIn("not canonical", str(ctx.exception))
+
+    def test_truncated_or_extended_detected(self) -> None:
+        log, _ = self._log()
+        lines = export_mirror_jsonl(log).splitlines()
+        entry_indexes = [i for i, line in enumerate(lines) if '"type":"entry"' in line]
+        truncated = "\n".join(lines[: entry_indexes[-1]]) + "\n"
+        with self.assertRaises(MirrorIntegrityError) as ctx:
+            import_mirror_jsonl(truncated)
+        self.assertIn("size mismatch", str(ctx.exception))
+        with self.assertRaises(MirrorIntegrityError):
+            import_mirror_jsonl(export_mirror_jsonl(log), expected_root_hex="00" * 32)
+
+    def test_reordered_or_duplicated_entries_detected(self) -> None:
+        log, _ = self._log()
+        lines = export_mirror_jsonl(log).splitlines()
+        entry_indexes = [i for i, line in enumerate(lines) if '"type":"entry"' in line]
+        swapped = list(lines)
+        a, b = entry_indexes[1], entry_indexes[2]
+        swapped[a], swapped[b] = swapped[b], swapped[a]
+        with self.assertRaises(MirrorIntegrityError) as ctx:
+            import_mirror_jsonl("\n".join(swapped))
+        self.assertIn("out of order", str(ctx.exception))
+        duplicated = list(lines)
+        duplicated.insert(entry_indexes[2], lines[entry_indexes[1]])
+        with self.assertRaises(MirrorIntegrityError):
+            import_mirror_jsonl("\n".join(duplicated))
+
+    def test_tampered_checkpoint_detected(self) -> None:
+        log, hal = self._log()
+        lines = export_mirror_jsonl(log).splitlines()
+        ckpt_index = next(i for i, line in enumerate(lines) if '"type":"checkpoint"' in line)
+        record = json.loads(lines[ckpt_index])
+        record["checkpoint"]["root_hex"] = _flip(bytes.fromhex(record["checkpoint"]["root_hex"])).hex()
+        lines[ckpt_index] = json.dumps(record, sort_keys=True, separators=(",", ":"))
+        with self.assertRaises(MirrorIntegrityError):
+            import_mirror_jsonl("\n".join(lines))
+
+        # Tampered prev-hash breaks the chain even with a valid signature.
+        lines = export_mirror_jsonl(log).splitlines()
+        second_index = [i for i, line in enumerate(lines) if '"type":"checkpoint"' in line][1]
+        record = json.loads(lines[second_index])
+        record["checkpoint"]["prev_checkpoint_sha256"] = "00" * 32
+        lines[second_index] = json.dumps(record, sort_keys=True, separators=(",", ":"))
+        with self.assertRaises(MirrorIntegrityError):
+            import_mirror_jsonl("\n".join(lines))
+        # A bad signature is caught when the log public key is supplied.
+        with self.assertRaises(MirrorIntegrityError):
+            import_mirror_jsonl("\n".join(lines), log_pub_hex=hal.nostr_pub_hex)
+
+    def test_malformed_mirror_rejected(self) -> None:
+        with self.assertRaises(TypeError):
+            import_mirror_jsonl(b"not text")  # type: ignore[arg-type]
+        with self.assertRaises(MirrorIntegrityError):
+            import_mirror_jsonl("")
+        with self.assertRaises(MirrorIntegrityError):
+            import_mirror_jsonl('{"type":"entry","entry":{"seq":0}}\n')
+        with self.assertRaises(MirrorIntegrityError):
+            import_mirror_jsonl('{"type":"header","format":"other","version":1}\n')
+        with self.assertRaises(MirrorIntegrityError):
+            import_mirror_jsonl('not json\n')
+        with self.assertRaises(MirrorIntegrityError):
+            import_mirror_jsonl('{"type":"mystery"}\n')
+        with self.assertRaises(TypeError):
+            export_mirror_jsonl("not a log")  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":
