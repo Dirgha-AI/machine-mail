@@ -74,7 +74,7 @@ timing side-channels, SQLite snapshot persistence, webhook secrets via environme
 ## 6. Pre-audit checklist
 
 - [x] Threat model written (`docs/31-THREAT-MODEL.md` + `SECURITY.md`)
-- [x] Tests: 1,095 test functions across 82 test modules, Windows + Linux (`dirgha-server`)
+- [x] Tests: 1,150 test functions across 88 test modules, Windows + Linux (`dirgha-server`)
 - [x] Deterministic dependency-free core (stdlib only)
 - [x] `pip-audit`-free by construction (no runtime dependencies)
 - [ ] Public repository + reproducible tag (v0.4.0) — pending publication approval

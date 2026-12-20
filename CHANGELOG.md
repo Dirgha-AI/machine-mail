@@ -1,5 +1,18 @@
 # Changelog - Postboxd (`MIMP`)
 
+## [`v0.1.1`] - 2026-12-21
+
+Post-release fixes and demo polish on top of v0.1.0.
+
+- **K-9 Mail (Android) verified end-to-end:** INBOX sync over Tailscale with the self-signed cert trusted as a user CA; `Sent` folder advertised (`\Sent` special-use) with mailbox-scoped `SELECT`/`STATUS`/`FETCH`/`SEARCH`/`STORE` and `APPEND Sent` (no INBOX duplicate).
+- **IMAP replies:** every message is its own IMAP message/UID (chronological), so a reply appended on the laptop appears as a new UID in K-9; `UIDVALIDITY` bumped to 2.
+- **SMTP parsing:** DATA is parsed as RFC 5322 (decoded From/To addr-spec, RFC 2047 subject, quoted-printable/base64 UTF-8 body, HTML stripped) - no envelope leakage, emoji round-trip.
+- **Console:** redesigned thread view (plain mail reads clean; machine actions show the Requested action gate; Priority & routing folded); Compose to a local `@dirgha.mail` recipient delivers to INBOX (external -> Sent); Send button lock + correct folder switch; identical resubmits within 10 s deduped.
+- **MCP:** new `inbox_compose` tool (24 tools total); `python -m inbox mcp --api http://127.0.0.1:8090` (or `INBOX_API_URL`) bridges MCP tools to the live server; `--db` for local mode. Rehearsed live with opencode CLI (list -> get thread -> compose reply -> new mail).
+- **Demo identity:** org renamed `dirgha.mail`; identities `laptop@dirgha.mail`, `phone@dirgha.mail`, `linux@dirgha.mail`.
+- **Docs:** README rewritten as a product README; DEMO_RUNBOOK, ROADMAP; 24-tool / 1,150-test counts and gateway descriptions synced.
+- **Tests:** 1,150 test functions across 88 test modules.
+
 ## [`v0.1.0`] - 2026-12-21
 
 First public release — the hackathon release of **Machine Mail** (`postboxd` / MIMP) + **Dirgha Inbox**.

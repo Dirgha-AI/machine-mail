@@ -16,7 +16,7 @@ That distinction is kept everywhere below.
 | Surface | Default | Notes |
 |---|---|---|
 | Web console + JSON API + SSE | `http://127.0.0.1:8090/` | browser / agents / installable PWA |
-| **IMAP4rev1** | `127.0.0.1:1143` | clients read INBOX (latest message per thread), APPEND, IDLE-ish |
+| **IMAP4rev1** | `127.0.0.1:1143` | clients read `INBOX` and `Sent` (`\Sent`); every message is its own UID in chronological order; APPEND, IDLE-ish |
 | **SMTP submission** | `127.0.0.1:1025` | clients send into the compose path |
 
 Flags: `--host 0.0.0.0` to expose on the LAN, `--imap-port 0` / `--smtp-port 0`
@@ -123,14 +123,25 @@ through the host firewall when prompted.
 
 Account settings → **Server Settings** and **Outgoing Server (SMTP)** use the
 same values as the table above (server, port `1143`/`1025`, STARTTLS, normal
-password, app password). `Inbox` exposes one mailbox, `INBOX`, containing the
-latest message of every non-deleted thread; sent mail submitted over SMTP appears
-in the console's Sent folder.
+password, app password). `Inbox` advertises two mailboxes via `LIST`: `INBOX`,
+with every message of non-deleted threads as its own UID in chronological
+order, and `Sent`, marked with the RFC 6154 `\Sent` special-use flag, with the
+messages of threads in the sent folder. `SELECT`/`STATUS`/`FETCH`/`SEARCH`/
+`STORE` are mailbox-scoped, and `APPEND` honours the target mailbox (`Sent`
+files into the sent folder without an `INBOX` duplicate). SMTP `DATA` is parsed
+as real RFC 5322 (decoded `From`/`To` addr-spec, RFC 2047 subject,
+quoted-printable/base64 UTF-8 body, HTML stripped) and submitted through the
+same compose path: a local `@dirgha.mail` recipient lands in `INBOX`, an
+external recipient in `Sent`, and an identical resubmit within 10 s is
+deduplicated. Durable UIDs, full folders/flags/IDLE and per-user mailbox
+isolation remain future work (ROADMAP M1.1).
 
 ## 5. What has actually been tested
 
-Covered by `tests/test_mailgw_tls_auth.py`, `tests/test_inbox_mailgw.py` and
-`tests/test_mailauth.py` (protocol level, real stdlib clients):
+Covered by `tests/test_mailgw_tls_auth.py`, `tests/test_inbox_mailgw.py`,
+`tests/test_mailauth.py`, `tests/test_mailgw_k9_compat.py`,
+`tests/test_mailgw_k9_reply.py` and `tests/test_mailgw_k9_sent.py` (protocol
+level, real stdlib clients):
 
 - cleartext login refused before STARTTLS on IMAP and SMTP; capability hides
   `AUTH=PLAIN` and shows `LOGINDISABLED`;
@@ -141,6 +152,17 @@ Covered by `tests/test_mailgw_tls_auth.py`, `tests/test_inbox_mailgw.py` and
 - a scripted client session: IMAP `CAPABILITY → STARTTLS → AUTHENTICATE PLAIN
   → SELECT → UID SEARCH → UID FETCH → IDLE/DONE → APPEND → LOGOUT`, and SMTP
   `EHLO → STARTTLS → EHLO → AUTH PLAIN → MAIL → RCPT → DATA → QUIT`;
+- per-message IMAP view and Sent mailbox (`tests/test_mailgw_k9_sent.py`,
+  `tests/test_mailgw_k9_reply.py`): every message exposed as its own UID in
+  chronological order; `LIST` advertises `Sent` with `\Sent`; mailbox-scoped
+  `SELECT`/`STATUS`/`FETCH`/`SEARCH`/`STORE`; `APPEND` into `Sent` without an
+  `INBOX` duplicate; a live reply appears as a new UID at the end;
+- SMTP `DATA` parsed as RFC 5322 (`tests/test_mailgw_k9_reply.py`): RFC 2047
+  subject, quoted-printable/base64 UTF-8 bodies, decoded `From`/`To` addr-spec,
+  `RCPT TO` fallback when `To` is missing, and HTML-only bodies stripped;
+- K-9 wire compatibility (`tests/test_mailgw_k9_compat.py`): `STATUS`, `ID`,
+  `NAMESPACE`, `CAPABILITY` special-use, `SELECT` flags, `ENVELOPE`,
+  `BODYSTRUCTURE` and header-field fetches;
 - PWA manifest, icons and service-worker cache boundary
   (`tests/test_pwa_manifest.py`);
 - the `k9-setup` helper (`tests/test_k9_setup.py`): blocked-port fallback
@@ -150,10 +172,14 @@ Covered by `tests/test_mailgw_tls_auth.py`, `tests/test_inbox_mailgw.py` and
   pure-stdlib certificate.
 
 **Device-verified (2026-12-21):** K-9 Mail on Android (Samsung) connected over
-Tailscale, trusted the self-signed certificate (installed as a user CA), and
-synced the INBOX (6 threads). The K-9 compatibility patch in `inbox/mailgw.py`
-adds `STATUS`, `ID`, `NAMESPACE`, `ENVELOPE`, `BODYSTRUCTURE` and header-field
-fetches. **Not tested:** Thunderbird desktop. The deterministic settings card is
+Tailscale, trusted the self-signed certificate (installed as a user CA), synced
+the INBOX, saw the Sent folder advertised via `\Sent`, and replies sent from
+K-9 appeared as new UIDs. The K-9 compatibility patch in `inbox/mailgw.py` adds
+`STATUS`, `ID`, `NAMESPACE`, `ENVELOPE`, `BODYSTRUCTURE` and header-field
+fetches; the follow-up fixes expose every message as its own UID in
+chronological order, parse SMTP `DATA` as RFC 5322 so decoded headers and
+bodies reach the store, and let `APPEND` target `Sent` without an INBOX
+duplicate. **Not tested:** Thunderbird desktop. The deterministic settings card is
 `docs/screenshots/mailgw-settings-card.html`; rendering it to a PNG is an open
 manual step.
 

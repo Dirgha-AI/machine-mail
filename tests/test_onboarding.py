@@ -115,7 +115,7 @@ class TestOnboardingPayload(unittest.TestCase):
         # Re-parsing the URI encoded inside the QR payload yields the same payload.
         self.assertEqual(parse_onboarding_uri(uri), payload)
         with self.assertRaises(ValueError):
-            generate_qr_svg("x" * 272)
+            generate_qr_svg("x" * 368)
 
     def test_payload_from_node(self) -> None:
         node = PostboxNode("onboard-node", "dirgha.mail", "TPM2.0", role="admin")

@@ -244,7 +244,7 @@ real numbers from the Usage screenshot:
 
 If a beat runs short or you need B-roll:
 
-- Compose with an attachment -> Sent folder, Undo toast.
+- Compose with an attachment to an external recipient -> Sent folder (local `@dirgha.mail` recipients land in INBOX), Undo toast.
 - Drone-04 battery telemetry -> programmatic, auto-filed.
 - Quarantined folder view (`?folder=quarantined`).
 - `?noevents=1` static view if SSE is unavailable (cloudflared quick tunnel).
@@ -255,8 +255,8 @@ Do not add these to the main cut unless you cut something else; 4:00 is the targ
 
 ## 6. Talking points if asked
 
-- 1,000+ tests pass on Windows and Linux (1,095 test functions counted in `tests/`
-  on 2026-12-20); zero runtime dependencies (stdlib only).
+- 1,000+ tests pass on Windows and Linux (1,150 test functions across 88 test
+  modules counted in `tests/` on 2026-12-21); zero runtime dependencies (stdlib only).
 - 24-tool MCP server over stdio and `POST /mcp`.
 - NIP-44 v2, `did:key` and NIP-01 conformance verified against official vectors.
 - Paid Inbox rails: ledger, Cashu NUT-10 bonds, Abundance tUSD8 escrow, Stripe /

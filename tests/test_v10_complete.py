@@ -1091,7 +1091,7 @@ class TestV10CompleteFeatures(unittest.TestCase):
         sdk = AgentMailClient(self.mesh)
         agent_card = sdk.inboxes.create(handle="sales-agent-07", enclave="TPM2.0", role="agent")
         self.assertEqual(agent_card["address"], "sales-agent-07@dirgha.mail")
-        self.assertEqual(agent_card["public_bridge_alias"], "sales-agent-07.acme@mimp.to")
+        self.assertEqual(agent_card["public_bridge_alias"], "sales-agent-07.dirgha.mail@mimp.to")
         self.assertEqual(agent_card["trustgrid_reputation"]["score"], 600)
 
         # Register a webhook for `sales-agent-07@dirgha.mail`

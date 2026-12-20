@@ -63,8 +63,10 @@ includes `--implicit-tls` and the probed ports (on this laptop SMTP 1025 is
 blocked and falls back to 14670). Note the printed line starts with `python`;
 on this laptop replace that with `py`.
 
-The gateway exposes **INBOX — the latest message per thread**. Bind `--host 0.0.0.0`
-only on a trusted home LAN or tailnet.
+The gateway exposes **INBOX** (every message as its own UID in chronological
+order) and a **Sent** mailbox advertised with the `\Sent` special-use flag;
+replies submitted over SMTP to the local mailbox appear in INBOX as new UIDs.
+Bind `--host 0.0.0.0` only on a trusted home LAN or tailnet.
 
 ---
 

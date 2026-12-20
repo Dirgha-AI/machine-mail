@@ -57,6 +57,8 @@ _QR_VERSION_L_PARAMS: dict[int, tuple[int, int, list[int]]] = {
     8: (242, 24, [97, 97]),
     9: (292, 30, [116, 116]),
     10: (346, 18, [68, 68, 69, 69]),
+    11: (404, 20, [81, 81, 81, 81]),
+    12: (466, 24, [92, 92, 93, 93]),
 }
 
 _ALIGNMENT_POS: dict[int, list[int]] = {
@@ -70,6 +72,8 @@ _ALIGNMENT_POS: dict[int, list[int]] = {
     8: [6, 24, 42],
     9: [6, 26, 46],
     10: [6, 28, 50],
+    11: [6, 30, 54, 78],
+    12: [6, 32, 58, 84],
 }
 
 
@@ -142,7 +146,7 @@ def _bch_format_bits(ec_level_bits: int, mask_pattern: int) -> int:
 def generate_qr_svg(payload_text: str, module_px: int = 5, border: int = 3) -> str:
     """
     Generates an ISO/IEC 18004 QR Code as an inline `<svg>` string.
-    Byte mode, ECC Level L, Mask Pattern 0, versions 1..10 (up to 271 bytes).
+    Byte mode, ECC Level L, Mask Pattern 0, versions 1..12 (up to 367 bytes).
     Raises ValueError instead of silently truncating oversized payloads.
     """
     raw = payload_text.encode("utf-8")
@@ -159,7 +163,7 @@ def generate_qr_svg(payload_text: str, module_px: int = 5, border: int = 3) -> s
             break
     if version is None:
         raise ValueError(
-            f"payload is too long for QR versions 1..10 ECC L: {n_bytes} bytes (max 271)"
+            f"payload is too long for QR versions 1..12 ECC L: {n_bytes} bytes (max 367)"
         )
 
     tot_cw, ec_cw, block_lens = _QR_VERSION_L_PARAMS[version]

@@ -44,7 +44,7 @@ python -m inbox serve --port 8090
 ## Proof it works
 
 - **Live public-relay round trip (2026-12-20):** a NIP-59 gift wrap published to `wss://relay.primal.net` was pulled by a second identity and imported as `VERIFIED_MACHINE` thread `th-imp-001`.
-- **Tests:** 1,095 test functions across 82 test modules. CI matrix: Ubuntu 3.11 / 3.12 / 3.13 + Windows 3.12 + audit gates — green on `main` (last verified at `dcef8eb`).
+- **Tests:** 1,150 test functions across 88 test modules. CI matrix: Ubuntu 3.11 / 3.12 / 3.13 + Windows 3.12 + audit gates — green on `main` (last verified at `dcef8eb`).
 - **Conformance:** NIP-44 v2, `did:key` and NIP-01 verified against official vectors; RFC 9162 Merkle inclusion and consistency proofs tested across tree sizes and tamper cases.
 - **Footprint:** ~26 MB working set, ~3 s startup, SQLite demo DB ~96 KB. Runs on any free 512 MB VM.
 
@@ -114,7 +114,7 @@ python -m inbox serve --port 8090
   python -m inbox k9-setup --user laptop@dirgha.mail --self-check
   ```
 
-  The gateway is protocol-tested; a physical-device run is still pending.
+  The gateway is protocol-tested and was verified on K-9 Mail on Android (2026-12-21: INBOX synced, Sent folder available, replies appear as new UIDs); Thunderbird desktop has not been run.
 - **Installable PWA** — Dirgha Inbox ships with DakYak icons and needs HTTPS or `localhost`. For a private phone URL use `tailscale serve --bg 8090`. Do not leave a public `cloudflared` tunnel running: `INBOX_AUTH_KEYS` protects API/MCP clients only, not the browser UI. Full steps: [`docs/37-HTTPS-AND-PHONE-DEMO.md`](docs/37-HTTPS-AND-PHONE-DEMO.md).
 - **No native Android APK yet** — use the PWA or K-9 Mail / Thunderbird via the gateway.
 
@@ -139,7 +139,7 @@ python -m inbox serve --port 8090
 |---|---|
 | `inbox/` | console, store, triage, gate, Avatars/swarm, Paid Inbox, Nostr bridge, MCP, auth, gateway, PWA, persistence, `k9_setup.py` |
 | `postboxd/` | crypto (secp256k1/P-256/NIP-44/NIP-59), Double Ratchet, Nostr relay, firewall/UCAN, postage, key transparency, email interop, OpenMLS sidecar client |
-| `tests/` | 82 test modules, 1,095 test functions |
+| `tests/` | 88 test modules, 1,150 test functions |
 | `docs/` | 46 design, audit, deployment and research documents; `24`–`37` cover Inbox, paid inbox, deploy, demo, audit, phone/HTTPS and release |
 | `rust/mls-sidecar/` | OpenMLS sidecar (JSON-lines stdio) |
 | `Dockerfile`, `docker-compose.yml` | zero-cost deployment |

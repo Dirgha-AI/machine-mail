@@ -125,10 +125,13 @@ affected module, reproduction, and impact. Expect an acknowledgement within
     requires TLS before accepting credentials and authenticates with scoped
     app passwords (`inbox app-password`, or the one-command `inbox k9-setup`);
     `--allow-cleartext-mailgw` is an explicit loopback-only development
-    opt-in. It exposes INBOX (latest message per thread) and does not yet
-    implement full folders, flags or IDLE (ROADMAP M1.1). Bind it to loopback
-    or a trusted LAN/tailnet only; the browser console is not protected by
-    `INBOX_AUTH_KEYS` (ROADMAP M0.2).
+    opt-in. It exposes `INBOX` (every message of non-deleted threads as its own
+    UID in chronological order) and a `Sent` mailbox advertised with the
+    `\Sent` special-use flag; durable per-message UIDs, full folders
+    (`Priority`, `Quarantine`, `Archive`, `Trash`), flags, IDLE push and
+    per-user mailbox isolation are not implemented yet (ROADMAP M1.1). Bind it
+    to loopback or a trusted LAN/tailnet only; the browser console is not
+    protected by `INBOX_AUTH_KEYS` (ROADMAP M0.2).
 11. **No independent audit has been completed.** The RFP and self-audit log
     are preparation artifacts, not an audit report. There is no audit result
     to cite yet.

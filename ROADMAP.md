@@ -70,13 +70,14 @@ P2 = scale, ecosystem, distribution. Effort is rough engineer-weeks (EW).
 
 ### M1.1 Full IMAP gateway
 **Goal:** the gateway is a real mailbox, not a demo surface.
-- Work: full thread history (not only the latest message per thread); folders
-  `INBOX`, `Sent`, `Priority`, `Quarantine`, `Archive`, `Trash`; flags
-  (seen/flagged/answered) persisted; IDLE push; UIDVALIDITY/UIDNEXT correctness;
-  APPEND/SENT sync; per-account scoping by app-password identity.
+- Work: durable per-message UIDs, full folders (`Priority`, `Quarantine`,
+  `Archive`, `Trash`), flags (seen/flagged/answered) persisted, IDLE push,
+  per-user mailbox isolation; per-account scoping by app-password identity.
+  `INBOX` and `Sent` (with `\Sent` and per-message UIDs) already ship.
 - Acceptance: a stdlib IMAP conformance test suite covering folder listing, UID
-  fetch, flags, IDLE wake-up, and APPEND; K-9 Mail and Thunderbird manual test
-  scripts in `docs/29`; no regression to the TLS-required default.
+  fetch, flags, IDLE wake-up, and APPEND; K-9 Mail on Android verified
+  2026-12-21 and a Thunderbird desktop manual test script in `docs/29`; no
+  regression to the TLS-required default.
 - Depends on: M0.2 for remote exposure. **EW: 3–4.**
 
 ### M1.2 Production legacy internet email bridge (optional)
