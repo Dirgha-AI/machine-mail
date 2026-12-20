@@ -106,7 +106,7 @@ class TestMailGateway(unittest.TestCase):
     def test_smtp_send_creates_sent_thread(self) -> None:
         msg = email.message.EmailMessage()
         msg["From"] = "ops@dirgha.mail"
-        msg["To"] = "laptop@dirgha.mail"
+        msg["To"] = "someone@example.org"
         msg["Subject"] = "Hello from SMTP"
         msg.set_content("Sent by a standard mail client.")
         with self._smtp() as s:

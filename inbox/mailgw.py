@@ -217,11 +217,31 @@ _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
            "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
-def _imap_list(store: InboxStore) -> list[dict[str, Any]]:
-    """Messages exposed as INBOX: the latest message of each non-deleted thread."""
+def _canonical_mailbox(name: str | None) -> str | None:
+    """Map a client-supplied mailbox name to ``INBOX`` / ``Sent`` (or None)."""
+    if name is None:
+        return None
+    low = name.strip().strip('"').lower()
+    if low == "inbox":
+        return "INBOX"
+    if low == "sent":
+        return "Sent"
+    return None
+
+
+def _imap_list(store: InboxStore, mailbox: str = "INBOX") -> list[dict[str, Any]]:
+    """Messages exposed for a mailbox: the latest message of each
+    non-deleted thread. INBOX shows every thread that is not a sent copy;
+    the Sent mailbox (RFC 6154 ``\\Sent``) shows threads in folder "sent"."""
+    canonical = _canonical_mailbox(mailbox)
     out: list[dict[str, Any]] = []
+    if canonical is None:
+        return out
     for t in store.threads:
         if t.get("deleted"):
+            continue
+        is_sent = str(t.get("folder") or "inbox").lower() == "sent"
+        if (canonical == "Sent") != is_sent:
             continue
         msgs = t.get("messages") or []
         if not msgs:
@@ -254,7 +274,7 @@ def _rfc822(entry: dict[str, Any]) -> bytes:
     t, m = entry["thread"], entry["msg"]
     headers = [
         f"From: {m.get('from', 'unknown@dirgha.mail')}",
-        f"To: laptop@dirgha.mail",
+        f"To: {m.get('to') or 'laptop@dirgha.mail'}",
         f"Subject: {t.get('subject', '')}",
         f"Date: {formatdate(_entry_timestamp(entry), usegmt=True)}",
         f"Message-ID: <{m.get('id', 'msg')}@dirgha.mail>",
@@ -550,6 +570,7 @@ def _fetch_response(seq: int, entry: dict[str, Any], specs: list[dict[str, Any]]
 class _IMAPHandler(_MailHandler):
     def handle(self) -> None:  # noqa: C901 - protocol loop
         store: InboxStore = self.server.store  # type: ignore[attr-defined]
+        self._mailbox = "INBOX"
         self.wfile.write(b"* OK Dirgha Inbox IMAP4rev1 ready\r\n")
         self.wfile.flush()
         authed = False
@@ -592,6 +613,7 @@ class _IMAPHandler(_MailHandler):
                         if not self._start_tls():
                             return
                         authed = False
+                        self._mailbox = "INBOX"
                 elif cmd == "LOGIN":
                     if authed:
                         self._ok(tag, "LOGIN completed")
@@ -648,31 +670,23 @@ class _IMAPHandler(_MailHandler):
                 elif cmd == "APPEND":
                     self._append(tag, rest, store)
                 elif cmd == "LIST":
+                    # RFC 3501 shaped LIST lines; RFC 6154 special-use flag
+                    # lets K-9 auto-detect the Sent mailbox.
                     self.wfile.write(b'* LIST (\\HasNoChildren) "/" "INBOX"\r\n')
+                    self.wfile.write(b'* LIST (\\HasNoChildren \\Sent) "/" "Sent"\r\n')
                     self._ok(tag, "LIST completed")
                 elif cmd in ("SELECT", "EXAMINE"):
-                    entries = _imap_list(store)
-                    self.wfile.write(f"* {len(entries)} EXISTS\r\n".encode())
-                    self.wfile.write(b"* 0 RECENT\r\n")
-                    self.wfile.write(b"* FLAGS (\\Seen \\Answered \\Flagged \\Deleted \\Draft)\r\n")
-                    self.wfile.write(
-                        b"* OK [PERMANENTFLAGS (\\Seen \\Answered \\Flagged \\Deleted \\Draft)] "
-                        b"Flags permitted\r\n"
-                    )
-                    if entries:
-                        self.wfile.write(b"* OK [UNSEEN 1] First unseen\r\n")
-                    self.wfile.write(b"* OK [UIDVALIDITY 1] UIDs valid\r\n")
-                    self.wfile.write(f"* OK [UIDNEXT {len(entries) + 1}] Predicted next UID\r\n".encode())
-                    self._ok(tag, f"[READ-WRITE] {cmd} completed")
+                    self._select(tag, cmd, rest, store)
                 elif cmd == "STATUS":
                     self._status(tag, rest, store)
                 elif cmd == "CLOSE":
+                    self._mailbox = "INBOX"
                     self._ok(tag, "CLOSE completed")
                 elif cmd == "UID":
                     sub, _, _args = rest.partition(" ")
                     sub = sub.upper()
                     if sub == "SEARCH":
-                        entries = _imap_list(store)
+                        entries = _imap_list(store, self._mailbox)
                         ids = " ".join(str(i + 1) for i in range(len(entries)))
                         self.wfile.write(f"* SEARCH {ids}\r\n".encode())
                         self._ok(tag, "UID SEARCH completed")
@@ -685,7 +699,7 @@ class _IMAPHandler(_MailHandler):
                 elif cmd == "FETCH":
                     self._uid_fetch(tag, rest, store, uid_mode=False)
                 elif cmd == "SEARCH":
-                    entries = _imap_list(store)
+                    entries = _imap_list(store, self._mailbox)
                     ids = " ".join(str(i + 1) for i in range(len(entries)))
                     self.wfile.write(f"* SEARCH {ids}\r\n".encode())
                     self._ok(tag, "SEARCH completed")
@@ -700,13 +714,38 @@ class _IMAPHandler(_MailHandler):
 
     # ---- helpers ---------------------------------------------------------
     def _capability(self, tag: str) -> None:
-        caps = ["IMAP4rev1", "ID", "NAMESPACE", "IDLE"]
+        caps = ["IMAP4rev1", "ID", "NAMESPACE", "IDLE", "SPECIAL-USE"]
         if self._auth_available():
             caps += ["AUTH=PLAIN", "AUTH=LOGIN"]
         elif getattr(self.server, "tls_context", None) is not None:
             caps += ["STARTTLS", "LOGINDISABLED"]
         self.wfile.write(f"* CAPABILITY {' '.join(caps)}\r\n".encode())
         self._ok(tag, "CAPABILITY completed")
+
+    def _select(self, tag: str, cmd: str, rest: str, store: InboxStore) -> None:
+        """RFC 3501 SELECT/EXAMINE for INBOX or Sent (case- and quote-insensitive)."""
+        args = _split_args(rest)
+        if not args:
+            self._bad(tag, f"{cmd} requires a mailbox")
+            return
+        mailbox = _canonical_mailbox(args[0])
+        if mailbox is None:
+            self._no(tag, "[NONEXISTENT] unknown mailbox")
+            return
+        self._mailbox = mailbox
+        entries = _imap_list(store, mailbox)
+        self.wfile.write(f"* {len(entries)} EXISTS\r\n".encode())
+        self.wfile.write(b"* 0 RECENT\r\n")
+        self.wfile.write(b"* FLAGS (\\Seen \\Answered \\Flagged \\Deleted \\Draft)\r\n")
+        self.wfile.write(
+            b"* OK [PERMANENTFLAGS (\\Seen \\Answered \\Flagged \\Deleted \\Draft)] "
+            b"Flags permitted\r\n"
+        )
+        if entries:
+            self.wfile.write(b"* OK [UNSEEN 1] First unseen\r\n")
+        self.wfile.write(b"* OK [UIDVALIDITY 1] UIDs valid\r\n")
+        self.wfile.write(f"* OK [UIDNEXT {len(entries) + 1}] Predicted next UID\r\n".encode())
+        self._ok(tag, f"[READ-WRITE] {cmd} completed")
 
     def _status(self, tag: str, rest: str, store: InboxStore) -> None:
         """RFC 3501 STATUS: only the requested items, in the requested order."""
@@ -731,7 +770,11 @@ class _IMAPHandler(_MailHandler):
         if not requested:
             self._bad(tag, "STATUS requires an item list")
             return
-        entries = _imap_list(store)
+        canonical = _canonical_mailbox(mailbox)
+        if canonical is None:
+            self._no(tag, "[NONEXISTENT] unknown mailbox")
+            return
+        entries = _imap_list(store, canonical)
         n = len(entries)
         values = {
             "MESSAGES": n,
@@ -744,7 +787,7 @@ class _IMAPHandler(_MailHandler):
         if not parts:
             self._bad(tag, "STATUS: no supported items requested")
             return
-        quoted = '"' + mailbox.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        quoted = '"' + canonical.replace("\\", "\\\\").replace('"', '\\"') + '"'
         self.wfile.write(f"* STATUS {quoted} ({' '.join(parts)})\r\n".encode("utf-8"))
         self.wfile.flush()
         self._ok(tag, "STATUS completed")
@@ -800,7 +843,7 @@ class _IMAPHandler(_MailHandler):
 
     def _append(self, tag: str, rest: str, store: InboxStore) -> None:
         size_txt, brace, tail = rest.rpartition("{")
-        if not brace or not tail.endswith("}") or not size_txt:
+        if not brace or not tail.endswith("}"):
             self._bad(tag, "APPEND expects a message literal")
             return
         try:
@@ -811,13 +854,25 @@ class _IMAPHandler(_MailHandler):
         if size < 0 or size > MAX_LITERAL_BYTES:
             self._no(tag, "[TOOBIG] APPEND literal too large")
             return
+        # RFC 3501: APPEND mailbox [flags] [date-time] literal. The mailbox
+        # is the first token before the literal; omitted mailbox -> INBOX.
+        args = _split_args(size_txt)
+        mailbox = _canonical_mailbox(args[0]) if args and not args[0].startswith("(") else "INBOX"
         self.wfile.write(b"+ Ready for literal data\r\n")
         self.wfile.flush()
         data = self.rfile.read(size)
         self.rfile.readline(2)  # trailing CRLF after the literal
+        if mailbox is None:
+            # Literal consumed so the session stays in sync, then refused.
+            self._no(tag, "[NONEXISTENT] unknown mailbox")
+            return
+        folder = "sent" if mailbox == "Sent" else "inbox"
         try:
             sender, to_addr, subject, text = _message_parts(data)
-            store.compose(sender, to_addr, subject, text)
+            code, payload = store.compose(sender, to_addr, subject, text, folder=folder)
+            if code != 200:
+                self._no(tag, f"APPEND failed: {payload.get('error', 'rejected')}")
+                return
         except Exception as exc:  # noqa: BLE001 - malformed message is a client error
             self._no(tag, f"APPEND failed: {exc}")
             return
@@ -870,7 +925,7 @@ class _IMAPHandler(_MailHandler):
         else:
             spec, _, items = rest.partition(" ")
         specs = _parse_fetch_items(items)
-        entries = _imap_list(store)
+        entries = _imap_list(store, self._mailbox)
         total = len(entries)
         for i in self._select_indices(spec, total, uid_mode):
             chunk = _fetch_response(i, entries[i - 1], specs)
@@ -886,7 +941,7 @@ class _IMAPHandler(_MailHandler):
             spec, _, flags = after.partition(" ")
         else:
             spec, _, flags = rest.partition(" ")
-        entries = _imap_list(store)
+        entries = _imap_list(store, self._mailbox)
         for i in self._select_indices(spec, len(entries), uid_mode):
             if "\\Flagged" in flags:
                 store.set_star(

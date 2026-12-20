@@ -406,11 +406,22 @@ class InboxStore:
 
     # ---- Gmail-like actions: compose, star, trash -------------------------
     def compose(self, from_addr: str, to_addr: str, subject: str, body: str, reply_to_thread: str | None = None,
-                attachments: list[str] | None = None) -> tuple[int, dict[str, Any]]:
+                attachments: list[str] | None = None, folder: str | None = None) -> tuple[int, dict[str, Any]]:
+        """Compose a new thread or reply.
+
+        ``folder`` (optional) pins the new thread's folder ("inbox"/"sent");
+        by default local ``@org`` recipients land in INBOX and external
+        recipients in Sent. The reply path is unaffected by ``folder``.
+        """
         subject = (subject or "").strip()
         to_addr = (to_addr or "").strip()
         if not to_addr or not subject:
             return 400, {"error": "to and subject are required"}
+        explicit_folder: str | None = None
+        if folder is not None:
+            explicit_folder = str(folder).strip().lower()
+            if explicit_folder not in ("inbox", "sent"):
+                return 400, {"error": "folder must be inbox or sent"}
         with self._lock:
             code, metas = self._attachment_metas(attachments)
             if code != 200:
@@ -456,7 +467,8 @@ class InboxStore:
                 "id": tid, "subject": subject, "from": msg["from"], "to": to_addr,
                 "from_did": msg["from_did"],
                 "trust": VERIFIED_MACHINE, "trust_score": 900, "created_at": msg["created_at"],
-                "folder": "inbox" if local_recipient else "sent", "messages": [msg],
+                "folder": explicit_folder if explicit_folder is not None else ("inbox" if local_recipient else "sent"),
+                "messages": [msg],
             }
             self.threads.insert(0, thread)
             self._event(tid, "compose", f"new message to {to_addr}")
