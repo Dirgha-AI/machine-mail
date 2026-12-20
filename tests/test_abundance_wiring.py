@@ -248,8 +248,12 @@ class TestAbundanceWiring(unittest.TestCase):
             amount_tusd8=1.5,
         )
         self.assertEqual(job["abundance_escrow_id"], _ESCROW_ID)
-        self.assertIn("ABUNDANCE_HODL_ESCROW_LOCKED", job["abundance_status"])
+        self.assertIn("ABUNDANCE_TUSD8_ESCROW_LOCKED", job["abundance_status"])
+        self.assertNotIn("HODL_ESCROW", job["abundance_status"])
+        self.assertEqual(job["escrow_kind"], "tusd8")
+        self.assertEqual(job["status"], "TUSD8_ESCROW_LOCKED")
         self.assertEqual(job["lnd_backend_status"], "LOCAL_HODL_ESCROW")
+        self.assertIsNone(job["bolt11_hodl_invoice"])
         self.assertEqual(self.server.state.requests[-1]["path"], "/api/bank/escrows")
 
 

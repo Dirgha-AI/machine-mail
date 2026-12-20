@@ -1,13 +1,13 @@
 """Integration tests: Double Ratchet-keyed NIP-59 envelopes, persistence and forward secrecy."""
 from __future__ import annotations
 
+import base64
 import json
 import unittest
 from typing import Any
 
 from postboxd.crypto_hal import (
     HardwareEnclaveHAL,
-    aead_decrypt_key,
     compute_event_id,
     curve_verify,
     nip44_conv_key,
@@ -240,17 +240,18 @@ class TestRatchetNip59Integration(unittest.TestCase):
 
     # -- default path unchanged --------------------------------------------
 
-    def test_no_ratchet_path_unchanged(self) -> None:
+    def test_no_ratchet_path_uses_bare_nip44_content(self) -> None:
         rumor, wrap = self._build(self.alice_hal, self.bob_hal)
-        wrap_content = json.loads(wrap["content"])
-        self.assertEqual(set(wrap_content), {"v", "payload"})
-        self.assertEqual(wrap_content["v"], "2")
+        self.assertIsInstance(wrap["content"], str)
+        self.assertFalse(wrap["content"].lstrip().startswith("{"))
+        self.assertEqual(base64.b64decode(wrap["content"])[0], 2)
 
         # Middle seal is still keyed by the static NIP-44 conversation key.
         conv = nip44_conv_key(self.bob_hal._nostr_priv, wrap["pubkey"])
-        seal = json.loads(aead_decrypt_key(conv, wrap_content))
+        seal = json.loads(nip44_decrypt(conv, wrap["content"]))
         self.assertEqual(seal["id"], compute_event_id(seal))
-        self.assertEqual(set(json.loads(seal["content"])), {"v", "payload"})
+        self.assertIsInstance(seal["content"], str)
+        self.assertFalse(seal["content"].lstrip().startswith("{"))
         self.assertEqual(self.bob_hal.unwrap_nip59(wrap)["id"], rumor["id"])
 
         # Ratchet-keyed and static contents are not interchangeable.
