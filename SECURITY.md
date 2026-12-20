@@ -62,15 +62,24 @@ affected module, reproduction, and impact. Expect an acknowledgement within
 ## Known security-relevant limitations
 
 1. **Demo factory CA.** `postboxd/crypto_hal.py` ships a built-in demo
-   factory-CA secret (`FACTORY_CA_IS_DEMO`). Silicon certificates issued with
-   it prove nothing about real hardware. Production deployments must set
-   `MIMP_FACTORY_CA_SECRET_HEX` (64 hex chars) from a protected store.
+   factory-CA secret (`FACTORY_CA_IS_DEMO`). The CLI (`init`, `serve`,
+   `join`) **refuses to start with it** unless `--dev` or
+   `MIMP_DEV_DEMO_CA=1` is passed explicitly. Silicon certificates issued
+   with it prove nothing about real hardware. Production deployments must
+   set `MIMP_FACTORY_CA_SECRET_HEX` (64 hex chars) from a protected store.
+   `postbox status` reports the active mode and whether it is usable.
+   Silicon certificates are time-bounded (24 h by default) and bound to the
+   subject P-256 key; verification rejects a wrong CA, an expired or
+   not-yet-valid certificate, a key mismatch and a bad CA signature.
+   Certificates issued by older builds (no validity window) are rejected
+   and must be re-issued.
 2. **Group epochs are not RFC 9420 MLS.** `RatchetSession` and the team epoch
    keys in `postboxd/teams.py` are an HKDF/SHA-256 ratchet modelled on group
-   ratcheting semantics, not RFC 9420 MLS. Real OpenMLS exists only behind the
-   optional Rust subprocess sidecar (`postboxd/mls_sidecar.py`), which must be
-   built manually and is not wired into the default daemon path. Do not call
-   the in-process construction MLS in deployments or publications.
+   ratcheting semantics, not RFC 9420 MLS ("MLS" here is a placeholder). Real
+   OpenMLS exists only behind the optional Rust subprocess sidecar
+   (`postboxd/mls_sidecar.py`), which must be built manually and is not wired
+   into the default daemon path. Do not call the in-process construction MLS
+   in deployments or publications.
 3. **Loopback trust.** SMTP/IMAP/JMAP/webmail daemons bind `127.0.0.1` by
    default and assume the local machine is trusted. Binding non-loopback
    (`postbox serve --host 0.0.0.0`) exposes an unauthenticated local API.
@@ -80,10 +89,16 @@ affected module, reproduction, and impact. Expect an acknowledgement within
 4. **TLS opt-out.** The LND REST adapter verifies TLS by default.
    `POSTBOX_ALLOW_INSECURE_TLS=1` disables verification for local development
    only; never use it with real funds.
-5. **Enclave coverage.** Windows CNG (via `bcrypt.dll`) is the only live
-   hardware-enclave path. Linux TPM 2.0, macOS Secure Enclave, Android
-   StrongBox and ATECC608B backends are modelled or probed, not production.
-   The Windows CNG tests skip on non-Windows hosts.
+5. **Enclave coverage.** `postbox status` prints the platform × backend
+   capability matrix. Windows CNG (`bcrypt.dll`) is the only live
+   hardware-key path. Linux TPM 2.0 is optional and probe-first: it needs
+   `/dev/tpmrm0` or `/dev/tpm0`, an installed TPM client (optional
+   `tpm2-pytss` extra or `tpm2-tools`), a persistent handle in
+   `MIMP_TPM2_KEY_HANDLE`, and an injected signer; it skips cleanly when any
+   is missing. macOS Secure Enclave and Android StrongBox are **probe-only**
+   (availability detection only, no key operations); ATECC608B is modelled.
+   The software fallback is always available and is explicitly never
+   hardware-backed. The Windows CNG tests skip on non-Windows hosts.
 6. **Pure-Python crypto is not side-channel safe.** Curve arithmetic is
    constant-time-*intended* but Python big-int operations are not side-channel
    safe. Not suitable where timing or power attacks are in scope.
@@ -98,14 +113,22 @@ affected module, reproduction, and impact. Expect an acknowledgement within
    because `EventSource` cannot send an `Authorization` header: anyone who can
    reach the port can read the event stream. Provider webhook paths are also
    exempt from signed-request auth because they carry their own HMAC.
-9. **IMAP/SMTP gateway is a LAN development surface.** `inbox/mailgw.py`
-   accepts any non-empty login and has no TLS. Bind it to loopback or a
-   trusted LAN only; put TLS and real authentication in front for anything
-   wider.
-10. **No independent audit has been completed.** The RFP and self-audit log
+9. **Attestations are VC-shaped, not certified VCs.**
+   `postboxd/attestation.py` issues and verifies a W3C-VC-shaped P-256
+   credential over the subject key, platform claims and caller-supplied
+   evidence. Expiry, issuer, subject-key binding and the signature are
+   enforced, and the evidence check is injectable. There is no JSON-LD
+   canonicalisation, DID resolution (the issuer trust anchor is passed in),
+   revocation/status list, or independent audit; evidence verification is
+   only as good as the verifier the caller supplies.
+10. **IMAP/SMTP gateway is a LAN development surface.** `inbox/mailgw.py`
+    accepts any non-empty login and has no TLS. Bind it to loopback or a
+    trusted LAN only; put TLS and real authentication in front for anything
+    wider.
+11. **No independent audit has been completed.** The RFP and self-audit log
     are preparation artifacts, not an audit report. There is no audit result
     to cite yet.
-11. **Wire-format and protocol limits.** NIP-59-style sealed envelopes use a
+12. **Wire-format and protocol limits.** NIP-59-style sealed envelopes use a
     JSON envelope content encoding that has not been interop-tested against an
     independent NIP-59 client; there is no NIP-42 relay AUTH, no NIP-17 direct
     messages, no remote signer, and no expiry/delete enforcement in the relay.
@@ -113,11 +136,11 @@ affected module, reproduction, and impact. Expect an acknowledgement within
     extras without radio drivers in this repository. The relay store is in
     memory and has no durable backpressure, and the local Merkle audit log has
     no external witness.
-12. **Environment variables hold secrets.** Auth keys, the LND macaroon,
+13. **Environment variables hold secrets.** Auth keys, the LND macaroon,
     webhook secrets and `MIMP_STATE_KEY` are read from the environment. Use a
     service manager with a protected environment; process listings may expose
     environment variables to other local users.
-13. **Payment mainnet flows are unverified.** Cashu bonds are tested against a
+14. **Payment mainnet flows are unverified.** Cashu bonds are tested against a
     test mint and fiat webhooks only verify signatures/state transitions; mint,
     relay and payment-provider trust is out of scope. Do not put real funds on
     this software.

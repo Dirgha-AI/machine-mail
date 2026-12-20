@@ -341,15 +341,16 @@ def p256_ecdsa_verify(pub_hex: str, msg_hash_hex: str, sig_hex: str) -> bool:
 
 # DEMO factory CA root. The built-in value is a public demo secret: anyone
 # can mint "silicon certificates" with it, so attestations verified against
-# it prove only internal-consistency, never genuine OEM silicon. Production
-# deployments MUST set MIMP_FACTORY_CA_SECRET_HEX (64 hex chars) from a
-# protected secret store; see SECURITY.md.
-_DEMO_FACTORY_CA_ROOT_SECRET = bytes.fromhex(
+# it prove only internal-consistency, never genuine OEM silicon. The CLI
+# refuses to start with it unless --dev (or MIMP_DEV_DEMO_CA=1) is passed;
+# see postboxd/ca.py and SECURITY.md. Production deployments MUST set
+# MIMP_FACTORY_CA_SECRET_HEX (64 hex chars) from a protected secret store.
+DEMO_FACTORY_CA_ROOT_SECRET = bytes.fromhex(
     "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b"
 )
 _env_ca = os.environ.get("MIMP_FACTORY_CA_SECRET_HEX", "")
 FACTORY_CA_IS_DEMO = not _env_ca
-FACTORY_CA_ROOT_SECRET = bytes.fromhex(_env_ca) if _env_ca else _DEMO_FACTORY_CA_ROOT_SECRET
+FACTORY_CA_ROOT_SECRET = bytes.fromhex(_env_ca) if _env_ca else DEMO_FACTORY_CA_ROOT_SECRET
 FACTORY_CA_PUB_HEX = p256_derive_pubkey(FACTORY_CA_ROOT_SECRET.hex())
 
 
@@ -937,7 +938,7 @@ class HardwareEnclaveHAL:
     p256_did_key: str = field(init=False)
     npub: str = field(init=False)
     address: str = field(init=False)
-    x509_silicon_cert: dict[str, str] = field(init=False)
+    x509_silicon_cert: dict[str, Any] = field(init=False)
 
     def __post_init__(self) -> None:
         self.p256_pub_hex = derive_pub(self._p256_se_priv, "P-256")
@@ -948,25 +949,26 @@ class HardwareEnclaveHAL:
         self.address = f"{self.handle}@{self.org_domain}"
         self.x509_silicon_cert = self._issue_factory_x509_cert()
 
-    def _issue_factory_x509_cert(self) -> dict[str, str]:
-        stmt_hash = sha256_hex(f"{self.p256_pub_hex}:{self.enclave_profile}:{self.serial_no}")
-        ca_sig = p256_ecdsa_sign(FACTORY_CA_ROOT_SECRET.hex(), stmt_hash)
-        return {
-            "subject_p256_pub": self.p256_pub_hex,
-            "enclave_profile": self.enclave_profile,
-            "serial_no": self.serial_no,
-            "issuer_ca_pub": FACTORY_CA_PUB_HEX,
-            "ca_sig": ca_sig,
-        }
+    def _issue_factory_x509_cert(self) -> dict[str, Any]:
+        from .ca import configured_factory_ca
+
+        return configured_factory_ca().issue_silicon_cert(
+            subject_p256_pub=self.p256_pub_hex,
+            enclave_profile=self.enclave_profile,
+            serial_no=self.serial_no,
+        )
 
     @staticmethod
-    def verify_x509_silicon_cert(cert: dict[str, str]) -> bool:
-        if cert.get("issuer_ca_pub") != FACTORY_CA_PUB_HEX:
-            return False
-        stmt_hash = sha256_hex(
-            f"{cert['subject_p256_pub']}:{cert['enclave_profile']}:{cert['serial_no']}"
-        )
-        return p256_ecdsa_verify(FACTORY_CA_PUB_HEX, stmt_hash, cert.get("ca_sig", ""))
+    def verify_x509_silicon_cert(
+        cert: dict[str, Any],
+        expected_subject_pub: str | None = None,
+        now: int | None = None,
+    ) -> bool:
+        from .ca import configured_factory_ca
+
+        return configured_factory_ca().verify_silicon_cert(
+            cert, expected_subject_pub=expected_subject_pub, now=now
+        ).ok
 
     def sign_rumor_with_enclave(self, rumor_id_hex: str, anonymous_class_proof: bool = False) -> list[str]:
         """

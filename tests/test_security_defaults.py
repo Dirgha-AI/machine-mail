@@ -7,6 +7,7 @@ Covers the three defects fixed before first public release:
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -79,6 +80,56 @@ class TestFactoryCADemoLabel(unittest.TestCase):
                 import importlib
 
                 importlib.reload(crypto_hal)
+
+
+def _clean_ca_env() -> dict[str, str]:
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key not in ("MIMP_FACTORY_CA_SECRET_HEX", "MIMP_DEV_DEMO_CA")
+    }
+
+
+class TestDemoCAFailsClosedAtCli(unittest.TestCase):
+    def test_init_refuses_demo_ca_without_dev_flag(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, "-m", "postboxd.cli", "init", "--handle", "gate-test"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=_clean_ca_env(),
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+        self.assertIn("refusing to use the built-in demo factory CA", proc.stderr)
+        self.assertIn("--dev", proc.stderr)
+
+    def test_init_succeeds_with_explicit_dev_flag(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, "-m", "postboxd.cli", "init", "--dev", "--handle", "gate-test"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=_clean_ca_env(),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        info = json.loads(proc.stdout)
+        self.assertEqual(info["mode"], "PRODUCTION_NODE")
+        self.assertIn("not_after", info["x509_silicon_cert"])
+
+    def test_init_succeeds_with_env_opt_in(self) -> None:
+        env = _clean_ca_env()
+        env["MIMP_DEV_DEMO_CA"] = "1"
+        proc = subprocess.run(
+            [sys.executable, "-m", "postboxd.cli", "init", "--handle", "gate-test"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
 
 
 if __name__ == "__main__":

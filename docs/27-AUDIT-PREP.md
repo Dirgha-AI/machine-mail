@@ -44,7 +44,10 @@ until an independent review has been completed and its findings remediated.
 **Out of scope (documented, not claimed):**
 
 - Pure-Python curve arithmetic is not constant-time; no side-channel resistance is claimed.
-- The built-in factory CA is a demo (`FACTORY_CA_IS_DEMO`); no real OEM attestation.
+- The built-in factory CA is a demo (`FACTORY_CA_IS_DEMO`) and the CLI fails
+  closed unless `--dev`/`MIMP_DEV_DEMO_CA=1`; no real OEM attestation. Hardware
+  key backends beyond Windows CNG are probe-only (TPM 2.0 needs an injected
+  signer), and attestation credentials are VC-shaped, not certified VCs.
 - BLE/LoRa/Iroh transports are framing models / optional extras.
 - "MLS" groups use an epoch-key ratchet; real RFC 9420 lives only in the OpenMLS sidecar.
 - The IMAP/SMTP gateway requires TLS and app-password auth by default (docs/29); cleartext is an explicit dev-only opt-in.

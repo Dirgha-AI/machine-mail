@@ -1,5 +1,27 @@
 # Changelog — Postboxd (`MIMP`)
 
+## [Unreleased] — 2026-12-19 (MM7 hardware enclaves)
+
+- **MM7 hardware enclaves:**
+  - Factory CA fails closed: the CLI (`init`, `serve`, `join`) refuses the
+    built-in demo CA unless `--dev` or `MIMP_DEV_DEMO_CA=1` is set. Silicon
+    certificates now carry a validity window and bind the subject P-256 key;
+    verification rejects wrong CA, expired, not-yet-valid, key-mismatch and
+    bad-signature certificates with explicit reasons (`postboxd/ca.py`).
+  - Hardware key backend interface with capability probes
+    (`postboxd/enclave.py`, `postboxd/enclave_linux_tpm.py`): Linux TPM 2.0
+    (optional, import-guarded, injectable signer, clean skip without a TPM),
+    macOS Secure Enclave and Android StrongBox (probe-only, honest
+    unavailable off-platform), Windows CNG, and a software fallback that is
+    never labelled hardware-backed. `postbox status` prints the
+    platform × backend matrix (JSON or `--format text`).
+  - VC-shaped hardware attestations (`postboxd/attestation.py`): issue and
+    verify over the key's public key + platform claims with injectable
+    evidence; verification rejects tampered, expired, wrong-issuer and
+    key-mismatched credentials, and evidence rejected by the injected
+    verifier.
+  - `SECURITY.md` updated to match actual behaviour (enforced vs probe-only
+    vs dev-CA caveat); tests for CA negatives, probe matrix and attestation.
 ## [Unreleased] — 2026-12-19 (MM13 audit prep & hardening)
 
 - Threat model (`docs/31-THREAT-MODEL.md`) covering keys, relay, storage, network transports, enclaves, payments and build/supply chain; every STRIDE row has a mitigation/test or an explicit accepted risk.
@@ -131,7 +153,6 @@
 - **Inbox/relay wiring:** `inbox/bridge.py` maps kind-14/15 rumors to `nip17.chat.v1`/`nip17.file.v1` messages; `InboxStore.import_mimp_rumor` appends replies to the parent thread; `NostrInboxBridge.publish_nip17_message` publishes recipient + sender wraps.
 - **Relay validation:** `postboxd/nostr_relay.py` validates lowercase hex fields, tag shape, non-negative timestamps, and rejects bare `kind:13/14/15/1401/1402/1403` inner events.
 - **Tests & interop fixtures:** `tests/test_nip59_nip17.py`, `tests/fixtures/nip59_nip17_interop.json` (published NIP-59 example + deterministic NIP-17 kind-14/15 vectors), and offline `scripts/nip44_interop_check.py` (independent stdlib NIP-44 reference decrypts MM wraps and vice versa). `docs/31-KIND-REGISTRY.md` added and kind docs updated.
-
 ## [`v0.5.0`] — 2026-12-19
 
 - Signed-request auth (`inbox/auth.py`, NIP-98-style kind 27235 events, BIP-340, replay cache, roles viewer/approver/admin; enabled by `INBOX_AUTH_KEYS`; webhooks and SSE exempt).

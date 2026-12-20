@@ -4,6 +4,8 @@ Postboxd CLI (`postbox`) — Command-Line Interface for the Zero-Middleman Email
 ======================================================================================
 Commands:
   - `postbox init`  : Provision a new hardware-bound device email identity (`did:key` + `P-256`).
+  - `postbox status`: Report the factory-CA trust state and the platform ×
+                      hardware-backend capability matrix.
   - `postbox serve` : Start the local loopback email servers (`127.0.0.1:1025` SMTP,
                       `127.0.0.1:1143` IMAP4rev1, `127.0.0.1:8080` Webmail/JMAP, and
                       `127.0.0.1:7777` local NIP-01 Nostr relay).
@@ -29,8 +31,10 @@ if str(ROOT_DIR) not in sys.path:
 from postboxd.abundance_escrow import AbundanceEscrowEngine
 from postboxd.address_book import AddressBook
 from postboxd.bridges import LoopbackIMAPServer, LoopbackJMAPServer, LoopbackSMTPServer
+from postboxd.ca import DemoCAError, FactoryCA
 from postboxd.crypto_hal import HardwareEnclaveHAL
 from postboxd.discovery import validate_relay_url
+from postboxd.enclave import format_matrix_text, host_platform, probe_matrix
 from postboxd.legacy_smtp_gateway import LegacySMTPGateway
 from postboxd.nip19 import encode_npub
 from postboxd.nostr_relay import LocalNostrRelayServer
@@ -657,6 +661,44 @@ def build_onboarding_info(
         _close_mesh_readonly(mesh)
 
 
+def require_factory_ca(dev: bool) -> FactoryCA:
+    """Resolve the factory CA or exit with a clear fail-closed error."""
+    try:
+        return FactoryCA.from_environment(dev=dev)
+    except (DemoCAError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr, flush=True)
+        raise SystemExit(2) from exc
+
+
+def build_status_report(
+    dev: bool = False,
+    backends: Any = None,
+    host: str | None = None,
+) -> dict[str, Any]:
+    """Capability report: factory-CA trust state + platform x backend matrix."""
+    from postboxd.crypto_hal import FACTORY_CA_IS_DEMO, FACTORY_CA_PUB_HEX
+
+    host_name = host or host_platform()
+    demo_opt_in = bool(dev or os.environ.get("MIMP_DEV_DEMO_CA") == "1")
+    rows = probe_matrix(backends=backends, host=host_name)
+    return {
+        "factory_ca": {
+            "mode": "demo" if FACTORY_CA_IS_DEMO else "production",
+            "is_demo": FACTORY_CA_IS_DEMO,
+            "dev_opt_in": demo_opt_in,
+            "usable": (not FACTORY_CA_IS_DEMO) or demo_opt_in,
+            "public_key": FACTORY_CA_PUB_HEX,
+            "note": (
+                "built-in demo CA: attestations prove internal consistency only, never real hardware"
+                if FACTORY_CA_IS_DEMO
+                else "factory CA loaded from MIMP_FACTORY_CA_SECRET_HEX"
+            ),
+        },
+        "host_platform": host_name,
+        "enclave_backends": rows,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="postbox",
@@ -670,6 +712,11 @@ def main() -> None:
     p_init.add_argument("--enclave", default="TPM2.0")
     p_init.add_argument("--role", default="admin")
     p_init.add_argument("--db-dir", default=None, help="Persist the provisioned production node to this directory")
+    p_init.add_argument(
+        "--dev",
+        action="store_true",
+        help="Allow the built-in demo factory CA (local development only; never for attestations you trust)",
+    )
 
     p_serve = sub.add_parser("serve", help="Run local SMTP, IMAP, JMAP/Webmail & Nostr Relay servers")
     p_serve.add_argument("--org", default="acme.mimp")
@@ -685,12 +732,31 @@ def main() -> None:
     p_serve.add_argument("--http-port", type=int, default=8080)
     p_serve.add_argument("--relay-port", type=int, default=7777)
     p_serve.add_argument("--relay-db", default=None, help="Optional SQLite path for persistent relay events and deletion tombstones (default in-memory)")
+    p_serve.add_argument(
+        "--dev",
+        action="store_true",
+        help="Allow the built-in demo factory CA (local development only)",
+    )
 
     p_join = sub.add_parser("join", help="Redeem a one-time invite URL or token from a headless machine")
     p_join.add_argument("invite", help="Invite URL (http://<host>:8080/join?t=inv_...) or token ID (inv_...)")
     p_join.add_argument("--server", default="http://127.0.0.1:8080", help="Server URL when passing a bare token ID")
     p_join.add_argument("--handle", default=None, help="Override device handle (e.g. nas-02, edge-gpu-01)")
     p_join.add_argument("--enclave", default=None, help="Override hardware enclave profile (e.g. TPM2.0)")
+    p_join.add_argument(
+        "--dev",
+        action="store_true",
+        help="Allow the built-in demo factory CA (local development only)",
+    )
+
+    p_status = sub.add_parser("status", help="Show local DIDs, npub, relays, contacts, factory-CA state and hardware-backend capability matrix")
+    p_status.add_argument("--org", default="acme.mimp")
+    p_status.add_argument("--db-dir", default="./.postboxd_data")
+    p_status.add_argument("--handle", default=None)
+    p_status.add_argument("--relays", default="", help="Comma-separated relay URLs to display (does not persist)")
+    p_status.add_argument("--dev", action="store_true", help="Report the demo CA as opted in")
+    p_status.add_argument("--json", action="store_true", help="Print JSON (default is human-readable text)")
+    p_status.add_argument("--format", choices=["json", "text"], default="text")
 
     p_service = sub.add_parser("service", help="Generate OS background service manifests (systemd, launchd, Windows Task)")
     p_service.add_argument("action", nargs="?", default="install", choices=["install", "status"])
@@ -708,13 +774,6 @@ def main() -> None:
         help="Blossom server URL to probe (defaults to BLOSSOM_SERVER_URL)",
     )
 
-    p_status = sub.add_parser("status", help="Show local DIDs, npub, relays, contacts and honest capability limits")
-    p_status.add_argument("--org", default="acme.mimp")
-    p_status.add_argument("--db-dir", default="./.postboxd_data")
-    p_status.add_argument("--handle", default=None)
-    p_status.add_argument("--relays", default="", help="Comma-separated relay URLs to display (does not persist)")
-    p_status.add_argument("--json", action="store_true", help="Print JSON instead of the human-readable summary")
-
     p_onboard = sub.add_parser("onboard", help="Emit a QR onboarding payload URI and SVG for the local identity")
     p_onboard.add_argument("--org", default="acme.mimp")
     p_onboard.add_argument("--db-dir", default="./.postboxd_data")
@@ -726,6 +785,7 @@ def main() -> None:
 
     args = parser.parse_args()
     if args.cmd == "init":
+        require_factory_ca(args.dev)
         info = init_production_node(
             handle=args.handle,
             org=args.org,
@@ -734,6 +794,33 @@ def main() -> None:
             db_dir=args.db_dir,
         )
         print(json.dumps(info, indent=2), flush=True)
+    elif args.cmd == "status":
+        report = build_status_report(dev=args.dev)
+        try:
+            identity = build_status(
+                db_dir=args.db_dir,
+                org=args.org,
+                handle=args.handle,
+                relays=args.relays or None,
+            )
+        except ValueError as exc:
+            print(json.dumps({"status": "ERROR", "error": str(exc)}, indent=2), flush=True)
+            sys.exit(1)
+        merged = dict(identity)
+        merged["factory_ca"] = report["factory_ca"]
+        merged["host_platform"] = report["host_platform"]
+        merged["enclave_backends"] = report["enclave_backends"]
+        if args.json or args.format == "json":
+            print(json.dumps(merged, indent=2, sort_keys=True), flush=True)
+        else:
+            ca = report["factory_ca"]
+            print(
+                f"factory CA: {ca['mode']} (dev opt-in: {ca['dev_opt_in']}, usable: {ca['usable']}) - {ca['note']}",
+                flush=True,
+            )
+            print(f"host: {report['host_platform']}", flush=True)
+            print(format_matrix_text(report["enclave_backends"]), flush=True)
+            print(format_status_text(identity), flush=True)
     elif args.cmd == "service":
         res = generate_service_manifests(
             org=args.org,
@@ -751,6 +838,7 @@ def main() -> None:
             for line in registry.render_lines():
                 print(line, flush=True)
     elif args.cmd == "join":
+        require_factory_ca(args.dev)
         res = run_cli_join(
             invite_url_or_token=args.invite,
             server_url=args.server,
@@ -760,21 +848,6 @@ def main() -> None:
         print(json.dumps(res, indent=2), flush=True)
         if res.get("status") != "ONBOARDED":
             sys.exit(1)
-    elif args.cmd == "status":
-        try:
-            status = build_status(
-                db_dir=args.db_dir,
-                org=args.org,
-                handle=args.handle,
-                relays=args.relays or None,
-            )
-        except ValueError as exc:
-            print(json.dumps({"status": "ERROR", "error": str(exc)}, indent=2), flush=True)
-            sys.exit(1)
-        if args.json:
-            print(json.dumps(status, indent=2, sort_keys=True), flush=True)
-        else:
-            print(format_status_text(status), flush=True)
     elif args.cmd == "onboard":
         try:
             info = build_onboarding_info(
@@ -791,6 +864,7 @@ def main() -> None:
             sys.exit(1)
         print(json.dumps(info, indent=2), flush=True)
     elif args.cmd == "serve":
+        require_factory_ca(args.dev)
         if args.db_dir and not os.environ.get("MIMP_STATE_KEY"):
             print(
                 "NOTE: node private keys are stored unencrypted in the db dir. "
