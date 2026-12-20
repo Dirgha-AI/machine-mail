@@ -22,6 +22,25 @@
   policy denial without debit, timeout mapping, AP2 fixture vectors and escrow-id
   persistence; updated `tests/test_abundance_wiring.py` labels.
 - Docs: `docs/26-PAID-INBOX.md` (Abundance rail), `docs/28-DEMO-SCRIPT.md`.
+## [Unreleased] — 2026-12-19 (MM3 identity & discovery)
+
+- NIP-05 resolver (`postboxd/discovery.py`): `name@domain` / `_@domain`, injectable HTTPS fetcher, redirect rejection, lowercase-hex pubkey validation, optional relay hints, TTL cache, typed error taxonomy.
+- `did:web` resolver: `.well-known/did.json` and path/port URL mapping, document `id` binding, `verificationMethod` key extraction (multibase/base58/hex/JWK), TTL cache, honest encoding-only key validation.
+- NIP-19 bech32 (`postboxd/nip19.py`): `npub`/`nsec`/`note`/`nprofile`/`nevent`/`naddr` with spec vectors, TLV validation and rejection cases.
+- Relay-list bridge (`postboxd/relay_list.py`): kind 10051 ↔ NIP-65 kind 10002 parse/build/sign/publish helpers, legacy `relay`/`tcp://` normalisation, outbox/source/mention relay selection.
+- Address book (`postboxd/address_book.py`): SQLite contacts (pubkey/DID, relays, labels, name/NIP-05) with CRUD, validation, duplicate checks and persisted self relays.
+- QR onboarding (`postboxd/onboarding.py`): `mimp://onboard?...` payload encode/parse round-trip and SVG QR rendering; QR encoder extended to versions 1–10 (raises instead of truncating oversized payloads).
+- CLI: `postbox status` (DIDs/npub/relays/contacts/honest limits, human + `--json`) and `postbox onboard` (URI/payload/QR SVG); docs/31 added; 66 new offline tests.
+## [Unreleased] — 2026-12-19 (NIP-59/NIP-17 wire conformance)
+
+### Fixed
+- **NIP-59 wire format:** `kind:13` Seal and `kind:1059` Gift-Wrap `content` are now the bare NIP-44 v2 base64 ciphertext string (per NIP-59) instead of a JSON envelope. Legacy JSON-envelope wraps (`{"v":"2","payload":"..."}`) are still detected and decrypted on read for backward compatibility. Canonical NIP-01 ids and BIP-340 signatures are enforced on Seal/Wrap layers, Seal tags must be empty, and the Seal signer must equal the rumor `pubkey`.
+
+### Added
+- **NIP-17 private direct messages** (`postboxd/nip17.py`, `HardwareEnclaveHAL` helpers): kind-14 chat and kind-15 file rumors inside the NIP-59 gift-wrap flow, per-recipient wraps plus optional sender copy, room/thread grouping (`e` reply tags, `subject`), and no outer metadata leak.
+- **Inbox/relay wiring:** `inbox/bridge.py` maps kind-14/15 rumors to `nip17.chat.v1`/`nip17.file.v1` messages; `InboxStore.import_mimp_rumor` appends replies to the parent thread; `NostrInboxBridge.publish_nip17_message` publishes recipient + sender wraps.
+- **Relay validation:** `postboxd/nostr_relay.py` validates lowercase hex fields, tag shape, non-negative timestamps, and rejects bare `kind:13/14/15/1401/1402/1403` inner events.
+- **Tests & interop fixtures:** `tests/test_nip59_nip17.py`, `tests/fixtures/nip59_nip17_interop.json` (published NIP-59 example + deterministic NIP-17 kind-14/15 vectors), and offline `scripts/nip44_interop_check.py` (independent stdlib NIP-44 reference decrypts MM wraps and vice versa). `docs/31-KIND-REGISTRY.md` added and kind docs updated.
 
 ## [`v0.5.0`] — 2026-12-19
 

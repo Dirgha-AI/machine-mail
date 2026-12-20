@@ -1,0 +1,174 @@
+{
+  "description": "Offline NIP-44/NIP-59/NIP-17 interop fixtures. The NIP-59 example is the published spec example; NIP-17 fixtures are deterministic vectors (pinned keys/nonces/timestamps).",
+  "nip17_kind14": {
+    "ephemeral_priv": "3333333333333333333333333333333333333333333333333333333333333333",
+    "ephemeral_pub": "3c72addb4fdf09af94f0c94d7fe92a386a7e70cf8a1d85916386bb2535c7b1b1",
+    "gift_wrap": {
+      "content": "AlVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVciqI2cetBD0w181Dxr7WXwJJBKT/w23bJ0KHlHL4WFcpQbJLuKz4PLtjx5pRLCfQux1LpSrIU2bFbzkBQEaep9R+9gcyOCUNKzH0lWc10yHB89v1A3pBo4Gxp4ELefAjrdPRsAS53RanVFCj8peE3IV0dbcrGc9CTWCUP7dKTS/Mm/P03ZD94cnyyeqA8VVkJGkd7qC27EFE6fQ10rRakAl9k+hWBKb9BxRpQfVXQpPKgefzTyLQG4qHnzsdjvq9kEH4LDvslsM5EcuJJiukuE606jiRKVcZ/TnINFAek3LRic6iYfVAh20scs7sj/aPgL7b/XSqsVDi4T4jU0gGfuSWbbkYLTEdc+TcfxAEoWqrgYi3Q2fjddCESFdu/hU3rb+6zaOqinAzS5pEiutSuZ8QIhiUafz5/gYee6HCrUyewrMfZ0uMQxorIXNqvI8UWDW5tglOP/ekEEbWvUuNRS5wBIur1yCkvWF9A4nLTXyMVS5+xeyUcf8pzhkCjwzmhXCboY0PXaqetTCe7LH8eCIIbCLI66okHJpha0do0PwBtdrb0KmLpBL8wHpZANleyZugA4B+t6zD/bePKLCfrx5DVys3ciQaiEcCCLuYk1jFAZ2cmbDRFvnRxW6UgQ00LHkucZAGaTCcyz5xPKw+wEnthT7iPjiZnEGaJHlKea/W7IkoxeI+W4CASpcq5CuZ8067fEUZLh6OtioN8LPERhl4Gc/T7Fj7vCVNucU1bttHm01hCdt7Ed5LuVnjjEEMARkmqPv1vE94JuBtB4Hdw0niOvAhwOroUReyMZ4MF5kn2XpJZdtU+eonTKFSXKW4VCZ3CP1Glmrk2Wt6TccYdM/lnE84sK8rVo05tv+SQNhbnNnj8a7ssHAbLtQpEr9h21HIFbbf7XidyRIw0+WqDHcDqnTZ+RmxSw/2lU4Iv4nD/Cqp3RTjsmHC/Zegs0/cyg/3TpdvfNEYkytzK1u8ZG/uIN3wu4h/GvsIPNAR3SldWwutphNCCgySe+3Siked/NvOxb3bha2zc2pd7cwgs26RViNe4bA7KntSTJA0GI24nF0PFFgKalunxd0SIPYVyHATLNVBiGNkMtD06Z6AW91Snrs9MS22McFVM3qy/xF9egLe/lS2bZF4Xa9o0QuZ9deNqjbKJB9Q4/F5fpEdoIwv8BYYmppxFz1XfDekJhFQWaLy8ecbh6w0m+D+38gZG4cmlGdTeK36JEiYZtNczg6UuguCbgVcvRiWqT8XI9l3P8OWjMzbip3cqNkwcgfH3SUp39QwdOfI7HOYZw5rEkEHET1rcJeHH9tF/1ZsDgkBCbk+nI540cuzTOulqA0tEygupS0tjdF3Dn9+ztpGsiwo+aRYdJ4O2tdzCDt6MZAnFzSxpFoK+ZKR8GhI7XoEnyrOMYcfqHI1808m3Cn/bsKrIdzKclKgBs3Hprc3KHO7tbdBEx3OoZfU4qdTC5sIU4boumJVDZ4qkNPNUEVVqV8pZjnYUpovzXyZTwHu9m+n5X0mDJvWXBxCrUlXcE9Z0ufkyaKKj8JE31WHkodnu2dRT2pejmFgtU4pCAHLoOU1LbnplReEh9DY/dOd0tO31srvFkJq8zPr2UpQYsiDN6uuBHY8fOJLUtrQe4efWxzEJkaqdZltm2ig+rV4Qvz3yV/4ErEQeznQh7vqZbKtf6UaByc1EJTScbcttLDgDCoAp5WfXHAFxR9jWN6ZBbcxgU0I2eN6HsQCTy6w78rfzpTi",
+      "created_at": 1699998000,
+      "id": "20048d97c4f3392d97265eb0f5bf50585576c5638711773ae2efe12afa182d01",
+      "kind": 1059,
+      "pubkey": "3c72addb4fdf09af94f0c94d7fe92a386a7e70cf8a1d85916386bb2535c7b1b1",
+      "sig": "abe8ff54fae9e720b73d05384f9ed1bd0554acf45df739e6bbc9441b2e094d98de5d99b54414d5c12175799ce6bc34ac2bdaed7acb2c58f0cce83a0bce5cd494",
+      "tags": [
+        [
+          "p",
+          "466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        ]
+      ]
+    },
+    "recipient_priv": "2222222222222222222222222222222222222222222222222222222222222222",
+    "recipient_pub": "466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27",
+    "rumor": {
+      "content": "Hello from a NIP-17 fixture.",
+      "created_at": 1700000000,
+      "id": "6a0d926cf6a874efca36f54f6a265d19f0a3810ebdfdcc60973531a90f8a6d9a",
+      "kind": 14,
+      "pubkey": "4f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa",
+      "tags": [
+        [
+          "p",
+          "466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        ],
+        [
+          "e",
+          "abababababababababababababababababababababababababababababababab"
+        ],
+        [
+          "subject",
+          "Interop"
+        ]
+      ]
+    },
+    "seal": {
+      "content": "AkRERERERERERERERERERERERERERERERERERERERERE89ld6AXhzTkgSvt1bbatSU1m1V3+FDVGNUUL1/wCpHIf3Si1wGAbgMi08HYTUnDi8JVDbFcgbAzioVMwIBMKPibZ/1seebj/xg83SvrEKjWqvc74+oyAeBABnHx8fu9WVAe0SQjiNzDSWf1dRFpxmSFuOW/uPcW7NvHhduiEmzN55uM/uSJ4QcQB4xFV+qs52XHl1OET+36dUt52Qzo1LcJdA6LwWopJ702zfWwlbj1MSAKQIe/wgZhA38PN9HgGkSZBBmEudtk9of445nCRGcXjNFQp/dFe+JUU86mR0GzllUozLza/rU8A9cfOG16AnaY+IusCVn+KIKo8fW1h7wK22lVfAttXc2eSsZ3szr6IwjVS3ZcEPJ/yTK6E+hcNlzsrcL+Hf/kKEOZvjrcnELchrU99W441DBPgrom49v8cXjxIZCJNUEE7p8f1H6jEm609f6uFRMzCmQbcr390B5990s7jtZD49/NZZrDWbZ+Sxd3Hz/p1yas5euond56c3c7BfjBKvd2E8bKNVsIsPSuTmogQriZGdf8KN0TV2iM+TsccZxr5HAQpwUy2AriDuun4GZmc39RO/T2yU7MQu0rDorKKvNMGmMycfMXSVVbClEd+ZlqkmcMmMpQW/7kHMGY=",
+      "created_at": 1699999000,
+      "id": "a61e8dee5b0c893ce9f3eee6f86121e8cfe5334915ca663e09083e6d2229dc3b",
+      "kind": 13,
+      "pubkey": "4f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa",
+      "sig": "4bc5343f1c894c69d42a0a7e99a1bb47c3488633b963fdce37e4f5c9987d04270e8e13bbc47a675a3527665b0c6f727d5b11c5e12ce9f27201394689aa067f28",
+      "tags": []
+    },
+    "seal_nonce": "4444444444444444444444444444444444444444444444444444444444444444",
+    "sender_priv": "1111111111111111111111111111111111111111111111111111111111111111",
+    "sender_pub": "4f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa",
+    "wrap_nonce": "5555555555555555555555555555555555555555555555555555555555555555"
+  },
+  "nip17_kind15": {
+    "ephemeral_priv": "3434343434343434343434343434343434343434343434343434343434343434",
+    "ephemeral_pub": "407cba6352eaeb9354dc75ca26396785b27a85cfd4d58575de440902292d662a",
+    "gift_wrap": {
+      "content": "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",
+      "created_at": 1699998500,
+      "id": "de05c3615b56adc7917ae382a77b5c975acab6e789f283cacdf4cc02798ac31c",
+      "kind": 1059,
+      "pubkey": "407cba6352eaeb9354dc75ca26396785b27a85cfd4d58575de440902292d662a",
+      "sig": "303222addb8191ee58edcbf8982f3c475ca2123aedc7e7e1127f3c53dab5e97fe3248827db7433dc22849731e9d6f7c5d59771037af242ba0ade9bf4df37cff5",
+      "tags": [
+        [
+          "p",
+          "466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        ]
+      ]
+    },
+    "recipient_priv": "2222222222222222222222222222222222222222222222222222222222222222",
+    "recipient_pub": "466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27",
+    "rumor": {
+      "content": "https://blossom.example/abc123.enc",
+      "created_at": 1700000100,
+      "id": "8a54e80e5f05e9d17eb52a3fe3036895b528a9301797c50fd6b677f4ed4bf872",
+      "kind": 15,
+      "pubkey": "4f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa",
+      "tags": [
+        [
+          "p",
+          "466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        ],
+        [
+          "e",
+          "6a0d926cf6a874efca36f54f6a265d19f0a3810ebdfdcc60973531a90f8a6d9a"
+        ],
+        [
+          "subject",
+          "Interop file"
+        ],
+        [
+          "file-type",
+          "application/pdf"
+        ],
+        [
+          "encryption-algorithm",
+          "aes-gcm"
+        ],
+        [
+          "decryption-key",
+          "6666666666666666666666666666666666666666666666666666666666666666"
+        ],
+        [
+          "decryption-nonce",
+          "777777777777777777777777"
+        ],
+        [
+          "x",
+          "8888888888888888888888888888888888888888888888888888888888888888"
+        ],
+        [
+          "ox",
+          "9999999999999999999999999999999999999999999999999999999999999999"
+        ],
+        [
+          "size",
+          "12345"
+        ]
+      ]
+    },
+    "seal": {
+      "content": "Aqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq6XibflhHfpSNO9d0Kvy0Zaouvg1h66F/OuUzwe6bSwc3KP8tpDcilRnoNewoFmqTOIPTRCG9IibFC1maqUPy4KbDr4gzIci/8obVci3U+0gPTgkBZliq32EM5pKiL5D9NBnpn9ra4N21TnlanOciQ+iB4epac5AVWC2dvFDRML29126bt0gZF+THBVVICUMVA5ci+fKk7Qz8zmMkFIKLZDHvug44TwYJ2KY+IeF4Xta8XDBXzpHrxoxQJygdIohMEkAjn3LLty47gTrLSqXtWo52oZYPkuo+1O+uUXF4mlJVsFR8ElU/ueERYGmehXocZSp0bh/5GDRmNWvKcXA88Y4DYOPDVGeEb2StRWiKe1icAD38VgL83S8/doAnGE13rb+jpka+Gy+sA0MxYcRKje4XwTbIGgQrJO4XOEKXeUZvM5WK84xp+5mPxw65kLyHYOh/Rv27RK8BimeMYdYTvaegLAFIGssAVqLUU5M/Km5IuD8uGtpv5jPuqdZcbumFkiTnEQ2TTJFJtFC50hUpJRWLemwEG+MDk+bnCroHVo9v2DZg5BiaLV1NC+FbPXGRLgRG8H8hHyQuuxX2ZlMIQ+GzmHhMkb1N6gqYefZKIcOU0wabMQZ7tuvwN7ydhy/BQX4s0fA0gRzHT2IEOAZGqkk9GogU59N824buUdDcvSb+EN6FwgGN8r/URBUVTKlmC0Jz+S4ht+5VIFKpWh9SaiBe7GU7aWX5Og+obBeG/PHOz45Cv/yTKTSf9PAi4QTqUlXbhobGG5UTtb7/gshRotEjenzzjyNrrNpOZ0y2fzrjSRDMNQgCcSsUsqrFIhJnHKTXY+IauXIFcKd30q6aWsjVl7fGj0BYfPLJpIJOi3EK8+Cznleg8s4DlAq67+LGyQdR1xmvobOLVj7hRXH6uuOWgaI4lgUgLJUjjS+23XEQPtj5BU0VwNIEUJAwC02RhIPqrtsejc04lJhhMCWL9I5lpKNBMVmFH8ZoBz/G2iN8jBZX+YeyRaM6pv0+W4dNCyrrhslX/7E/41AjSkrSX82Cy1mVz5UEpTKGqSQoe8mfqQ4sVGANmzeq7bjClFYYALpUkMpyZMn0gNZa+I6th0if12vRuQsT36Y1oJRHdzCTCwiKhrBG8AYNA5ViFOIyVqA9JOLdbwGPhdZ8IOrh7vfiPbvimOWFQHpr1IqecoD8JIHR9flQUMXsz8vP9PlAurDd0AYWckhr/OilnC0D/+ur",
+      "created_at": 1699999500,
+      "id": "e731b74d923b72bed13201e58a9c05fed682b76d74e281c172ab8ceeba9ea044",
+      "kind": 13,
+      "pubkey": "4f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa",
+      "sig": "c3e59e94bdb4e22aee939c92d64ff8d52078919d2ae8cba0c651525aba685411d9a10f6f58db703dacd44492bf6605052325e846aa99dcc19149d3630c0fb0f2",
+      "tags": []
+    },
+    "seal_nonce": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sender_priv": "1111111111111111111111111111111111111111111111111111111111111111",
+    "sender_pub": "4f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa",
+    "wrap_nonce": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "nip44_published_vector": {
+    "conversation_key": "c41c775356fd92eadc63ff5a0dc1da211b268cbea22316767095b2871ea1412d",
+    "nonce": "0000000000000000000000000000000000000000000000000000000000000001",
+    "payload": "AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABee0G5VSK0/9YypIObAtDKfYEAjD35uVkHyB0F4DwrcNaCXlCWZKaArsGrY6M9wnuTMxWfp1RTN9Xga8no+kF5Vsb",
+    "plaintext": "a",
+    "sec1": "0000000000000000000000000000000000000000000000000000000000000001",
+    "sec2": "0000000000000000000000000000000000000000000000000000000000000002"
+  },
+  "nip59_official_example": {
+    "expected_rumor": {
+      "content": "Are you going to the party tonight?",
+      "created_at": 1691518405,
+      "id": "9dd003c6d3b73b74a85a9ab099469ce251653a7af76f523671ab828acd2a0ef9",
+      "kind": 1,
+      "pubkey": "611df01bfcf85c26ae65453b772d8f1dfd25c264621c0277e1fc1518686faef9",
+      "tags": []
+    },
+    "gift_wrap": {
+      "content": "AhC3Qj/QsKJFWuf6xroiYip+2yK95qPwJjVvFujhzSguJWb/6TlPpBW0CGFwfufCs2Zyb0JeuLmZhNlnqecAAalC4ZCugB+I9ViA5pxLyFfQjs1lcE6KdX3euCHBLAnE9GL/+IzdV9vZnfJH6atVjvBkNPNzxU+OLCHO/DAPmzmMVx0SR63frRTCz6Cuth40D+VzluKu1/Fg2Q1LSst65DE7o2efTtZ4Z9j15rQAOZfE9jwMCQZt27rBBK3yVwqVEriFpg2mHXc1DDwHhDADO8eiyOTWF1ghDds/DxhMcjkIi/o+FS3gG1dG7gJHu3KkGK5UXpmgyFKt+421m5o++RMD/BylS3iazS1S93IzTLeGfMCk+7IKxuSCO06k1+DaasJJe8RE4/rmismUvwrHu/HDutZWkvOAhd4z4khZo7bJLtiCzZCZ74lZcjOB4CYtuAX2ZGpc4I1iOKkvwTuQy9BWYpkzGg3ZoSWRD6ty7U+KN+fTTmIS4CelhBTT15QVqD02JxfLF7nA6sg3UlYgtiGw61oH68lSbx16P3vwSeQQpEB5JbhofW7t9TLZIbIW/ODnI4hpwj8didtk7IMBI3Ra3uUP7ya6vptkd9TwQkd/7cOFaSJmU+BIsLpOXbirJACMn+URoDXhuEtiO6xirNtrPN8jYqpwvMUm5lMMVzGT3kMMVNBqgbj8Ln8VmqouK0DR+gRyNb8fHT0BFPwsHxDskFk5yhe5c/2VUUoKCGe0kfCcX/EsHbJLUUtlHXmTqaOJpmQnW1tZ/siPwKRl6oEsIJWTUYxPQmrM2fUpYZCuAo/29lTLHiHMlTbarFOd6J/ybIbICy2gRRH/LFSryty3Cnf6aae+A9uizFBUdCwTwffc3vCBae802+R92OL78bbqHKPbSZOXNC+6ybqziezwG+OPWHx1Qk39RYaF0aFsM4uZWrFic97WwVrH5i+/Nsf/OtwWiuH0gV/SqvN1hnkxCTF/+XNn/laWKmS3e7wFzBsG8+qwqwmO9aVbDVMhOmeUXRMkxcj4QreQkHxLkCx97euZpC7xhvYnCHarHTDeD6nVK+xzbPNtzeGzNpYoiMqxZ9bBJwMaHnEoI944Vxoodf51cMIIwpTmmRvAzI1QgrfnOLOUS7uUjQ/IZ1Qa3lY08Nqm9MAGxZ2Ou6R0/Z5z30ha/Q71q6meAs3uHQcpSuRaQeV29IASmye2A2Nif+lmbhV7w8hjFYoaLCRsdchiVyNjOEM4VmxUhX4VEvw6KoCAZ/XvO2eBF/SyNU3Of4SO",
+      "created_at": 1703021488,
+      "id": "5c005f3ccf01950aa8d131203248544fb1e41a0d698e846bd419cec3890903ac",
+      "kind": 1059,
+      "pubkey": "18b1a75918f1f2c90c23da616bce317d36e348bcf5f7ba55e75949319210c87c",
+      "sig": "35fabdae4634eb630880a1896a886e40fd6ea8a60958e30b89b33a93e6235df750097b04f9e13053764251b8bc5dd7e8e0794a3426a90b6bcc7e5ff660f54259",
+      "tags": [
+        [
+          "p",
+          "166bf3765ebd1fc55decfe395beff2ea3b2a4e0a8946e7eb578512b555737c99"
+        ]
+      ]
+    },
+    "recipient_priv": "e108399bd8424357a710b606ae0c13166d853d327e47a6e5e038197346bdbf45",
+    "recipient_pub": "166bf3765ebd1fc55decfe395beff2ea3b2a4e0a8946e7eb578512b555737c99",
+    "sender_priv": "0beebd062ec8735f4243466049d7747ef5d6594ee838de147f8aab842b15e273"
+  }
+}

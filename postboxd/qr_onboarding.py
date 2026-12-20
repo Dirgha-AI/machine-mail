@@ -44,14 +44,19 @@ def detect_lan_ipv4() -> str:
 # 1. Pure-Python ISO/IEC 18004 QR Code SVG Generator (Versions 1..6, ECC L)
 # ---------------------------------------------------------------------------
 
-# Version capacities for ECC Level L: (total_codewords, ec_codewords_per_block, num_blocks)
-_QR_VERSION_L_PARAMS: dict[int, tuple[int, int, int]] = {
-    1: (26, 7, 1),
-    2: (44, 10, 1),
-    3: (70, 15, 1),
-    4: (100, 20, 1),
-    5: (134, 26, 1),
-    6: (172, 18, 2),
+# Version capacities for ECC Level L:
+# (total_codewords, ec_codewords_per_block, data_codeword_lengths_per_block)
+_QR_VERSION_L_PARAMS: dict[int, tuple[int, int, list[int]]] = {
+    1: (26, 7, [19]),
+    2: (44, 10, [34]),
+    3: (70, 15, [55]),
+    4: (100, 20, [80]),
+    5: (134, 26, [108]),
+    6: (172, 18, [68, 68]),
+    7: (196, 20, [78, 78]),
+    8: (242, 24, [97, 97]),
+    9: (292, 30, [116, 116]),
+    10: (346, 18, [68, 68, 69, 69]),
 }
 
 _ALIGNMENT_POS: dict[int, list[int]] = {
@@ -61,7 +66,20 @@ _ALIGNMENT_POS: dict[int, list[int]] = {
     4: [6, 26],
     5: [6, 30],
     6: [6, 34],
+    7: [6, 22, 38],
+    8: [6, 24, 42],
+    9: [6, 26, 46],
+    10: [6, 28, 50],
 }
+
+
+def _qr_version_info_bits(version: int) -> int:
+    """18-bit BCH(18,6) version information for QR versions 7..10."""
+    rem = version << 12
+    for i in range(17, 11, -1):
+        if rem & (1 << i):
+            rem ^= 0x1F25 << (i - 12)
+    return (version << 12) | rem
 
 
 def _gf256_init() -> tuple[list[int], list[int]]:
@@ -123,29 +141,34 @@ def _bch_format_bits(ec_level_bits: int, mask_pattern: int) -> int:
 
 def generate_qr_svg(payload_text: str, module_px: int = 5, border: int = 3) -> str:
     """
-    Generates a standards-compliant ISO/IEC 18004 QR Code as an inline `<svg>` string.
-    Supports URLs up to 134 bytes (Version 1..6, ECC Level L, Mask Pattern 0).
+    Generates an ISO/IEC 18004 QR Code as an inline `<svg>` string.
+    Byte mode, ECC Level L, Mask Pattern 0, versions 1..10 (up to 271 bytes).
+    Raises ValueError instead of silently truncating oversized payloads.
     """
     raw = payload_text.encode("utf-8")
     n_bytes = len(raw)
 
-    version = 4
-    for v, (tot_cw, ec_cw, blocks) in _QR_VERSION_L_PARAMS.items():
-        data_cw = tot_cw - ec_cw * blocks
-        if n_bytes + 3 <= data_cw:
+    version = None
+    for v, (tot_cw, ec_cw, block_lens) in _QR_VERSION_L_PARAMS.items():
+        data_cw = tot_cw - ec_cw * len(block_lens)
+        count_bits = 16 if v >= 10 else 8
+        overhead_bits = 4 + count_bits
+        max_bytes = (data_cw * 8 - overhead_bits) // 8
+        if n_bytes <= max_bytes:
             version = v
             break
-    else:
-        version = 6
-        raw = raw[:130]
-        n_bytes = len(raw)
+    if version is None:
+        raise ValueError(
+            f"payload is too long for QR versions 1..10 ECC L: {n_bytes} bytes (max 271)"
+        )
 
-    tot_cw, ec_cw, blocks = _QR_VERSION_L_PARAMS[version]
-    data_cw = tot_cw - ec_cw * blocks
+    tot_cw, ec_cw, block_lens = _QR_VERSION_L_PARAMS[version]
+    data_cw = tot_cw - ec_cw * len(block_lens)
 
-    # Build bit stream: Byte mode (0100) + 8-bit length + bytes + terminator (0000)
+    # Build bit stream: Byte mode (0100) + count indicator + bytes + terminator (0000)
+    count_bits = 16 if version >= 10 else 8
     bits: list[int] = [0, 1, 0, 0]
-    for i in range(7, -1, -1):
+    for i in range(count_bits - 1, -1, -1):
         bits.append((n_bytes >> i) & 1)
     for b in raw:
         for i in range(7, -1, -1):
@@ -168,19 +191,21 @@ def generate_qr_svg(payload_text: str, module_px: int = 5, border: int = 3) -> s
         codewords.append(pad_seq[pad_idx % 2])
         pad_idx += 1
 
-    # Split into blocks and compute Reed-Solomon EC codewords
-    if blocks == 1:
-        ec = _rs_encode(codewords, ec_cw)
-        final_cw = codewords + ec
-    else:
-        half = data_cw // 2
-        b1, b2 = codewords[:half], codewords[half:]
-        ec1, ec2 = _rs_encode(b1, ec_cw), _rs_encode(b2, ec_cw)
-        final_cw = []
-        for a, b in zip(b1, b2):
-            final_cw.extend([a, b])
-        for a, b in zip(ec1, ec2):
-            final_cw.extend([a, b])
+    # Split into blocks, compute Reed-Solomon EC, then interleave data and EC codewords.
+    blocks_data: list[list[int]] = []
+    offset = 0
+    for length in block_lens:
+        blocks_data.append(codewords[offset : offset + length])
+        offset += length
+    blocks_ec = [_rs_encode(block, ec_cw) for block in blocks_data]
+    final_cw: list[int] = []
+    for i in range(max(block_lens)):
+        for block in blocks_data:
+            if i < len(block):
+                final_cw.append(block[i])
+    for i in range(ec_cw):
+        for ec_block in blocks_ec:
+            final_cw.append(ec_block[i])
 
     size = 17 + 4 * version
     grid: list[list[int | None]] = [[None] * size for _ in range(size)]
@@ -232,6 +257,14 @@ def generate_qr_svg(payload_text: str, module_px: int = 5, border: int = 3) -> s
         if not is_func[size - 1 - i][8]:
             set_func(size - 1 - i, 8, 0)
     set_func(size - 8, 8, 1)
+
+    # Version information blocks (versions 7 and above)
+    if version >= 7:
+        vi = _qr_version_info_bits(version)
+        for i in range(18):
+            bit = (vi >> i) & 1
+            set_func(size - 11 + (i % 3), i // 3, bit)
+            set_func(i // 3, size - 11 + (i % 3), bit)
 
     # Place data bits upward/downward in 2-column strips + apply Mask 0 ((r + c) % 2 == 0)
     all_bits: list[int] = []
