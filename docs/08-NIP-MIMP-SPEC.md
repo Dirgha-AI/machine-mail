@@ -32,6 +32,11 @@ Legacy SMTP/IMAP requires ICANN domain names, DNS MX records, static IP reputati
 | `1402` | `MIMP_SIGNED_RECEIPT` | Unsigned Rumor | Wrapped in `NIP-59` (`13`->`1059`) or a group epoch message | Hardware-attested execution receipt or telemetry audit record. |
 | `1403` | `MIMP_TEAM_COMMIT` | Unsigned Rumor | Wrapped in a group epoch message | Atomic `ANYCAST_QUEUE` job claim or `QUORUM_GATE` $K$-of-$M$ hardware co-signature. |
 | `10051` | `MIMP_INBOX_POLICY` | Replaceable | Public Relay (`kind: 10051`) | Advertises a device's inbox relays, hardware enclave cert hash, accepted intents, and anti-spam postage policy. |
+| `5` | `NIP09_DELETE` | Regular | Public Relay | Author-scoped delete request using `e` tags (event ids) and/or `a` tags (`<kind>:<pubkey>:<d>`). |
+| `10002` | `NIP65_RELAY_LIST` | Replaceable | Public Relay | Outbox/inbox relay list with `r` tags and optional `read` / `write` markers. |
+| `22242` | `NIP42_AUTH` | Ephemeral (auth frame) | Relay connection (`AUTH`) | Client-to-relay authentication event; never stored. |
+
+Standard relay kind ranges also apply: `0`, `3`, and `10000-19999` are replaceable; `20000-29999` are ephemeral and not stored; `30000-39999` are addressable by `d` tag. `kind: 1059` gift wraps and other regular kinds are stored by id. NIP-40 `["expiration", "<unix>"]` tags are enforced on ingest and query; see `docs/31-NOSTR-RELAY.md`.
 | `14` | `NIP17_CHAT_RUMOR` | Unsigned Rumor | Wrapped in `NIP-59` (`13`->`1059`) | Standard NIP-17 private direct-message chat (plain-text `content`; `p`, `e`, `subject` tags). |
 | `15` | `NIP17_FILE_RUMOR` | Unsigned Rumor | Wrapped in `NIP-59` (`13`->`1059`) | Standard NIP-17 encrypted file message (`file-type`, `encryption-algorithm`, `decryption-key`, `decryption-nonce`, `x`, `ox`, `size` tags). |
 | `13` | `NIP59_SEAL` | Signed Event | Wrapped in `NIP-59` (`1059`) | Sender-signed seal; `tags` MUST be empty; `content` is a bare NIP-44 v2 ciphertext string. |

@@ -23,7 +23,7 @@ import time
 from typing import Any
 from urllib.parse import urlparse
 
-from .nostr_relay import NostrRelayClient
+from .nostr_relay import NostrRelayClient, build_auth_event
 
 
 WS_MAGIC_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -34,16 +34,19 @@ class PublicNostrWSClient:
     Minimal RFC 6455 WebSocket client supporting `wss://` (TLS) and `ws://` Nostr relays.
     """
 
-    def __init__(self, relay_url: str, timeout: float = 4.0) -> None:
+    def __init__(self, relay_url: str, timeout: float = 4.0, auth_priv_hex: str | None = None) -> None:
         self.relay_url = relay_url
         self.timeout = timeout
+        self.auth_priv_hex = auth_priv_hex
         parsed = urlparse(relay_url)
         self.scheme = parsed.scheme.lower()
         self.host = parsed.hostname or "127.0.0.1"
         self.port = parsed.port or (443 if self.scheme == "wss" else 80)
         self.path = parsed.path or "/"
+        self._ws_buf = b""
 
     def _connect_ws(self) -> socket.socket:
+        self._ws_buf = b""
         raw_sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
         if self.scheme == "wss":
             ctx = ssl.create_default_context()
@@ -72,11 +75,22 @@ class PublicNostrWSClient:
                 raise ConnectionError("WebSocket handshake closed prematurely")
             resp += chunk
 
-        header_block = resp.split(b"\r\n\r\n", 1)[0].decode("latin1", errors="replace")
+        header_raw, _, leftover = resp.partition(b"\r\n\r\n")
+        self._ws_buf = leftover
+        header_block = header_raw.decode("latin1", errors="replace")
         if "101" not in header_block.splitlines()[0]:
             sock.close()
             raise ConnectionError(f"WebSocket upgrade rejected: {header_block.splitlines()[0]}")
         return sock
+
+    def _read_exact(self, sock: socket.socket, n: int) -> bytes:
+        while len(self._ws_buf) < n:
+            chunk = sock.recv(max(4096, n - len(self._ws_buf)))
+            if not chunk:
+                break
+            self._ws_buf += chunk
+        data, self._ws_buf = self._ws_buf[:n], self._ws_buf[n:]
+        return data
 
     @staticmethod
     def _send_text_frame(sock: socket.socket, text: str) -> None:
@@ -98,9 +112,8 @@ class PublicNostrWSClient:
             masked[i] = payload[i] ^ mask_key[i & 3]
         sock.sendall(bytes(header) + bytes(masked))
 
-    @staticmethod
-    def _recv_text_frame(sock: socket.socket) -> str | None:
-        first2 = sock.recv(2)
+    def _recv_text_frame(self, sock: socket.socket) -> str | None:
+        first2 = self._read_exact(sock, 2)
         if len(first2) < 2:
             return None
         b0, b1 = first2[0], first2[1]
@@ -110,26 +123,61 @@ class PublicNostrWSClient:
         masked = bool(b1 & 0x80)
         length = b1 & 0x7F
         if length == 126:
-            (length,) = struct.unpack(">H", sock.recv(2))
+            ext = self._read_exact(sock, 2)
+            if len(ext) < 2:
+                return None
+            (length,) = struct.unpack(">H", ext)
         elif length == 127:
-            (length,) = struct.unpack(">Q", sock.recv(8))
-        mask_key = sock.recv(4) if masked else b""
-        data = bytearray()
-        while len(data) < length:
-            chunk = sock.recv(length - len(data))
-            if not chunk:
-                break
-            data.extend(chunk)
-        if masked:
+            ext = self._read_exact(sock, 8)
+            if len(ext) < 8:
+                return None
+            (length,) = struct.unpack(">Q", ext)
+        mask_key = self._read_exact(sock, 4) if masked else b""
+        data = bytearray(self._read_exact(sock, length))
+        if masked and len(mask_key) == 4:
             for i in range(len(data)):
                 data[i] ^= mask_key[i & 3]
         return bytes(data).decode("utf-8", errors="replace")
+
+    def _open_authenticated(self) -> socket.socket:
+        sock = self._connect_ws()
+        if not self.auth_priv_hex:
+            return sock
+        try:
+            while True:
+                reply_str = self._recv_text_frame(sock)
+                if not reply_str:
+                    raise ConnectionError("connection closed before AUTH challenge")
+                frame = json.loads(reply_str)
+                if isinstance(frame, list) and frame and frame[0] == "AUTH" and len(frame) >= 2:
+                    auth_ev = build_auth_event(self.auth_priv_hex, str(frame[1]), self.relay_url)
+                    self._send_text_frame(sock, json.dumps(["AUTH", auth_ev]))
+                    while True:
+                        auth_str = self._recv_text_frame(sock)
+                        if not auth_str:
+                            raise ConnectionError("connection closed before AUTH OK")
+                        auth_reply = json.loads(auth_str)
+                        if (
+                            isinstance(auth_reply, list)
+                            and auth_reply
+                            and auth_reply[0] == "OK"
+                            and len(auth_reply) >= 2
+                            and auth_reply[1] == auth_ev["id"]
+                        ):
+                            if len(auth_reply) < 3 or not auth_reply[2]:
+                                raise ConnectionError(
+                                    f"NIP-42 AUTH rejected: {auth_reply[3] if len(auth_reply) > 3 else ''}"
+                                )
+                            return sock
+        except Exception:
+            sock.close()
+            raise
 
     def publish_event(self, event: dict[str, Any]) -> dict[str, Any]:
         """Attempts to publish an event over wss:///ws://; returns structured status."""
         if self.scheme == "tcp":
             try:
-                ok, msg = NostrRelayClient(self.host, self.port, timeout=self.timeout).publish_event(event)
+                ok, msg = NostrRelayClient(self.host, self.port, timeout=self.timeout, auth_priv_hex=self.auth_priv_hex).publish_event(event)
                 return {
                     "relay": self.relay_url,
                     "connected": True,
@@ -144,19 +192,45 @@ class PublicNostrWSClient:
                     "message": f"Offline/Unreachable ({exc})",
                 }
         try:
-            sock = self._connect_ws()
+            sock = self._open_authenticated()
             try:
                 self._send_text_frame(sock, json.dumps(["EVENT", event]))
-                reply_str = self._recv_text_frame(sock)
-                if reply_str:
+                while True:
+                    reply_str = self._recv_text_frame(sock)
+                    if not reply_str:
+                        return {"relay": self.relay_url, "connected": True, "accepted": True, "message": ""}
                     frame = json.loads(reply_str)
-                    return {
-                        "relay": self.relay_url,
-                        "connected": True,
-                        "accepted": bool(frame[2]) if len(frame) > 2 else True,
-                        "message": str(frame[3]) if len(frame) > 3 else "",
-                    }
-                return {"relay": self.relay_url, "connected": True, "accepted": True, "message": ""}
+                    if not isinstance(frame, list) or not frame:
+                        continue
+                    if frame[0] == "AUTH":
+                        if self.auth_priv_hex and len(frame) >= 2 and isinstance(frame[1], str):
+                            auth_ev = build_auth_event(self.auth_priv_hex, frame[1], self.relay_url)
+                            self._send_text_frame(sock, json.dumps(["AUTH", auth_ev]))
+                        continue
+                    if frame[0] == "NOTICE":
+                        return {
+                            "relay": self.relay_url,
+                            "connected": True,
+                            "accepted": False,
+                            "message": str(frame[1]) if len(frame) > 1 else "notice",
+                        }
+                    if frame[0] == "OK":
+                        reply_id = frame[1] if len(frame) > 1 else ""
+                        if reply_id and reply_id != event.get("id"):
+                            if len(frame) > 2 and not frame[2]:
+                                return {
+                                    "relay": self.relay_url,
+                                    "connected": True,
+                                    "accepted": False,
+                                    "message": str(frame[3]) if len(frame) > 3 else "auth failed",
+                                }
+                            continue
+                        return {
+                            "relay": self.relay_url,
+                            "connected": True,
+                            "accepted": bool(frame[2]) if len(frame) > 2 else True,
+                            "message": str(frame[3]) if len(frame) > 3 else "",
+                        }
             finally:
                 sock.close()
         except Exception as exc:
@@ -170,10 +244,10 @@ class PublicNostrWSClient:
     def query(self, sub_id: str, *filters: dict[str, Any]) -> list[dict[str, Any]]:
         """Queries a ws://, wss://, or tcp:// Nostr relay for matching NIP-01 events until EOSE."""
         if self.scheme == "tcp":
-            return NostrRelayClient(self.host, self.port, timeout=self.timeout).query(sub_id, *filters)
+            return NostrRelayClient(self.host, self.port, timeout=self.timeout, auth_priv_hex=self.auth_priv_hex).query(sub_id, *filters)
 
         events: list[dict[str, Any]] = []
-        sock = self._connect_ws()
+        sock = self._open_authenticated()
         try:
             req_frame: list[Any] = ["REQ", sub_id, *filters]
             self._send_text_frame(sock, json.dumps(req_frame))
@@ -184,14 +258,46 @@ class PublicNostrWSClient:
                 frame = json.loads(reply_str)
                 if not isinstance(frame, list) or not frame:
                     continue
+                if frame[0] == "AUTH":
+                    if self.auth_priv_hex and len(frame) >= 2 and isinstance(frame[1], str):
+                        auth_ev = build_auth_event(self.auth_priv_hex, frame[1], self.relay_url)
+                        self._send_text_frame(sock, json.dumps(["AUTH", auth_ev]))
+                    continue
                 if frame[0] == "EVENT" and len(frame) >= 3 and frame[1] == sub_id:
                     events.append(frame[2])
                 elif frame[0] == "EOSE" and len(frame) >= 2 and frame[1] == sub_id:
+                    break
+                elif frame[0] == "CLOSED" and len(frame) >= 2 and frame[1] == sub_id:
                     break
             self._send_text_frame(sock, json.dumps(["CLOSE", sub_id]))
         finally:
             sock.close()
         return events
+
+    def count(self, sub_id: str, *filters: dict[str, Any]) -> int:
+        """NIP-45 COUNT over ws:// / wss:// / tcp://; returns the matching event count."""
+        if self.scheme == "tcp":
+            return NostrRelayClient(self.host, self.port, timeout=self.timeout, auth_priv_hex=self.auth_priv_hex).count(sub_id, *filters)
+        sock = self._open_authenticated()
+        try:
+            self._send_text_frame(sock, json.dumps(["COUNT", sub_id, *filters]))
+            while True:
+                reply_str = self._recv_text_frame(sock)
+                if not reply_str:
+                    return 0
+                frame = json.loads(reply_str)
+                if not isinstance(frame, list) or not frame:
+                    continue
+                if frame[0] == "AUTH":
+                    if self.auth_priv_hex and len(frame) >= 2 and isinstance(frame[1], str):
+                        auth_ev = build_auth_event(self.auth_priv_hex, frame[1], self.relay_url)
+                        self._send_text_frame(sock, json.dumps(["AUTH", auth_ev]))
+                    continue
+                if frame[0] == "COUNT" and len(frame) >= 3 and frame[1] == sub_id:
+                    payload = frame[2]
+                    return int(payload.get("count", 0)) if isinstance(payload, dict) else 0
+        finally:
+            sock.close()
 
 
 class RelaySyncDaemon:
