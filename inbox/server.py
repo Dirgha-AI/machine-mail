@@ -13,6 +13,7 @@ from postboxd.ratelimit import TokenBucketLimiter
 from postboxd.verification import badge_catalog
 
 from .auth import AuthError, AuthPolicy, load_keys_from_env, verify_signed_request
+from .pwa import icon_png, manifest, service_worker
 from .store import InboxStore
 from .taxonomy import taxonomy
 from .ui import WEB_UI
@@ -20,6 +21,13 @@ from .ui import WEB_UI
 MAX_BODY = 64 * 1024
 MAX_ATTACH_BODY = 12 * 1024 * 1024  # base64 of an 8 MiB attachment plus JSON overhead
 _START = time.time()
+
+# GET paths served without signed-request auth: the console shell, health,
+# the SSE stream (EventSource cannot send headers) and installable-app assets.
+PUBLIC_GET_PATHS = frozenset(
+    {"/", "/healthz", "/api/events", "/manifest.webmanifest", "/sw.js",
+     "/icon-192.png", "/icon-512.png", "/icon-512-maskable.png"}
+)
 
 
 class InboxHTTPServer(ThreadingHTTPServer):
@@ -58,6 +66,15 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _bytes(self, code: int, body: bytes, content_type: str, extra: dict[str, str] | None = None) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        for key, value in (extra or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+
     def _authorize(self, method: str, body: bytes) -> bool:
         """Enforce signed-request auth when enabled. Returns True when the
         request may proceed; otherwise sends 401/403 and returns False."""
@@ -65,10 +82,10 @@ class _Handler(BaseHTTPRequestHandler):
         if policy is None or not policy.enabled:
             return True
         path = urlparse(self.path).path
-        # Exemptions: / and /healthz are public; the SSE stream cannot carry an
-        # Authorization header from EventSource; provider webhooks authenticate
-        # with their own HMAC signature (Stripe/Razorpay/LS/Paddle) in the handler.
-        if method == "GET" and path in ("/", "/healthz", "/api/events"):
+        # Exemptions: the console shell, health and the installable-app assets
+        # are public; the SSE stream cannot carry an Authorization header from
+        # EventSource; provider webhooks authenticate with their own HMAC.
+        if method == "GET" and path in PUBLIC_GET_PATHS:
             return True
         if method == "POST" and path.startswith("/api/webhooks/"):
             return True
@@ -95,11 +112,27 @@ class _Handler(BaseHTTPRequestHandler):
             return
         path = urlparse(self.path).path
         auth = getattr(self.server, "auth", None)
-        if auth is not None and auth.enabled and path not in ("/", "/healthz"):
+        if auth is not None and auth.enabled and path not in PUBLIC_GET_PATHS:
             if not self._authorize("GET", b""):
                 return
         if path == "/":
             self._html(200, WEB_UI)
+            return
+        if path == "/manifest.webmanifest":
+            body = json.dumps(manifest(), indent=2).encode("utf-8")
+            self._bytes(200, body, "application/manifest+json; charset=utf-8",
+                        {"Cache-Control": "no-cache"})
+            return
+        if path == "/sw.js":
+            body = service_worker().encode("utf-8")
+            self._bytes(200, body, "text/javascript; charset=utf-8",
+                        {"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"})
+            return
+        if path in ("/icon-192.png", "/icon-512.png", "/icon-512-maskable.png"):
+            size = 192 if path == "/icon-192.png" else 512
+            maskable = path.endswith("-maskable.png")
+            self._bytes(200, icon_png(size, maskable), "image/png",
+                        {"Cache-Control": "public, max-age=86400"})
             return
         if path == "/api/events":
             # Server-Sent Events: one long-lived stream per UI client. Pings keep
@@ -365,30 +398,82 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def serve(host: str = "127.0.0.1", port: int = 8090, db_path: str | None = None,
-          imap_port: int = 1143, smtp_port: int = 1025) -> None:
+          imap_port: int = 1143, smtp_port: int = 1025,
+          tls_cert: str | None = None, tls_key: str | None = None,
+          implicit_tls: bool = False, allow_cleartext: bool = False,
+          dev_login: bool = False) -> None:
     store = InboxStore(db_path=db_path)
     httpd = InboxHTTPServer((host, port), store)
     gateways = []
-    if imap_port:
-        from .mailgw import IMAPGateway
 
-        try:
-            gw = IMAPGateway(store, host, imap_port)
-            gw.start()
-            gateways.append(gw)
-            print(f"  IMAP4rev1 gateway : {gw.host}:{gw.port} (LAN dev: any non-empty login)", flush=True)
-        except OSError as exc:
-            print(f"  IMAP gateway      : disabled ({exc}); pass --imap-port N or --no-mailgw", flush=True)
-    if smtp_port:
-        from .mailgw import SMTPGateway
+    from .mailauth import AppPasswordStore, AuthThrottle, MailAuth
+    from .mailgw import TLSConfig
 
-        try:
-            gw = SMTPGateway(store, host, smtp_port)
-            gw.start()
-            gateways.append(gw)
-            print(f"  SMTP gateway      : {gw.host}:{gw.port}", flush=True)
-        except OSError as exc:
-            print(f"  SMTP gateway      : disabled ({exc}); pass --smtp-port N or --no-mailgw", flush=True)
+    tls = None
+    tls_error = ""
+    if tls_cert and tls_key:
+        tls = TLSConfig(
+            mode="implicit" if implicit_tls else "starttls",
+            certfile=tls_cert,
+            keyfile=tls_key,
+        )
+    elif tls_cert or tls_key:
+        tls_error = "--tls-cert and --tls-key must be given together"
+    app_passwords = AppPasswordStore(store.persistence)
+    mail_auth = MailAuth(app_passwords, AuthThrottle(), allow_dev_login=dev_login)
+    active_passwords = [p for p in app_passwords.list() if not p["revoked_at"]]
+
+    if allow_cleartext:
+        print("  mail gateway      : WARNING cleartext credentials enabled (dev only)", flush=True)
+    if dev_login:
+        print("  mail gateway      : WARNING dev login accepts any non-empty password", flush=True)
+
+    if imap_port or smtp_port:
+        if tls is None and not allow_cleartext:
+            print(
+                f"  mail gateway      : disabled ({tls_error or 'no TLS'}); pass --tls-cert/--tls-key "
+                "or --allow-cleartext-mailgw for a loopback dev gateway",
+                flush=True,
+            )
+        else:
+            mode = "none" if tls is None else tls.mode
+            if imap_port:
+                from .mailgw import IMAPGateway
+
+                try:
+                    gw = IMAPGateway(store, host, imap_port, tls=tls, auth=mail_auth,
+                                     allow_cleartext=allow_cleartext)
+                    gw.start()
+                    gateways.append(gw)
+                    print(
+                        f"  IMAP4rev1 gateway : {gw.host}:{gw.port} (TLS={mode}, "
+                        f"app passwords={len(active_passwords)})",
+                        flush=True,
+                    )
+                except (OSError, ValueError) as exc:
+                    print(f"  IMAP gateway      : disabled ({exc}); pass --imap-port N or --no-mailgw", flush=True)
+            if smtp_port:
+                from .mailgw import SMTPGateway
+
+                try:
+                    gw = SMTPGateway(store, host, smtp_port, tls=tls, auth=mail_auth,
+                                     allow_cleartext=allow_cleartext)
+                    gw.start()
+                    gateways.append(gw)
+                    print(
+                        f"  SMTP gateway      : {gw.host}:{gw.port} (TLS={mode}, "
+                        f"submission auth required)",
+                        flush=True,
+                    )
+                except (OSError, ValueError) as exc:
+                    print(f"  SMTP gateway      : disabled ({exc}); pass --smtp-port N or --no-mailgw", flush=True)
+
+    if not active_passwords:
+        print(
+            "  app passwords     : none - create one with "
+            "`python -m inbox app-password create --user <addr> --db <db>`",
+            flush=True,
+        )
     print(f"Inbox running at http://{host}:{httpd.server_port}/  (org @{store.org}, db={db_path or 'memory'})", flush=True)
     try:
         httpd.serve_forever()

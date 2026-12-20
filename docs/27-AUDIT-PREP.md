@@ -31,7 +31,7 @@ cryptography and application-security review has been completed.
 - The built-in factory CA is a demo (`FACTORY_CA_IS_DEMO`); no real OEM attestation.
 - BLE/LoRa/Iroh transports are framing models / optional extras.
 - "MLS" groups use an epoch-key ratchet; real RFC 9420 lives only in the OpenMLS sidecar.
-- The IMAP/SMTP gateway is a LAN development surface (any non-empty login, no TLS).
+- The IMAP/SMTP gateway requires TLS and app-password auth by default (docs/29); cleartext is an explicit dev-only opt-in.
 
 ## 3. Known limitations to disclose
 

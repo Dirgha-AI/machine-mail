@@ -1,5 +1,12 @@
 # Changelog — Postboxd (`MIMP`)
 
+## [Unreleased] — MM10 mobile/desktop clients
+
+- IMAP/SMTP gateway: STARTTLS (default) or implicit TLS; cleartext credentials refused by default (`--allow-cleartext-mailgw` is a dev-only opt-in). SASL PLAIN/LOGIN accepted over TLS only; IMAP `IDLE`/`APPEND` supported.
+- Per-device app passwords (`inbox/mailauth.py`): PBKDF2-HMAC-SHA256 hashes with per-password salt, scopes (`imap`/`smtp`), expiry and revoke, failure counting with lockout. Managed via `python -m inbox app-password create|list|revoke` and persisted in the Inbox SQLite DB.
+- PWA assets (`inbox/pwa.py`): manifest, deterministic PNG icons, service worker with an explicit offline boundary (app shell cached; `/api/*` and non-GET requests never cached).
+- Docs: `docs/29-ANDROID-AND-EXTERNAL-MAIL.md` rewritten (client settings, PWA/iOS notes, protocol-level test honesty), deterministic settings-card HTML, and docs/24, docs/27, docs/30, README, SECURITY updated.
+- Tests: `test_mailauth.py`, `test_mailgw_tls_auth.py`, `test_pwa_manifest.py`; `test_inbox_mailgw.py` moved to TLS.
 ## [Unreleased] — 2026-12-19 (MM8 verification UX & key transparency)
 
 ### Added
