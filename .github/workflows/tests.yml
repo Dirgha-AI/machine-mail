@@ -66,3 +66,20 @@ jobs:
           SOURCE_DATE_EPOCH: "315532800"
       - name: Offline wheel install smoke
         run: python scripts/package_smoke.py
+
+  gates:
+    name: gates / docs + budgets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # No installs: both gates are stdlib-only, so they run on a bare runner.
+      - name: Public-doc neutrality (README, ROADMAP, docs/, paper/, skills/)
+        run: python scripts/check_docs_neutral.py
+      # --soft: shared CI runners are noisy, so a timing breach warns here and
+      # fails only on the release gate (scripts/check_budgets.py --strict).
+      - name: Budget harness (deps, MCP surface, console, startup, RSS, SMTP)
+        run: python scripts/check_budgets.py --soft --json

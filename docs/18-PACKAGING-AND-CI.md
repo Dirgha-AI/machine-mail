@@ -85,8 +85,60 @@ exposed to Python, so blob transfer stays on the local content-addressed store.
   (never installed for this). PyYAML is not a project dependency
   and the workflow does not use it; on a machine without it, the file must be
   reviewed by hand.
+- **Gates job:** `gates` runs on `ubuntu-latest` with Python 3.12 and installs
+  nothing: `python scripts/check_docs_neutral.py` then
+  `python scripts/check_budgets.py --soft --json`. See section 5.
 
-## 5. Release checklist
+## 5. Lightness and neutrality gates (E0-04, E10-05)
+
+Two stdlib scripts turn the budgets in `ROADMAP.md` §2 and the public-doc
+wording rules into something CI can fail on. Both are offline, need no
+installs, and finish in a few seconds.
+
+**`scripts/check_budgets.py`** — measures the light/fast budgets and prints a
+table, or a JSON report with `--json`:
+
+| Metric | Budget | Enforced |
+|---|---|---|
+| runtime dependencies (`pyproject.toml`) | `[]` | hard, always |
+| MCP tools (`len(inbox.mcp.TOOLS)`) | 24 | hard, always |
+| console source files | 1 (inline `inbox/ui.py`) | hard, always |
+| console external resources (CDN, fonts, images) | 0 | hard, always |
+| import of store + server + mailgw | ≤ 800 ms (warn), 2000 ms (hard) | strict |
+| startup to first `/healthz` 200 | ≤ 2 s | strict |
+| idle working set | ≤ 35 MB | strict |
+| loopback SMTP median (5 transactions) | ≤ 300 ms | strict |
+
+Modes: default (structural gates fail the run, timing budgets only warn),
+`--strict` (timing budgets fail too — use this at the release gate), `--soft`
+(warn only — what CI runs, because shared runners are noisy). The harness
+spawns `python -m inbox serve` on an ephemeral loopback port with a temporary
+database, times the first healthy response, reads the child's working set, then
+terminates it and deletes the database. SMTP latency is five real submissions
+through an in-process implicit-TLS loopback gateway built with the throwaway
+certificate generator (`inbox.k9_setup`); if the gateway cannot be built it
+falls back to in-process compose timing and labels the metric
+`compose_median_ms` so the report never claims a measurement it did not take.
+Working set is read through `psapi` on Windows and `/proc/<pid>/status` on
+Linux; where neither is available the row is `n/a` and does not fail.
+
+**`scripts/check_docs_neutral.py`** — scans `README.md`, `llms.txt`,
+`AGENTS.md`, `CITATION.cff`, `NOTICE`, `RELEASE.md`, `CHANGELOG.md`,
+`DEMO_RUNBOOK.md`, `SECURITY.md`, `ROADMAP.md`, `CONTRIBUTING.md`,
+`docs/*.md`, `paper/README.md`, `paper/paper.md` and `skills/**/*.md` for
+internal-only process words, internal host names, local absolute paths and the
+bare names of third-party products. Matches print as `file:line:term` and the
+script exits non-zero. The allowlist is narrow and reviewable: canonical
+licence attribution lines, reference URLs, and generic engineering nouns inside
+a described phrase are excused, and excused matches are still listed under
+`allowed` in the JSON report instead of disappearing. `--paths` adds extra
+files or directories; `--root` scans another checkout.
+
+Both gates run in the `gates` CI job. A release runs the budget harness with
+`--strict` on the Linux release runner, where the timing numbers are the
+authoritative ones.
+
+## 6. Release checklist
 
 Package metadata: name `postboxd`, version in `pyproject.toml` (single source),
 licence `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`), repo

@@ -1,10 +1,12 @@
 """HTTP server for Inbox: JSON API + single-page UI (stdlib only)."""
 from __future__ import annotations
 
+import html
 import json
 import os
 import platform
 import queue
+import ssl
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -13,11 +15,19 @@ from urllib.parse import parse_qs, unquote, urlparse
 from postboxd.ratelimit import TokenBucketLimiter
 from postboxd.verification import badge_catalog
 
-from .auth import AuthError, AuthPolicy, load_keys_from_env, verify_signed_request
+from .auth import (
+    CONSOLE_COOKIE,
+    AuthError,
+    AuthPolicy,
+    ConsoleAuth,
+    load_keys_from_env,
+    parse_cookies,
+    verify_signed_request,
+)
 from .pwa import icon_png, manifest, service_worker
 from .store import InboxStore
 from .taxonomy import taxonomy
-from .ui import WEB_UI
+from .ui import LOGIN_PAGE, WEB_UI
 
 MAX_BODY = 64 * 1024
 MAX_ATTACH_BODY = 12 * 1024 * 1024  # base64 of an 8 MiB attachment plus JSON overhead
@@ -30,6 +40,43 @@ PUBLIC_GET_PATHS = frozenset(
     {"/", "/healthz", "/metrics", "/api/events", "/manifest.webmanifest", "/sw.js",
      "/icon-192.png", "/icon-512.png", "/icon-512-maskable.png"}
 )
+
+# GET paths that stay public even when console session auth is enabled.
+CONSOLE_PUBLIC_GET_PATHS = frozenset(
+    {"/healthz", "/metrics", "/manifest.webmanifest", "/sw.js",
+     "/icon-192.png", "/icon-512.png", "/icon-512-maskable.png"}
+)
+
+CSRF_META_PLACEHOLDER = '<meta name="csrf-token" content=""/>'
+
+SECURITY_HEADERS = (
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "no-referrer"),
+    (
+        "Content-Security-Policy",
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "script-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "connect-src 'self'; frame-ancestors 'none'",
+    ),
+)
+
+
+def render_shell(csrf_token: str = "") -> str:
+    """Inject the per-session CSRF meta tag into the console shell."""
+    meta = (
+        f'<meta name="csrf-token" content="{html.escape(csrf_token, quote=True)}"/>'
+        if csrf_token else ""
+    )
+    return WEB_UI.replace(CSRF_META_PLACEHOLDER, meta, 1)
+
+
+def render_login(csrf_token: str, error: str = "") -> str:
+    """Render the minimal sign-in page with a signed hidden CSRF token."""
+    return (
+        LOGIN_PAGE.replace("{{csrf}}", html.escape(csrf_token, quote=True))
+        .replace("{{error}}", html.escape(error, quote=True))
+    )
 
 
 def render_metrics(store: InboxStore, uptime_s: int | None = None) -> str:
@@ -83,7 +130,7 @@ class InboxHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, addr: tuple[str, int], store: InboxStore, limiter: TokenBucketLimiter | None = None,
-                 auth: AuthPolicy | None = None) -> None:
+                 auth: AuthPolicy | None = None, console: ConsoleAuth | None = None) -> None:
         self.store = store
         # Per-IP token bucket; generous defaults so a browser (HTML + API + SSE)
         # never notices, while floods get 429.
@@ -91,6 +138,8 @@ class InboxHTTPServer(ThreadingHTTPServer):
         # Signed-request auth turns on automatically when keys are configured
         # (INBOX_AUTH_KEYS / INBOX_AUTH_KEYS_FILE); otherwise it stays off.
         self.auth = auth if auth is not None else AuthPolicy(load_keys_from_env())
+        # Optional browser console login (INBOX_CONSOLE_PASSWORD / _FILE).
+        self.console = console if console is not None else ConsoleAuth.from_env()
         super().__init__(addr, _Handler)
 
 
@@ -98,19 +147,35 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:  # keep output clean
         pass
 
+    def _console(self) -> ConsoleAuth | None:
+        console = getattr(self.server, "console", None)
+        return console if console is not None and console.enabled else None
+
+    def end_headers(self) -> None:  # noqa: N802
+        if self._console() is not None:
+            existing = b"".join(getattr(self, "_headers_buffer", []) or []).lower()
+            for name, value in SECURITY_HEADERS:
+                if (name.lower() + ":").encode("latin-1") not in existing:
+                    self.send_header(name, value)
+        super().end_headers()
+
     def _json(self, code: int, payload: Any) -> None:
         body = json.dumps(payload).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        if self._console() is not None:
+            self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
-    def _html(self, code: int, html: str) -> None:
-        body = html.encode("utf-8")
+    def _html(self, code: int, html_text: str) -> None:
+        body = html_text.encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        if self._console() is not None:
+            self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -123,35 +188,177 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _signed_auth(self, method: str, body: bytes) -> tuple[int | None, str | None]:
+        """Check signed-request auth without writing a response.
+
+        Returns (None, None) when signed-request auth is not configured,
+        (200, pubkey) when valid and permitted, (403, None) when the role is
+        not allowed, or (401, None) when verification/role lookup failed.
+        """
+        policy = getattr(self.server, "auth", None)
+        if policy is None or not policy.enabled:
+            return None, None
+        path = urlparse(self.path).path
+        # Exemptions: the console shell, health and the installable-app assets
+        # are public; the SSE stream cannot carry an Authorization header from
+        # EventSource; provider webhooks authenticate with their own HMAC.
+        if method == "GET" and path in PUBLIC_GET_PATHS:
+            return 200, None
+        if method == "POST" and path.startswith("/api/webhooks/"):
+            return 200, None
+        try:
+            pubkey = verify_signed_request(
+                self.headers.get("Authorization", ""), method, self.path, body
+            )
+        except AuthError:
+            return 401, None
+        role = policy.role_for(pubkey)
+        if role is None:
+            return 401, None
+        if not policy.can(role, method, path):
+            return 403, None
+        return 200, pubkey
+
     def _authorize(self, method: str, body: bytes) -> bool:
         """Enforce signed-request auth when enabled. Returns True when the
         request may proceed; otherwise sends 401/403 and returns False."""
         policy = getattr(self.server, "auth", None)
         if policy is None or not policy.enabled:
             return True
-        path = urlparse(self.path).path
-        # Exemptions: the console shell, health and the installable-app assets
-        # are public; the SSE stream cannot carry an Authorization header from
-        # EventSource; provider webhooks authenticate with their own HMAC.
-        if method == "GET" and path in PUBLIC_GET_PATHS:
+        code, _ = self._signed_auth(method, body)
+        if code == 200:
             return True
-        if method == "POST" and path.startswith("/api/webhooks/"):
+        if code == 403:
+            self._json(403, {"error": "forbidden"})
+        else:
+            self._json(401, {"error": "auth required"})
+        return False
+
+    # -- console session helpers -------------------------------------------
+    def _session(self) -> dict[str, Any] | None:
+        console = self._console()
+        if console is None:
+            return None
+        token = parse_cookies(self.headers.get("Cookie", "")).get(CONSOLE_COOKIE, "")
+        if not token:
+            return None
+        return console.verify_session(token)
+
+    def _is_https_request(self) -> bool:
+        proto = self.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
+        if proto == "https":
             return True
         try:
-            pubkey = verify_signed_request(
-                self.headers.get("Authorization", ""), method, self.path, body
-            )
-        except AuthError:
-            self._json(401, {"error": "auth required"})
+            return isinstance(self.request, ssl.SSLSocket)
+        except Exception:
             return False
-        role = policy.role_for(pubkey)
-        if role is None:
-            self._json(401, {"error": "auth required"})
-            return False
-        if not policy.can(role, method, urlparse(self.path).path):
-            self._json(403, {"error": "forbidden"})
-            return False
-        return True
+
+    def _session_cookie_header(self, value: str, max_age: int) -> str:
+        parts = [
+            f"{CONSOLE_COOKIE}={value}", "Path=/", "HttpOnly", "SameSite=Strict",
+            f"Max-Age={max_age}",
+        ]
+        if self._is_https_request():
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def _wants_json(self) -> bool:
+        accept = self.headers.get("Accept", "").lower()
+        ctype = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        return "application/json" in accept or ctype == "application/json"
+
+    def _login_page(self, code: int, error: str = "") -> None:
+        console = self._console()
+        csrf = console.make_login_csrf() if console is not None else ""
+        self._html(code, render_login(csrf, error))
+
+    def _handle_login(self, raw_bytes: bytes) -> None:
+        console = self._console()
+        assert console is not None
+        ip = str(self.client_address[0])
+        wants_json = self._wants_json()
+        if console.login_locked(ip):
+            if wants_json:
+                self._json(429, {"error": "too many failed attempts; try again later"})
+            else:
+                self._login_page(429, "Too many failed attempts. Try again in a minute.")
+            return
+        ctype = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        password = ""
+        csrf = ""
+        if ctype == "application/json":
+            try:
+                body = json.loads((raw_bytes or b"{}").decode("utf-8") or "{}")
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                self._json(400, {"error": "invalid JSON body"})
+                return
+            if isinstance(body, dict):
+                password = str(body.get("password", "") or "")
+                csrf = str(body.get("csrf", "") or body.get("csrf_token", "") or "")
+        else:
+            form = parse_qs((raw_bytes or b"").decode("utf-8", "replace"), keep_blank_values=True)
+            password = (form.get("password") or [""])[0]
+            csrf = (form.get("csrf") or form.get("csrf_token") or [""])[0]
+        if not console.verify_login_csrf(csrf):
+            console.record_login_failure(ip)
+            if wants_json:
+                self._json(403, {"error": "invalid csrf token"})
+            else:
+                self._login_page(403, "Session expired. Please try again.")
+            return
+        if not console.check_password(password):
+            console.record_login_failure(ip)
+            if wants_json:
+                self._json(401, {"error": "invalid credentials"})
+            else:
+                self._login_page(401, "Incorrect password.")
+            return
+        console.reset_login_failures(ip)
+        token, csrf_token, max_age = console.make_session()
+        cookie = self._session_cookie_header(token, max_age)
+        if wants_json:
+            body = json.dumps({"ok": True, "csrf_token": csrf_token}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Set-Cookie", cookie)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_response(303)
+        self.send_header("Location", "/")
+        self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def _handle_logout(self) -> None:
+        console = self._console()
+        assert console is not None
+        session = self._session()
+        if session is not None:
+            if not console.verify_csrf(session, self.headers.get("X-CSRF-Token", "")):
+                self._json(403, {"error": "csrf required"})
+                return
+            console.revoke(session)
+        clear_cookie = self._session_cookie_header("", 0)
+        if self._wants_json():
+            body = json.dumps({"ok": True}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Set-Cookie", clear_cookie)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_response(303)
+        self.send_header("Location", "/")
+        self.send_header("Set-Cookie", clear_cookie)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
 
     def do_GET(self) -> None:  # noqa: N802
         store: InboxStore = self.server.store  # type: ignore[attr-defined]
@@ -159,10 +366,41 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(429, {"error": "rate limited"})
             return
         path = urlparse(self.path).path
-        auth = getattr(self.server, "auth", None)
-        if auth is not None and auth.enabled and path not in PUBLIC_GET_PATHS:
-            if not self._authorize("GET", b""):
+        console = self._console()
+        if console is not None:
+            if path == "/login":
+                self._login_page(200)
                 return
+            if path == "/":
+                session = self._session()
+                if session is None:
+                    self._login_page(401)
+                    return
+                self._html(200, render_shell(console.csrf_for(session)))
+                return
+            if path == "/api/events":
+                # EventSource sends the session cookie; signed headers cannot be
+                # attached by the browser, so a valid console session is required.
+                if self._session() is None:
+                    self._json(401, {"error": "auth required"})
+                    return
+            elif path not in CONSOLE_PUBLIC_GET_PATHS:
+                if self._session() is None:
+                    code, _ = self._signed_auth("GET", b"")
+                    if code != 200:
+                        if path.startswith("/api/"):
+                            if code == 403:
+                                self._json(403, {"error": "forbidden"})
+                            else:
+                                self._json(401, {"error": "auth required"})
+                        else:
+                            self._login_page(401)
+                        return
+        else:
+            auth = getattr(self.server, "auth", None)
+            if auth is not None and auth.enabled and path not in PUBLIC_GET_PATHS:
+                if not self._authorize("GET", b""):
+                    return
         if path == "/":
             self._html(200, WEB_UI)
             return
@@ -308,8 +546,32 @@ class _Handler(BaseHTTPRequestHandler):
         # Read the exact body bytes up front so the signed payload hash can be
         # verified before any routing or JSON parsing.
         raw_bytes = self.rfile.read(length) if length else b""
-        if not self._authorize("POST", raw_bytes):
-            return
+        console = self._console()
+        if console is not None:
+            if path == "/login":
+                self._handle_login(raw_bytes)
+                return
+            if path == "/logout":
+                self._handle_logout()
+                return
+            # Provider webhooks authenticate with their own HMAC and stay exempt.
+            if not path.startswith("/api/webhooks/"):
+                session = self._session()
+                if session is not None:
+                    if not console.verify_csrf(session, self.headers.get("X-CSRF-Token", "")):
+                        self._json(403, {"error": "csrf required"})
+                        return
+                else:
+                    code, _ = self._signed_auth("POST", raw_bytes)
+                    if code != 200:
+                        if code == 403:
+                            self._json(403, {"error": "forbidden"})
+                        else:
+                            self._json(401, {"error": "auth required"})
+                        return
+        else:
+            if not self._authorize("POST", raw_bytes):
+                return
         if path == "/api/webhooks/fiat":
             # Provider webhook: the signature is computed over the raw body, so this
             # branch runs before the generic JSON parsing below.

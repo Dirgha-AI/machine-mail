@@ -64,8 +64,9 @@ def _thread(
     }
 
 
-#: Deterministic fixture. INBOX view order (by timestamp) is th-001, th-002,
-#: th-003 -> UIDs 1, 2, 3; the Sent view holds th-004 -> UID 1.
+#: Deterministic fixture. INBOX view order (by durable UID, assigned
+#: chronologically here) is th-001, th-002, th-003 -> UIDs 1, 2, 3; the Sent
+#: view holds th-004 -> UID 4 (UIDs are account-wide, not per-mailbox).
 FIXTURE = [
     _thread(
         "th-001",
@@ -265,16 +266,20 @@ class TestSearchCriteria(_GatewayCase):
 
     def test_seen_unseen_and_starred_flag_semantics(self) -> None:
         raw = self._raw()
-        # Documented rule: every message is reported \Seen, so SEEN = all,
-        # UNSEEN = none, unless negated.
-        self.assertEqual(self._search(raw, b"s1", b"SEEN"), ["1", "2", "3"])
-        self.assertEqual(self._search(raw, b"s2", b"UNSEEN"), [])
-        self.assertEqual(self._search(raw, b"s3", b"NOT UNSEEN"), ["1", "2", "3"])
-        self.assertEqual(self._search(raw, b"s4", b"NOT SEEN"), [])
-        self.assertEqual(self._uid_search(raw, b"s5", b"NOT SEEN"), [])
+        # Documented rule: delivered mail arrives UNSEEN (no per-message \Seen
+        # flag yet), so SEEN matches nothing until a read fetch or STORE sets it.
+        self.assertEqual(self._search(raw, b"s1", b"SEEN"), [])
+        self.assertEqual(self._search(raw, b"s2", b"UNSEEN"), ["1", "2", "3"])
+        self.assertEqual(self._search(raw, b"s3", b"NOT UNSEEN"), [])
+        self.assertEqual(self._search(raw, b"s4", b"NOT SEEN"), ["1", "2", "3"])
+        self.assertEqual(self._uid_search(raw, b"s5", b"NOT SEEN"), ["1", "2", "3"])
         self.assertEqual(self._search(raw, b"s6", b"FLAGGED"), ["3"])
         self.assertEqual(self._search(raw, b"s7", b"UNFLAGGED"), ["1", "2"])
         self.assertEqual(self._search(raw, b"s8", b"NOT FLAGGED"), ["1", "2"])
+        # ANSWERED/DELETED/DRAFT follow the same per-message flag model.
+        self.assertEqual(self._search(raw, b"s9", b"ANSWERED"), [])
+        self.assertEqual(self._search(raw, b"s10", b"UNDELETED"), ["1", "2", "3"])
+        self.assertEqual(self._search(raw, b"s11", b"DRAFT"), [])
 
     def test_not_or_and_parenthesised_groups(self) -> None:
         raw = self._raw()
@@ -353,7 +358,8 @@ class TestSearchCriteria(_GatewayCase):
         raw.send(b"m1 SELECT Sent\r\n")
         self.assertTrue(any(b"1 EXISTS" in line for line in raw.until(b"m1")))
         self.assertEqual(self._search(raw, b"s1", b"ALL"), ["1"])
-        self.assertEqual(self._uid_search(raw, b"s2", b'SUBJECT "Invoice"'), ["1"])
+        # UID SEARCH reports the durable UID (4), not the sequence number (1).
+        self.assertEqual(self._uid_search(raw, b"s2", b'SUBJECT "Invoice"'), ["4"])
         self.assertEqual(self._uid_search(raw, b"s3", b'FROM "cnc-01"'), [])
         raw.send(b"m2 SELECT INBOX\r\n")
         raw.until(b"m2")
@@ -371,7 +377,7 @@ class TestSearchCriteria(_GatewayCase):
         typ, data = m.search(None, "SUBJECT", '"Invoice"')
         self.assertEqual(typ, "OK")
         self.assertEqual(data[0].split(), [b"2"])
-        typ, data = m.search(None, "NOT", "UNSEEN")
+        typ, data = m.search(None, "UNSEEN")
         self.assertEqual(data[0].split(), [b"1", b"2", b"3"])
 
 

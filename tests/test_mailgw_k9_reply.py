@@ -333,7 +333,7 @@ class TestK9PerMessageImapView(_K9ReplyCase):
         raw.send(b"s1 SELECT Sent\r\n")
         sent_lines = raw.until(b"s1")
         self.assertTrue(any(b"1 EXISTS" in line for line in sent_lines), sent_lines)
-        self.assertTrue(any(b"[UIDNEXT 2]" in line for line in sent_lines), sent_lines)
+        self.assertTrue(any(b"[UIDNEXT 9]" in line for line in sent_lines), sent_lines)
         raw.send(b"f1 UID FETCH 1:* (UID ENVELOPE BODY.PEEK[])\r\n")
         records, tag_line = raw.fetch_until(b"f1")
         self.assertTrue(tag_line.startswith(b"f1 OK"))

@@ -13,12 +13,37 @@ where the event is a NIP-01 dict (kind 27235) whose tags bind the request:
 The event id is recomputed (NIP-01 canonical serialization) and the BIP-340
 Schnorr signature over it is verified against the event pubkey. Replayed
 event ids are rejected via a seen-id cache with expiry.
+
+Console session authentication (optional)
+-----------------------------------------
+The browser console is normally open (signed-request auth only gates the API
+when INBOX_AUTH_KEYS / INBOX_AUTH_KEYS_FILE is configured). To require a
+password login for the HTML shell and the API, set:
+
+    INBOX_CONSOLE_PASSWORD       console password (inline; takes precedence)
+    INBOX_CONSOLE_PASSWORD_FILE  path to a file whose contents are the password
+    INBOX_CONSOLE_TTL_HOURS      session lifetime in hours (default 12)
+
+When neither password variable is set, the console behaves exactly as before.
+When enabled, `GET /` without a valid session returns a minimal login page
+(401), `POST /login` verifies the password and a hidden signed CSRF token,
+and sets the cookie `mm_session=<payload>.<sig>`
+(HttpOnly; SameSite=Strict; Path=/; Max-Age=TTL; Secure behind TLS or
+X-Forwarded-Proto: https). The signing key is
+HMAC-SHA256(password, "machine-mail-console-session-v1"), so sessions survive
+a restart; rotating the password invalidates every session. Mutating requests
+authenticated by the session cookie must send `X-CSRF-Token`, which is
+HMAC-SHA256(signing_key, "csrf:<session jti>"). Signed-request clients stay
+exempt from CSRF. Failed logins are rate-limited per IP (10 per minute).
 """
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import json
 import os
+import secrets
 import threading
 import time
 from typing import Any
@@ -267,6 +292,247 @@ class AuthPolicy:
                 return path not in APPROVER_POST_DENY
             return False
         return False
+
+
+# ---------------------------------------------------------------------------
+# Optional console session auth (password login + CSRF)
+# ---------------------------------------------------------------------------
+
+CONSOLE_COOKIE = "mm_session"
+DEFAULT_CONSOLE_TTL_HOURS = 12.0
+CONSOLE_LOGIN_MAX_FAILS = 10
+CONSOLE_LOGIN_WINDOW = 60.0  # seconds
+CONSOLE_LOGIN_CSRF_TTL = 600  # seconds a rendered login form stays valid
+_SESSION_KEY_CONTEXT = b"machine-mail-console-session-v1"
+
+
+def _b64url_encode(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _b64url_decode(text: str) -> bytes:
+    padded = text + "=" * (-len(text) % 4)
+    return base64.urlsafe_b64decode(padded.encode("ascii"))
+
+
+def parse_cookies(header: str) -> dict[str, str]:
+    """Parse a Cookie request header into a name -> value map (first wins)."""
+    out: dict[str, str] = {}
+    for part in (header or "").split(";"):
+        if "=" not in part:
+            continue
+        name, value = part.split("=", 1)
+        name = name.strip()
+        if name and name not in out:
+            out[name] = value.strip()
+    return out
+
+
+class ConsoleAuth:
+    """Password-based browser console session auth.
+
+    Active only when a non-empty password is configured. State (failed-login
+    counters and logout revocations) is per-process and thread-safe.
+    """
+
+    def __init__(
+        self,
+        password: str = "",
+        ttl_hours: float = DEFAULT_CONSOLE_TTL_HOURS,
+        max_fails: int = CONSOLE_LOGIN_MAX_FAILS,
+        fail_window: float = CONSOLE_LOGIN_WINDOW,
+    ) -> None:
+        self._password = password or ""
+        self._password_digest = (
+            hashlib.sha256(self._password.encode("utf-8")).digest() if self._password else b""
+        )
+        self.ttl_seconds = max(1, int(round(float(ttl_hours) * 3600)))
+        self.max_fails = int(max_fails)
+        self.fail_window = float(fail_window)
+        self._key = (
+            hmac.new(self._password.encode("utf-8"), _SESSION_KEY_CONTEXT, hashlib.sha256).digest()
+            if self._password
+            else b""
+        )
+        self._lock = threading.Lock()
+        self._fails: dict[str, list[float]] = {}
+        self._revoked: dict[str, float] = {}
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self._password)
+
+    @classmethod
+    def from_env(cls) -> "ConsoleAuth":
+        """Build from INBOX_CONSOLE_PASSWORD / INBOX_CONSOLE_PASSWORD_FILE and
+        INBOX_CONSOLE_TTL_HOURS. Returns a disabled instance when unset."""
+        password = os.environ.get("INBOX_CONSOLE_PASSWORD", "").strip()
+        if not password:
+            path = os.environ.get("INBOX_CONSOLE_PASSWORD_FILE", "").strip()
+            if path:
+                with open(path, "r", encoding="utf-8") as f:
+                    password = f.read().strip()
+        ttl = DEFAULT_CONSOLE_TTL_HOURS
+        raw_ttl = os.environ.get("INBOX_CONSOLE_TTL_HOURS", "").strip()
+        if raw_ttl:
+            try:
+                parsed = float(raw_ttl)
+            except ValueError:
+                parsed = DEFAULT_CONSOLE_TTL_HOURS
+            if parsed > 0:
+                ttl = parsed
+        return cls(password, ttl_hours=ttl)
+
+    # -- password -----------------------------------------------------------
+    def check_password(self, candidate: str) -> bool:
+        """Constant-time password check (compares fixed-size digests)."""
+        if not self.enabled:
+            return False
+        digest = hashlib.sha256((candidate or "").encode("utf-8")).digest()
+        return hmac.compare_digest(digest, self._password_digest)
+
+    # -- session tokens -----------------------------------------------------
+    def _sign(self, purpose: bytes, payload_b64: str) -> str:
+        mac = hmac.new(self._key, purpose + payload_b64.encode("ascii"), hashlib.sha256).digest()
+        return _b64url_encode(mac)
+
+    def make_session(self, now: float | None = None) -> tuple[str, str, int]:
+        """Create a signed session cookie value.
+
+        Returns (cookie_value, csrf_token, max_age_seconds).
+        """
+        if not self.enabled:
+            raise ValueError("console auth is disabled")
+        ts = time.time() if now is None else now
+        payload = {
+            "role": "admin",
+            "iat": int(ts),
+            "exp": int(ts) + self.ttl_seconds,
+            "jti": secrets.token_hex(16),
+        }
+        raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        b64 = _b64url_encode(raw)
+        token = b64 + "." + self._sign(b"session:", b64)
+        return token, self.csrf_for(payload), self.ttl_seconds
+
+    def verify_session(self, token: str, now: float | None = None) -> dict[str, Any] | None:
+        """Validate a session cookie value; return its payload or None."""
+        if not self.enabled or not isinstance(token, str) or "." not in token:
+            return None
+        b64, sig = token.split(".", 1)
+        if not b64 or not sig:
+            return None
+        if not hmac.compare_digest(self._sign(b"session:", b64), sig):
+            return None
+        try:
+            payload = json.loads(_b64url_decode(b64).decode("utf-8"))
+        except Exception:
+            return None
+        if not isinstance(payload, dict) or payload.get("role") != "admin":
+            return None
+        exp = payload.get("exp")
+        jti = payload.get("jti")
+        if not isinstance(exp, int) or isinstance(exp, bool):
+            return None
+        if not isinstance(jti, str) or not jti:
+            return None
+        ts = time.time() if now is None else now
+        if exp <= ts:
+            return None
+        with self._lock:
+            for old in [k for k, v in self._revoked.items() if v <= ts]:
+                del self._revoked[old]
+            if jti in self._revoked:
+                return None
+        return payload
+
+    def revoke(self, payload: dict[str, Any]) -> None:
+        """Invalidate a session server-side until its natural expiry."""
+        jti = payload.get("jti") if isinstance(payload, dict) else None
+        exp = payload.get("exp") if isinstance(payload, dict) else None
+        if not isinstance(jti, str) or not jti or not isinstance(exp, int):
+            return
+        with self._lock:
+            self._revoked[jti] = float(exp)
+
+    # -- CSRF ---------------------------------------------------------------
+    def csrf_for(self, payload: dict[str, Any]) -> str:
+        """Per-session CSRF token: HMAC(signing_key, "csrf:" + session jti)."""
+        jti = str(payload.get("jti", "")) if isinstance(payload, dict) else ""
+        if not self.enabled or not jti:
+            return ""
+        return hmac.new(self._key, b"csrf:" + jti.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    def verify_csrf(self, payload: dict[str, Any] | None, token: str) -> bool:
+        if not self.enabled or not payload:
+            return False
+        expected = self.csrf_for(payload)
+        return bool(expected) and isinstance(token, str) and hmac.compare_digest(
+            expected, token.strip()
+        )
+
+    def make_login_csrf(self, now: float | None = None) -> str:
+        """Signed, expiring hidden token for the login form."""
+        if not self.enabled:
+            return ""
+        ts = time.time() if now is None else now
+        payload = {"exp": int(ts) + CONSOLE_LOGIN_CSRF_TTL, "nonce": secrets.token_hex(8)}
+        b64 = _b64url_encode(
+            json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        )
+        return b64 + "." + self._sign(b"login:", b64)
+
+    def verify_login_csrf(self, token: str, now: float | None = None) -> bool:
+        if not self.enabled or not isinstance(token, str):
+            return False
+        token = token.strip()
+        if "." not in token:
+            return False
+        b64, sig = token.split(".", 1)
+        if not b64 or not sig:
+            return False
+        if not hmac.compare_digest(self._sign(b"login:", b64), sig):
+            return False
+        try:
+            payload = json.loads(_b64url_decode(b64).decode("utf-8"))
+        except Exception:
+            return False
+        if not isinstance(payload, dict) or not payload.get("nonce"):
+            return False
+        exp = payload.get("exp")
+        if not isinstance(exp, int) or isinstance(exp, bool):
+            return False
+        ts = time.time() if now is None else now
+        return exp > ts
+
+    # -- failed-login rate limit (per IP, sliding window) -------------------
+    def _recent_failures_locked(self, ip: str, ts: float) -> list[float]:
+        arr = [t for t in self._fails.get(ip, []) if t > ts - self.fail_window]
+        if arr:
+            self._fails[ip] = arr
+        else:
+            self._fails.pop(ip, None)
+        return arr
+
+    def login_locked(self, ip: str, now: float | None = None) -> bool:
+        if not self.enabled:
+            return False
+        ts = time.time() if now is None else now
+        with self._lock:
+            return len(self._recent_failures_locked(ip, ts)) >= self.max_fails
+
+    def record_login_failure(self, ip: str, now: float | None = None) -> None:
+        if not self.enabled:
+            return
+        ts = time.time() if now is None else now
+        with self._lock:
+            arr = self._recent_failures_locked(ip, ts)
+            arr.append(ts)
+            self._fails[ip] = arr
+
+    def reset_login_failures(self, ip: str) -> None:
+        with self._lock:
+            self._fails.pop(ip, None)
 
 
 # ---------------------------------------------------------------------------

@@ -189,7 +189,9 @@ class TestK9SentMailbox(_SentCase):
         line = b" ".join(status)
         self.assertIn(b'"Sent"', line)
         self.assertIn(b"MESSAGES 0", line)
-        self.assertIn(b"UIDNEXT 1", line)
+        # UIDNEXT is the durable account-wide counter (6 demo + 1 local = 7
+        # assigned, so the next one is 8); an empty view does not reset it.
+        self.assertIn(b"UIDNEXT 8", line)
         self.assertIn(b"UNSEEN 0", line)
 
         self.assertEqual(len(_imap_list(self.store, "INBOX")), 7)
@@ -215,17 +217,19 @@ class TestK9SentMailbox(_SentCase):
         raw.send(b's1 SELECT "Sent"\r\n')
         sent_lines = raw.until(b"s1")
         self.assertTrue(any(b"1 EXISTS" in line for line in sent_lines))
-        self.assertTrue(any(b"[UIDNEXT 2]" in line for line in sent_lines))
+        self.assertTrue(any(b"[UIDNEXT 8]" in line for line in sent_lines))
         self.assertTrue(sent_lines[-1].startswith(b"s1 OK"))
 
         raw.send(b"s2 UID SEARCH ALL\r\n")
         search = raw.until(b"s2")
-        self.assertIn(b"* SEARCH 1\r\n", search)
+        # The appended copy took the next durable UID (7); UIDs are never
+        # positional in this gateway.
+        self.assertIn(b"* SEARCH 7\r\n", search)
 
         raw.send(b"s3 UID FETCH 1:* (UID FLAGS ENVELOPE BODY.PEEK[])\r\n")
         fetched = raw.until(b"s3")
         joined = self._joined(fetched)
-        self.assertIn(b"UID 1", joined)
+        self.assertIn(b"UID 7", joined)
         self.assertIn(b"ENVELOPE (", joined)
         self.assertIn(b'"Sent from phone"', joined)
         # The literal body follows the line that announces "{n}" bytes and
@@ -244,8 +248,8 @@ class TestK9SentMailbox(_SentCase):
         raw.send(b's4 STATUS "Sent" (MESSAGES UIDNEXT UIDVALIDITY UNSEEN)\r\n')
         status = b" ".join(raw.until(b"s4"))
         self.assertIn(b"MESSAGES 1", status)
-        self.assertIn(b"UIDNEXT 2", status)
-        self.assertIn(b"UIDVALIDITY 2", status)
+        self.assertIn(b"UIDNEXT 8", status)
+        self.assertIn(b"UIDVALIDITY 3", status)
         self.assertIn(b"UNSEEN 1", status)
 
         # INBOX is unchanged and does not expose the sent copy.
@@ -295,17 +299,17 @@ class TestK9SentMailbox(_SentCase):
 
     def test_unknown_mailbox_select_returns_no(self) -> None:
         raw = self._raw()
-        raw.send(b'u1 SELECT "Archive"\r\n')
+        raw.send(b'u1 SELECT "Junk"\r\n')
         lines = raw.until(b"u1")
         self.assertTrue(lines[-1].startswith(b"u1 NO"), lines)
         self.assertIn(b"[NONEXISTENT]", lines[-1])
 
-        raw.send(b"u2 EXAMINE Archive\r\n")
+        raw.send(b"u2 EXAMINE Spam\r\n")
         lines = raw.until(b"u2")
         self.assertTrue(lines[-1].startswith(b"u2 NO"), lines)
         self.assertIn(b"[NONEXISTENT]", lines[-1])
 
-        raw.send(b"u3 STATUS Archive (MESSAGES)\r\n")
+        raw.send(b"u3 STATUS Junk (MESSAGES)\r\n")
         lines = raw.until(b"u3")
         self.assertTrue(lines[-1].startswith(b"u3 NO"), lines)
         self.assertIn(b"[NONEXISTENT]", lines[-1])
@@ -315,6 +319,12 @@ class TestK9SentMailbox(_SentCase):
         lines = raw.until(b"u4")
         self.assertTrue(any(b"6 EXISTS" in line for line in lines))
         self.assertTrue(lines[-1].startswith(b"u4 OK"))
+
+        # Archive IS advertised now (RFC 6154 \Archive) and case-insensitive.
+        raw.send(b'u5 SELECT "archive"\r\n')
+        lines = raw.until(b"u5")
+        self.assertTrue(any(b"0 EXISTS" in line for line in lines), lines)
+        self.assertTrue(lines[-1].startswith(b"u5 OK"))
 
     def test_select_case_and_quotes_and_close_resets_view(self) -> None:
         raw = self._raw()
@@ -331,7 +341,7 @@ class TestK9SentMailbox(_SentCase):
         self.assertTrue(lines[-1].startswith(b"c2 OK"))
 
         raw.send(b"c3 UID SEARCH ALL\r\n")
-        self.assertIn(b"* SEARCH 1\r\n", raw.until(b"c3"))
+        self.assertIn(b"* SEARCH 7\r\n", raw.until(b"c3"))
 
         raw.send(b"c4 CLOSE\r\n")
         self.assertTrue(raw.until(b"c4")[-1].startswith(b"c4 OK"))
@@ -351,7 +361,7 @@ class TestK9SentMailbox(_SentCase):
 
         raw.send(b"f1 SELECT Sent\r\n")
         raw.until(b"f1")
-        raw.send(b"f2 UID STORE 1 +FLAGS (\\Flagged)\r\n")
+        raw.send(b"f2 UID STORE 7 +FLAGS (\\Flagged)\r\n")
         self.assertTrue(raw.until(b"f2")[-1].startswith(b"f2 OK"))
         sent_thread = next(t for t in self.store.threads if t.get("folder") == "sent")
         self.assertTrue(sent_thread.get("starred"))
@@ -359,7 +369,7 @@ class TestK9SentMailbox(_SentCase):
         inbox_starred = [t for t in self.store.threads if t.get("starred") and t.get("folder", "inbox") != "sent"]
         self.assertEqual(inbox_starred, [])
 
-        raw.send(b"f3 UID FETCH 1 (FLAGS ENVELOPE)\r\n")
+        raw.send(b"f3 UID FETCH 7 (FLAGS ENVELOPE)\r\n")
         fetched = self._joined(raw.until(b"f3"))
         self.assertIn(b"\\Flagged", fetched)
         self.assertIn(b'"Sent to star"', fetched)

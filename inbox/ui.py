@@ -17,6 +17,7 @@ WEB_UI = r"""<!doctype html>
 <title>Machine Mail — Inbox</title>
 <link rel="manifest" href="/manifest.webmanifest"/>
 <meta name="theme-color" content="#0b0b0d"/>
+<meta name="csrf-token" content=""/>
 <meta name="application-name" content="Machine Mail"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-title" content="Machine Mail"/>
@@ -118,6 +119,7 @@ html[data-theme="light"] .brand .mark{box-shadow:var(--shadow-sm)}
 .themebtn .ico-moon{display:none}
 html[data-theme="light"] .themebtn .ico-sun{display:none}
 html[data-theme="light"] .themebtn .ico-moon{display:block}
+.themebtn.signoutbtn{width:auto;padding:0 10px;font:inherit;font-size:12px;font-weight:600}
 .me{width:28px;height:28px;border-radius:50%;background:linear-gradient(180deg,var(--mark-a),var(--mark-b));border:1px solid var(--border-strong);display:flex;align-items:center;justify-content:center;font-weight:650;font-size:10.5px;color:var(--text-2);margin-left:2px;letter-spacing:.02em;user-select:none}
 
 /* ---------- layout ---------- */
@@ -423,6 +425,7 @@ footer{display:none}
     <span class="chip" title="Quarantined senders"><svg width="13" height="13" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M120,136V96a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm8,48a12,12,0,1,0-12-12A12,12,0,0,0,128,184ZM224,56v56c0,52.72-25.52,84.67-46.93,102.19-23.06,18.86-46,25.27-47,25.53a8,8,0,0,1-4.2,0c-1-.26-23.91-6.67-47-25.53C57.52,196.67,32,164.72,32,112V56A16,16,0,0,1,48,40H208A16,16,0,0,1,224,56Zm-16,0L48,56l0,56c0,37.3,13.82,67.51,41.07,89.81A128.25,128.25,0,0,0,128,223.62a129.3,129.3,0,0,0,39.41-22.2C194.34,179.16,208,149.07,208,112Z"/></svg><span>Quarantined</span><b id="c-quar">0</b></span>
     <span class="chip" title="Sats slashed from forfeited bonds"><svg width="13" height="13" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M215.79,118.17a8,8,0,0,0-5-5.66L153.18,90.9l14.66-73.33a8,8,0,0,0-13.69-7l-112,120a8,8,0,0,0,3,13l57.63,21.61L88.16,238.43a8,8,0,0,0,13.69,7l112-120A8,8,0,0,0,215.79,118.17ZM109.37,214l10.47-52.38a8,8,0,0,0-5-9.06L62,132.71l84.62-90.66L136.16,94.43a8,8,0,0,0,5,9.06l52.8,19.8Z"/></svg><span>Sats slashed</span><b id="c-slash">0</b></span>
     <button class="themebtn" id="themebtn" title="Toggle light / dark" aria-label="Toggle theme"><svg class="ico-sun" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z"/></svg><svg class="ico-moon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.34A88,88,0,0,1,65.66,67.11a89,89,0,0,1,31.4-26A106,106,0,0,0,96,56,104.11,104.11,0,0,0,200,160a106,106,0,0,0,14.92-1.06A89,89,0,0,1,188.9,190.34Z"/></svg></button>
+    <button class="themebtn signoutbtn" id="signoutbtn" type="button" title="Sign out" aria-label="Sign out" style="display:none">Sign out</button>
     <div class="me" title="laptop@dirgha.mail">OP</div>
   </div>
 </div>
@@ -474,6 +477,20 @@ footer{display:none}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script>
 let STATE=null, SEL=null, FOLDER='inbox', QUERY='', REPLY_THREAD=null, PENDING_ATTS=[], SELECTED=new Set();
+const CSRF_META=document.querySelector('meta[name="csrf-token"]');
+const CSRF=CSRF_META?(CSRF_META.getAttribute('content')||''):'';
+const __mmFetch=window.fetch.bind(window);
+window.fetch=function(input,init){
+  init=init?Object.assign({},init):{};
+  const src=(input&&typeof input==='object')?input:null;
+  const m=String(init.method||(src&&src.method)||'GET').toUpperCase();
+  if(CSRF&&m!=='GET'&&m!=='HEAD'&&m!=='OPTIONS'){
+    const h=new Headers(init.headers||(src&&src.headers)||{});
+    if(!h.has('X-CSRF-Token'))h.set('X-CSRF-Token',CSRF);
+    init.headers=h;
+  }
+  return __mmFetch(input,init);
+};
 (function(){try{const t=localStorage.getItem('inbox-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}})();
 const el=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -630,6 +647,7 @@ el('btn-compose').onclick=()=>{el('c-to').value='';el('c-subj').value='';el('c-b
 el('c-send').onclick=async()=>{const btn=el('c-send');if(btn.disabled)return;btn.disabled=true;try{const replyTo=REPLY_THREAD;const atts=PENDING_ATTS.map(a=>a.hash);const r=await fetch('/api/compose',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:'laptop@dirgha.mail',to:el('c-to').value,subject:el('c-subj').value,body:el('c-body').value,reply_to_thread:replyTo,attachments:atts})});const j=await r.json();if(!r.ok){toast('Compose · '+(j.error||'error'));return}el('c-to').value='';el('c-subj').value='';el('c-body').value='';closeCompose();if(replyTo){await load();toast('Reply sent');return}const t=j.thread||{};const tid=t.id;FOLDER=t.folder||'sent';syncNav();await load();undoToast(FOLDER==='inbox'?'Delivered to Inbox':'Message sent',tid)}catch(e){toast('Compose · network error')}finally{btn.disabled=false}};
 function undoToast(msg,tid){const t=el('toast');t.innerHTML=esc(msg)+' <button id="undo-btn">Undo</button>';t.style.display='block';clearTimeout(window.__tt);window.__tt=setTimeout(()=>t.style.display='none',6000);el('undo-btn').onclick=async()=>{t.style.display='none';await fetch('/api/trash',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:tid,deleted:true})});FOLDER='inbox';syncNav();await load();toast('Send undone')}}
 el('themebtn').onclick=()=>{const cur=document.documentElement.dataset.theme==='light'?'':'light';document.documentElement.dataset.theme=cur;try{localStorage.setItem('inbox-theme',cur)}catch(e){}};
+(function(){const b=el('signoutbtn');if(!b||!CSRF)return;b.style.display='inline-flex';b.onclick=async()=>{try{await fetch('/logout',{method:'POST'})}catch(e){}location.href='/'};})();
 el('pol-save').onclick=async()=>{const r=await fetch('/api/price',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recipient:'laptop@dirgha.mail',base_price_sats:parseInt(el('pol-price').value||'0',10),auction:el('pol-auction').checked,slots:parseInt(el('pol-slots').value||'1',10)})});const j=await r.json();toast(r.ok?'Policy saved':'Policy error');await load()};
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&el('compose-ov').classList.contains('open'))closeCompose()});
 document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();el('q').focus();el('q').select();return}if(e.target&&(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'||e.target.tagName==='SELECT'))return;if(e.key==='/'){e.preventDefault();el('q').focus()}else if(e.key==='c'){openCompose()}else if(e.key==='j')move(1);else if(e.key==='k')move(-1);else if(e.key==='a'&&SEL){const b=el('b-approve');if(b&&!b.disabled)act(SEL,'approve')}else if(e.key==='r'&&SEL){const b=el('b-reject');if(b)act(SEL,'reject')}else if(e.key==='s'&&SEL){const b=el('b-slash');if(b&&!b.disabled)act(SEL,'slash')}else if(e.key==='e'&&SEL){fetch('/api/trash',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:SEL,deleted:true})}).then(()=>{SEL=null;load()})}});
@@ -639,6 +657,51 @@ if(!location.search.includes('noevents')){try{const es=new EventSource('/api/eve
 load().then(()=>{try{const p=new URLSearchParams(location.search);const f=p.get('folder');const th=p.get('thread');if(f){FOLDER=f;syncNav();renderChrome();renderList();const ts=visibleThreads();if(!th&&ts.length&&!isNarrow())openThread(ts[0].id)}if(th)openThread(th)}catch(e){}});
 if('serviceWorker' in navigator && location.protocol!=='file:'){navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(()=>{})}
 </script>
+</body>
+</html>
+"""
+
+LOGIN_PAGE = r"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Machine Mail — Sign in</title>
+<style>
+:root{--bg:#0b0b0d;--surface:#141416;--surface-2:#19191c;--border:rgba(255,255,255,.09);--border-strong:rgba(255,255,255,.16);--text:#f5f5f7;--text-2:#c4c4cc;--text-3:#9c9ca6;--primary-bg:#f5f5f7;--primary-fg:#0b0b0d;--primary-hover:#ffffff;--ring:0 0 0 3px rgba(255,255,255,.10);--font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable","Segoe UI",Inter,system-ui,sans-serif;color-scheme:dark}
+@media (prefers-color-scheme: light){:root{--bg:#f7f7f8;--surface:#ffffff;--surface-2:#f4f4f6;--border:rgba(0,0,0,.09);--border-strong:rgba(0,0,0,.17);--text:#1d1d1f;--text-2:#424248;--text-3:#66666e;--primary-bg:#1d1d1f;--primary-fg:#f7f7f8;--primary-hover:#2f2f34;--ring:0 0 0 3px rgba(0,0,0,.10);color-scheme:light}}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);display:flex;align-items:center;justify-content:center;padding:24px;-webkit-font-smoothing:antialiased}
+.card{width:100%;max-width:360px;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:28px;box-shadow:0 28px 70px rgba(0,0,0,.35)}
+.brand{display:flex;align-items:center;gap:9px;font-weight:650;letter-spacing:-.01em;margin-bottom:6px}
+.mark{width:24px;height:24px;border-radius:7px;background:linear-gradient(180deg,#2c2c33,#18181c);border:1px solid var(--border-strong);display:inline-flex;align-items:center;justify-content:center;color:#e4e4ea;font-size:12px}
+h1{font-size:17px;line-height:1.3;margin:14px 0 4px;font-weight:650;letter-spacing:-.01em}
+.sub{margin:0 0 20px;color:var(--text-3);font-size:13px}
+label{display:block;font-size:12px;font-weight:600;color:var(--text-2);margin-bottom:6px}
+input[type="password"]{width:100%;height:38px;padding:0 12px;border-radius:10px;border:1px solid var(--border-strong);background:var(--surface-2);color:var(--text);font:inherit;font-size:14px;outline:none}
+input[type="password"]:focus{box-shadow:var(--ring);border-color:var(--border-strong)}
+button{width:100%;height:38px;margin-top:14px;border:0;border-radius:10px;background:var(--primary-bg);color:var(--primary-fg);font:inherit;font-size:13.5px;font-weight:650;cursor:pointer}
+button:hover{background:var(--primary-hover)}
+button:focus-visible{outline:none;box-shadow:var(--ring)}
+.err{min-height:0;margin:12px 0 0;color:var(--text-2);font-size:12.5px;line-height:1.4}
+.err:empty{display:none}
+@media (prefers-color-scheme: light){.mark{background:linear-gradient(180deg,#ffffff,#e6e6eb);color:#34343a}}
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="brand"><span class="mark" aria-hidden="true">M</span><span>Machine Mail</span></div>
+  <h1>Sign in</h1>
+  <p class="sub">Enter the console password to continue.</p>
+  <form method="post" action="/login" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{csrf}}"/>
+    <label for="password">Console password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" autofocus required/>
+    <button type="submit">Sign in</button>
+    <p class="err" role="alert">{{error}}</p>
+  </form>
+</main>
 </body>
 </html>
 """

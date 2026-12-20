@@ -38,7 +38,9 @@ from dataclasses import dataclass
 from email.utils import formatdate, getaddresses, parseaddr
 from typing import Any, Callable, Protocol
 
+from .demo import QUARANTINED
 from .store import InboxStore
+from .triage import triage_message
 
 MAX_MESSAGE_BYTES = 10 * 1024 * 1024
 MAX_LITERAL_BYTES = 8 * 1024 * 1024
@@ -50,7 +52,8 @@ IDLE_POLL_SECONDS = 0.4
 IDLE_MAX_SECONDS = 30 * 60
 
 #: Bump when the UID allocation layout changes so clients (K-9) invalidate caches.
-IMAP_UIDVALIDITY = 2
+#: 3 = durable per-message UIDs stored on the message (was: positional UIDs).
+IMAP_UIDVALIDITY = 3
 
 
 class Authenticator(Protocol):
@@ -304,45 +307,147 @@ _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
 
 
 def _canonical_mailbox(name: str | None) -> str | None:
-    """Map a client-supplied mailbox name to ``INBOX`` / ``Sent`` (or None)."""
+    """Map a client-supplied mailbox name to one of :data:`MAILBOXES` (or None).
+
+    Case- and quote-insensitive, so ``"inbox"``, ``INBOX`` and ``Sent`` all
+    resolve; anything outside the advertised set is ``None`` (``NONEXISTENT``).
+    """
     if name is None:
         return None
     low = name.strip().strip('"').lower()
-    if low == "inbox":
-        return "INBOX"
-    if low == "sent":
-        return "Sent"
-    return None
+    return _MAILBOX_BY_NAME.get(low)
+
+
+#: Mailboxes advertised by LIST, in the order clients discover them.
+MAILBOXES: tuple[str, ...] = (
+    "INBOX", "Sent", "Drafts", "Trash", "Archive", "Priority", "Quarantine",
+)
+
+_MAILBOX_BY_NAME: dict[str, str] = {name.lower(): name for name in MAILBOXES}
+
+#: RFC 6154 special-use attribute per mailbox (INBOX and local views have none).
+_SPECIAL_USE: dict[str, str] = {
+    "Sent": "\\Sent", "Drafts": "\\Drafts", "Trash": "\\Trash", "Archive": "\\Archive",
+}
+
+#: Folder a message lands in for a given APPEND mailbox.
+_APPEND_FOLDER: dict[str, str] = {"INBOX": "inbox", "Sent": "sent", "Drafts": "drafts"}
+
+#: Thread flag an APPEND to a local view sets after the thread is created.
+_APPEND_FLAG: dict[str, str] = {
+    "Trash": "deleted", "Archive": "archived", "Priority": "priority", "Quarantine": "quarantined",
+}
+
+
+def _thread_folder(thread: dict[str, Any]) -> str:
+    """Lower-cased folder of a thread (legacy threads default to ``inbox``)."""
+    return str(thread.get("folder") or "inbox").strip().lower()
+
+
+def _message_deleted(message: dict[str, Any]) -> bool:
+    return bool((message.get("flags") or {}).get("deleted"))
+
+
+def _thread_quarantined(thread: dict[str, Any]) -> bool:
+    """Quarantine is true when the thread says so or triage flags the last message."""
+    if thread.get("quarantined") or thread.get("trust") == QUARANTINED:
+        return True
+    messages = thread.get("messages") or []
+    if not messages:
+        return False
+    try:
+        return bool(triage_message(messages[-1]).quarantined)
+    except Exception:  # noqa: BLE001 - triage must never break a mailbox view
+        return False
+
+
+def _mailbox_matches(mailbox: str, thread: dict[str, Any]) -> bool:
+    """Thread-level predicate for one of the seven advertised mailbox views.
+
+    Priority and Quarantine are cross-cutting views: a thread stays in INBOX
+    unless it is trashed or archived.
+    """
+    deleted = bool(thread.get("deleted"))
+    archived = bool(thread.get("archived"))
+    folder = _thread_folder(thread)
+    if mailbox == "INBOX":
+        return not deleted and not archived and folder == "inbox"
+    if mailbox == "Sent":
+        return not deleted and folder == "sent"
+    if mailbox == "Drafts":
+        return not deleted and folder == "drafts"
+    if mailbox == "Trash":
+        return deleted
+    if mailbox == "Archive":
+        return archived and not deleted
+    if mailbox == "Priority":
+        return not deleted and bool(thread.get("priority"))
+    if mailbox == "Quarantine":
+        return not deleted and _thread_quarantined(thread)
+    return False
+
+
+def _entry_flag_names(entry: dict[str, Any]) -> list[str]:
+    """IMAP flag names for an exposed message, in conventional order.
+
+    ``\\Seen``/``\\Answered``/``\\Deleted`` come from the per-message ``flags``
+    dict (persisted, default off so mail arrives UNSEEN); ``\\Flagged`` also
+    follows the thread star (the UI's single source of truth for starring) and
+    ``\\Deleted`` also follows the thread's trash state.
+    """
+    thread, message = entry["thread"], entry["msg"]
+    flags = message.get("flags") or {}
+    names: list[str] = []
+    if flags.get("seen"):
+        names.append("\\Seen")
+    if flags.get("answered"):
+        names.append("\\Answered")
+    if flags.get("flagged") or thread.get("starred"):
+        names.append("\\Flagged")
+    if flags.get("deleted") or thread.get("deleted"):
+        names.append("\\Deleted")
+    if _thread_folder(thread) == "drafts":
+        names.append("\\Draft")
+    return names
+
+
+def _entry_deleted(entry: dict[str, Any]) -> bool:
+    return bool(entry["thread"].get("deleted")) or _message_deleted(entry["msg"])
 
 
 def _imap_list(store: InboxStore, mailbox: str = "INBOX") -> list[dict[str, Any]]:
     """Every message exposed for a mailbox, one IMAP entry per message.
 
-    INBOX shows every message of non-deleted threads that are not sent copies;
-    the Sent mailbox (RFC 6154 ``\\Sent``) shows messages of threads in folder
-    "sent". Entries are flattened in deterministic chronological order
-    (message timestamp, then stable tie-breakers), so a reply appended to an
-    existing thread lands at the end with a new UID instead of being hidden
-    behind the thread's old UID."""
+    Views derive from thread fields (see :func:`_mailbox_matches`) and entries
+    are ordered by the message's durable UID, so a reply appended to an existing
+    thread lands at the end with a new UID while every old UID keeps its place.
+    Sequence numbers are the 1-based positions in this order.
+    """
     canonical = _canonical_mailbox(mailbox)
     if canonical is None:
         return []
-    rows: list[tuple[tuple[int, int, int], dict[str, Any]]] = []
+    store.ensure_uids()  # tolerate a thread appended straight to store.threads
+    entries: list[dict[str, Any]] = []
     # Snapshot the thread list: IDLE re-reads it from another thread every
     # tick, so never iterate a list another thread is mutating.
-    for ti, t in enumerate(list(store.threads)):
-        if t.get("deleted"):
+    for t in list(store.threads):
+        if not _mailbox_matches(canonical, t):
             continue
-        is_sent = str(t.get("folder") or "inbox").lower() == "sent"
-        if (canonical == "Sent") != is_sent:
-            continue
-        for mi, m in enumerate(t.get("messages") or []):
-            entry = {"thread": t, "msg": m, "starred": bool(t.get("starred"))}
-            # New threads are inserted at index 0; -ti puts older equal-time
-            # threads first, and mi keeps in-thread message order.
-            rows.append(((_entry_timestamp(entry), -ti, mi), entry))
-    rows.sort(key=lambda item: item[0])
-    return [entry for _key, entry in rows]
+        for m in t.get("messages") or []:
+            if not isinstance(m, dict):
+                continue
+            if canonical == "Trash" and not t.get("deleted") and not _message_deleted(m):
+                continue
+            entries.append(
+                {
+                    "thread": t,
+                    "msg": m,
+                    "uid": int(m.get("uid") or 0),
+                    "starred": bool(t.get("starred")),
+                }
+            )
+    entries.sort(key=lambda entry: entry["uid"])
+    return entries
 
 
 def _entry_timestamp(entry: dict[str, Any]) -> int:
@@ -573,11 +678,12 @@ def _parse_fetch_item(token: str) -> dict[str, Any] | None:
     if u in simple:
         return {"kind": simple[u]}
     if u == "RFC822":
-        return {"kind": "literal", "section": "full", "label": b"RFC822", "fields": None, "partial": None}
+        return {"kind": "literal", "section": "full", "label": b"RFC822", "fields": None, "partial": None, "peek": False}
     if u == "RFC822.HEADER":
-        return {"kind": "literal", "section": "header", "label": b"RFC822.HEADER", "fields": None, "partial": None}
+        # RFC 3501: equivalent to BODY.PEEK[HEADER]; a header read sets no \Seen.
+        return {"kind": "literal", "section": "header", "label": b"RFC822.HEADER", "fields": None, "partial": None, "peek": True}
     if u == "RFC822.TEXT":
-        return {"kind": "literal", "section": "text", "label": b"RFC822.TEXT", "fields": None, "partial": None}
+        return {"kind": "literal", "section": "text", "label": b"RFC822.TEXT", "fields": None, "partial": None, "peek": False}
     if u.startswith("BODY") and "[" in token:
         core, _, rest = token.partition("[")
         section, _, tail = rest.partition("]")
@@ -604,7 +710,15 @@ def _parse_fetch_item(token: str) -> dict[str, Any] | None:
         else:
             return None
         fields = _parse_field_list(section) if sec in ("headerfields", "headerfieldsnot") else None
-        return {"kind": "literal", "section": sec, "label": label.encode("utf-8"), "fields": fields, "partial": partial}
+        return {
+            "kind": "literal",
+            "section": sec,
+            "label": label.encode("utf-8"),
+            "fields": fields,
+            "partial": partial,
+            # BODY[...] (no .PEEK) is a read: RFC 3501 says it sets \Seen.
+            "peek": core_u == "BODY.PEEK",
+        }
     return None
 
 
@@ -628,9 +742,10 @@ def _fetch_response(seq: int, entry: dict[str, Any], specs: list[dict[str, Any]]
     for spec in specs:
         kind = spec["kind"]
         if kind == "uid":
-            parts.append(b"UID " + str(seq).encode("ascii"))
+            parts.append(b"UID " + str(entry["uid"]).encode("ascii"))
         elif kind == "flags":
-            flags = b"\\Seen" + (b" \\Flagged" if entry["starred"] else b"")
+            names = _entry_flag_names(entry)
+            flags = " ".join(names).encode("ascii")
             parts.append(b"FLAGS (" + flags + b")")
         elif kind == "internaldate":
             parts.append(b'INTERNALDATE "' + _imap_internaldate(entry).encode("ascii") + b'"')
@@ -667,19 +782,33 @@ def _fetch_response(seq: int, entry: dict[str, Any], specs: list[dict[str, Any]]
 # IMAP SEARCH criteria (RFC 3501 subset, evaluated over the selected view)
 # ---------------------------------------------------------------------------
 #
-# Matching is per *view entry*, so UIDs are the 1-based positions in the
-# selected mailbox: ``SEARCH`` replies with sequence numbers, ``UID SEARCH``
-# with the same numbers as UIDs (the gateway maps one message to one UID).
+# Matching is per *view entry*. ``SEARCH`` replies with sequence numbers (the
+# 1-based position in the selected view); ``UID SEARCH`` replies with the
+# message's durable UID.
 #
-# Documented flag semantics: the store has no per-message seen state and every
-# message is reported as ``\Seen`` by FETCH, so ``SEEN`` matches every message
-# and ``UNSEEN`` matches none. Starred threads are exposed as ``\Flagged``, so
-# FLAGGED/UNFLAGGED follow the thread's star.
+# Documented flag semantics: ``\Seen``/``\Answered``/``\Deleted`` come from the
+# per-message ``flags`` dict persisted in the store (absent = off, so delivered
+# mail arrives UNSEEN), ``\Flagged`` follows the thread star (and a per-message
+# override), and ``\Draft`` follows the thread folder "drafts". KEYWORD /
+# UNKEYWORD are accepted but no keywords are stored, so KEYWORD never matches.
 
 _SEARCH_STRING_FIELDS = {"FROM": "from", "TO": "to", "SUBJECT": "subject",
                          "BODY": "body", "TEXT": "text"}
 _SEARCH_DATE_OPS = {"SINCE": "since", "BEFORE": "before", "ON": "on"}
 _SEARCH_SIZE_OPS = {"LARGER": "larger", "SMALLER": "smaller"}
+#: Simple flag criteria -> (kind, flag name, expected state).
+_SEARCH_FLAGS = {
+    "SEEN": ("seen", "\\Seen", True),
+    "UNSEEN": ("unseen", "\\Seen", False),
+    "ANSWERED": ("answered", "\\Answered", True),
+    "UNANSWERED": ("unanswered", "\\Answered", False),
+    "FLAGGED": ("flagged", "\\Flagged", True),
+    "UNFLAGGED": ("unflagged", "\\Flagged", False),
+    "DELETED": ("deleted", "\\Deleted", True),
+    "UNDELETED": ("undeleted", "\\Deleted", False),
+    "DRAFT": ("draft", "\\Draft", True),
+    "UNDRAFT": ("undraft", "\\Draft", False),
+}
 
 
 def _search_date(text: str) -> datetime.date:
@@ -829,14 +958,11 @@ class _SearchParser:
         word = token.upper()
         if word == "ALL":
             return ("all",)
-        if word == "SEEN":
-            return ("seen",)
-        if word == "UNSEEN":
-            return ("unseen",)
-        if word == "FLAGGED":
-            return ("flagged",)
-        if word == "UNFLAGGED":
-            return ("unflagged",)
+        if word in _SEARCH_FLAGS:
+            return _SEARCH_FLAGS[word]
+        if word in ("KEYWORD", "UNKEYWORD"):
+            keyword = self._next(f"{word} name").strip()
+            return ("keyword", keyword, word == "UNKEYWORD")
         if word in _SEARCH_STRING_FIELDS:
             value = self._next(f"{word} argument")
             return ("string", _SEARCH_STRING_FIELDS[word], value)
@@ -905,6 +1031,11 @@ class _SearchTarget:
         tm = time.gmtime(_entry_timestamp(self.entry))
         return datetime.date(tm.tm_year, tm.tm_mon, tm.tm_mday)
 
+    @property
+    def flag_names(self) -> set[str]:
+        """IMAP flag names currently set on this message (see _entry_flag_names)."""
+        return set(_entry_flag_names(self.entry))
+
 
 def _uid_set_matches(spec: str, uid: int, total: int) -> bool:
     """True when ``uid`` is in an IMAP set (``1,3:5,7:*``); ``*`` = highest."""
@@ -936,14 +1067,13 @@ def _search_match(node: tuple[Any, ...], target: _SearchTarget, total: int) -> b
         return all(_search_match(child, target, total) for child in node[1])
     if kind == "all":
         return True
-    if kind == "seen":
-        return True  # every message is reported \Seen by FETCH (see module note)
-    if kind == "unseen":
-        return False
-    if kind == "flagged":
-        return bool(target.entry["starred"])
-    if kind == "unflagged":
-        return not target.entry["starred"]
+    if kind in ("seen", "unseen", "answered", "unanswered", "flagged", "unflagged",
+                "deleted", "undeleted", "draft", "undraft"):
+        flag, expected = node[1], node[2]
+        return (flag in target.flag_names) is expected
+    if kind == "keyword":
+        # No keywords are stored on messages; UNKEYWORD therefore matches all.
+        return bool(node[2])
     if kind == "not":
         return not _search_match(node[1], target, total)
     if kind == "or":
@@ -975,6 +1105,43 @@ def _search_match(node: tuple[Any, ...], target: _SearchTarget, total: int) -> b
     if kind == "uid":
         return _uid_set_matches(str(node[1]), target.uid, total)
     return False
+
+
+#: STORE flags this gateway understands (everything else is a no-op keyword).
+_STORE_FLAGS = ("\\seen", "\\answered", "\\flagged", "\\deleted")
+
+
+def _parse_store_command(text: str) -> tuple[str, list[str]] | None:
+    """Parse ``+FLAGS.SILENT (\\Seen \\Flagged)`` into ``("add", ["\\seen", ...])``.
+
+    Modes are ``set`` (``FLAGS``), ``add`` (``+FLAGS``) and ``remove``
+    (``-FLAGS``); the ``.SILENT`` suffix is accepted and handled by the caller.
+    """
+    item, _, value = (text or "").strip().partition(" ")
+    item_u = item.upper()
+    if item_u.startswith("+FLAGS"):
+        mode = "add"
+    elif item_u.startswith("-FLAGS"):
+        mode = "remove"
+    elif item_u.startswith("FLAGS"):
+        mode = "set"
+    else:
+        return None
+    value = value.strip()
+    if value.startswith("(") and value.endswith(")"):
+        value = value[1:-1]
+    names = [tok.strip().lower() for tok in value.split() if tok.strip()]
+    return mode, names
+
+
+def _flag_changes(mode: str, names: list[str]) -> dict[str, bool]:
+    """Target state per STORE flag: ``FLAGS`` replaces, ``+`` adds, ``-`` removes."""
+    requested = set(names)
+    if mode == "set":
+        return {name: name in requested for name in _STORE_FLAGS}
+    if mode == "add":
+        return {name: True for name in _STORE_FLAGS if name in requested}
+    return {name: False for name in _STORE_FLAGS if name in requested}
 
 
 class _IMAPHandler(_MailHandler):
@@ -1074,16 +1241,23 @@ class _IMAPHandler(_MailHandler):
                 elif cmd == "APPEND":
                     self._append(tag, rest, store)
                 elif cmd == "LIST":
-                    # RFC 3501 shaped LIST lines; RFC 6154 special-use flag
-                    # lets K-9 auto-detect the Sent mailbox.
-                    self.wfile.write(b'* LIST (\\HasNoChildren) "/" "INBOX"\r\n')
-                    self.wfile.write(b'* LIST (\\HasNoChildren \\Sent) "/" "Sent"\r\n')
+                    # RFC 3501 shaped LIST lines; RFC 6154 special-use flags let
+                    # clients (K-9) auto-detect Sent/Drafts/Trash/Archive.
+                    for name in MAILBOXES:
+                        attrs = "\\HasNoChildren"
+                        if name in _SPECIAL_USE:
+                            attrs += " " + _SPECIAL_USE[name]
+                        self.wfile.write(
+                            f'* LIST ({attrs}) "/" "{name}"\r\n'.encode("ascii")
+                        )
                     self._ok(tag, "LIST completed")
                 elif cmd in ("SELECT", "EXAMINE"):
                     self._select(tag, cmd, rest, store)
                 elif cmd == "STATUS":
                     self._status(tag, rest, store)
                 elif cmd == "CLOSE":
+                    # Conservative CLOSE: leave the mailbox and do NOT expunge,
+                    # so a client cannot destroy trashed mail with one command.
                     self._mailbox = "INBOX"
                     self._ok(tag, "CLOSE completed")
                 elif cmd == "UID":
@@ -1104,7 +1278,7 @@ class _IMAPHandler(_MailHandler):
                 elif cmd == "STORE":
                     self._store_flags(tag, rest, store, uid_mode=False)
                 elif cmd == "EXPUNGE":
-                    self._ok(tag, "EXPUNGE completed")
+                    self._expunge(tag, store)
                 else:
                     self._ok(tag, f"{cmd or 'NOOP'} completed")
         except (BrokenPipeError, ConnectionResetError, OSError):
@@ -1121,7 +1295,7 @@ class _IMAPHandler(_MailHandler):
         self._ok(tag, "CAPABILITY completed")
 
     def _select(self, tag: str, cmd: str, rest: str, store: InboxStore) -> None:
-        """RFC 3501 SELECT/EXAMINE for INBOX or Sent (case- and quote-insensitive)."""
+        """RFC 3501 SELECT/EXAMINE for any advertised mailbox (case-blind)."""
         args = _split_args(rest)
         if not args:
             self._bad(tag, f"{cmd} requires a mailbox")
@@ -1132,6 +1306,10 @@ class _IMAPHandler(_MailHandler):
             return
         self._mailbox = mailbox
         entries = _imap_list(store, mailbox)
+        unseen = [
+            seq for seq, entry in enumerate(entries, start=1)
+            if "\\Seen" not in _entry_flag_names(entry)
+        ]
         self.wfile.write(f"* {len(entries)} EXISTS\r\n".encode())
         self.wfile.write(b"* 0 RECENT\r\n")
         self.wfile.write(b"* FLAGS (\\Seen \\Answered \\Flagged \\Deleted \\Draft)\r\n")
@@ -1139,10 +1317,10 @@ class _IMAPHandler(_MailHandler):
             b"* OK [PERMANENTFLAGS (\\Seen \\Answered \\Flagged \\Deleted \\Draft)] "
             b"Flags permitted\r\n"
         )
-        if entries:
-            self.wfile.write(b"* OK [UNSEEN 1] First unseen\r\n")
+        if unseen:
+            self.wfile.write(f"* OK [UNSEEN {unseen[0]}] First unseen\r\n".encode())
         self.wfile.write(f"* OK [UIDVALIDITY {IMAP_UIDVALIDITY}] UIDs valid\r\n".encode())
-        self.wfile.write(f"* OK [UIDNEXT {len(entries) + 1}] Predicted next UID\r\n".encode())
+        self.wfile.write(f"* OK [UIDNEXT {store.uidnext()}] Predicted next UID\r\n".encode())
         self._ok(tag, f"[READ-WRITE] {cmd} completed")
 
     def _status(self, tag: str, rest: str, store: InboxStore) -> None:
@@ -1174,12 +1352,13 @@ class _IMAPHandler(_MailHandler):
             return
         entries = _imap_list(store, canonical)
         n = len(entries)
+        unseen = sum(1 for entry in entries if "\\Seen" not in _entry_flag_names(entry))
         values = {
             "MESSAGES": n,
             "RECENT": 0,
-            "UIDNEXT": n + 1,
+            "UIDNEXT": store.uidnext(),
             "UIDVALIDITY": IMAP_UIDVALIDITY,
-            "UNSEEN": n,
+            "UNSEEN": unseen,
         }
         parts = [f"{item} {values[item]}" for item in requested if item in values]
         if not parts:
@@ -1264,7 +1443,7 @@ class _IMAPHandler(_MailHandler):
             # Literal consumed so the session stays in sync, then refused.
             self._no(tag, "[NONEXISTENT] unknown mailbox")
             return
-        folder = "sent" if mailbox == "Sent" else "inbox"
+        folder = _APPEND_FOLDER.get(mailbox, "inbox")
         try:
             sender, to_addr, subject, text = _message_parts(data)
             sender = sender or f"laptop@{store.org}"
@@ -1276,7 +1455,32 @@ class _IMAPHandler(_MailHandler):
         except Exception as exc:  # noqa: BLE001 - malformed message is a client error
             self._no(tag, f"APPEND failed: {exc}")
             return
+        # Local views (Trash/Archive/Priority/Quarantine) start from a normal
+        # thread in the chosen folder, then get the matching thread flag.
+        thread_id = str((payload.get("thread") or {}).get("id") or "")
+        wanted = _APPEND_FLAG.get(mailbox)
+        if thread_id and wanted:
+            if wanted == "deleted":
+                store.set_deleted(thread_id, True)
+            elif wanted == "archived":
+                store.set_archived(thread_id, True)
+            elif wanted == "priority":
+                store.set_priority(thread_id, True)
+            elif wanted == "quarantined":
+                store.set_quarantined(thread_id, True)
         self._ok(tag, "APPEND completed")
+
+    def _expunge(self, tag: str, store: InboxStore) -> None:
+        """RFC 3501 EXPUNGE: drop messages/threads flagged ``\\Deleted`` for good."""
+        entries = _imap_list(store, self._mailbox)
+        seqs = [seq for seq, entry in enumerate(entries, start=1) if _entry_deleted(entry)]
+        if seqs:
+            store.expunge_deleted()
+            # Report in descending sequence order, as deleting shifts positions.
+            for seq in reversed(seqs):
+                self.wfile.write(f"* {seq} EXPUNGE\r\n".encode())
+            self.wfile.flush()
+        self._ok(tag, "EXPUNGE completed")
 
     def _ok(self, tag: str, text: str) -> None:
         self.wfile.write(f"{tag} OK {text}\r\n".encode())
@@ -1309,8 +1513,8 @@ class _IMAPHandler(_MailHandler):
     def _search(self, tag: str, rest: str, store: InboxStore, uid_mode: bool) -> None:
         """RFC 3501 SEARCH over the selected mailbox view.
 
-        ``SEARCH`` replies with sequence numbers, ``UID SEARCH`` with the same
-        numbers as UIDs. Malformed criteria are a tagged BAD, never a crash.
+        ``SEARCH`` replies with sequence numbers, ``UID SEARCH`` with durable
+        UIDs. Malformed criteria are a tagged BAD, never a crash.
         """
         try:
             tokens = _search_tokens(rest.strip(), self._read_search_literal)
@@ -1319,15 +1523,16 @@ class _IMAPHandler(_MailHandler):
             self._bad(tag, "invalid search criteria")
             return
         entries = _imap_list(store, self._mailbox)
-        total = len(entries)
+        # ``*`` in a UID set means the highest UID in the mailbox, not the count.
+        max_uid = max((entry["uid"] for entry in entries), default=0)
         ids: list[str] = []
-        for uid, entry in enumerate(entries, start=1):
+        for seq, entry in enumerate(entries, start=1):
             try:
-                matched = _search_match(criteria, _SearchTarget(entry, uid), total)
+                matched = _search_match(criteria, _SearchTarget(entry, entry["uid"]), max_uid)
             except Exception:  # noqa: BLE001 - one odd message must not kill SEARCH
                 matched = False
             if matched:
-                ids.append(str(uid))
+                ids.append(str(entry["uid"] if uid_mode else seq))
         reply = "* SEARCH" + (" " + " ".join(ids) if ids else "") + "\r\n"
         self.wfile.write(reply.encode("ascii"))
         self._ok(tag, "UID SEARCH completed" if uid_mode else "SEARCH completed")
@@ -1414,7 +1619,8 @@ class _IMAPHandler(_MailHandler):
             self._bad(tag, "expected DONE")
             return
 
-    def _select_indices(self, spec: str, total: int, uid_mode: bool) -> list[int]:
+    def _select_indices(self, spec: str, total: int) -> list[int]:
+        """Sequence numbers selected by an IMAP set (``1,3:5,7:*``; ``*`` = last)."""
         spec = (spec or "").strip()
         if spec == "":
             return []
@@ -1440,6 +1646,38 @@ class _IMAPHandler(_MailHandler):
                     out.append(i)
         return out
 
+    def _selected_entries(
+        self, store: InboxStore, spec: str, uid_mode: bool
+    ) -> list[tuple[int, dict[str, Any]]]:
+        """``(sequence number, view entry)`` pairs selected by a FETCH/STORE set.
+
+        UID mode matches the message's durable UID (``*`` = highest UID in the
+        mailbox); sequence mode matches the 1-based position in the view.
+        """
+        entries = _imap_list(store, self._mailbox)
+        if not uid_mode:
+            return [(i, entries[i - 1]) for i in self._select_indices(spec, len(entries))]
+        max_uid = max((entry["uid"] for entry in entries), default=0)
+        return [
+            (seq, entry)
+            for seq, entry in enumerate(entries, start=1)
+            if _uid_set_matches(spec, entry["uid"], max_uid)
+        ]
+
+    def _mark_seen(self, store: InboxStore, entry: dict[str, Any]) -> None:
+        """Set ``\\Seen`` on a message read by a non-PEEK fetch."""
+        if "\\Seen" in _entry_flag_names(entry):
+            return
+        thread_id = str(entry["thread"].get("id") or "")
+        if not thread_id:
+            return
+        store.set_message_flags(
+            thread_id,
+            {"seen": True},
+            message_id=str(entry["msg"].get("id") or "") or None,
+            uid=entry["uid"],
+        )
+
     def _uid_fetch(self, tag: str, rest: str, store: InboxStore, uid_mode: bool) -> None:
         # rest looks like "FETCH 1:* (UID FLAGS RFC822)" (UID mode)
         # or "1:* (UID FLAGS RFC822)" (non-UID FETCH).
@@ -1449,29 +1687,67 @@ class _IMAPHandler(_MailHandler):
         else:
             spec, _, items = rest.partition(" ")
         specs = _parse_fetch_items(items)
-        entries = _imap_list(store, self._mailbox)
-        total = len(entries)
-        for i in self._select_indices(spec, total, uid_mode):
-            chunk = _fetch_response(i, entries[i - 1], specs)
+        # RFC 3501: a literal read (BODY[], RFC822, RFC822.TEXT) sets \Seen
+        # unless the item is a .PEEK variant. Flag state is updated before the
+        # response so the reported FLAGS already carry \Seen.
+        sets_seen = any(
+            spec["kind"] == "literal" and not spec.get("peek") for spec in specs
+        )
+        for seq, entry in self._selected_entries(store, spec, uid_mode):
+            if sets_seen:
+                self._mark_seen(store, entry)
+            chunk = _fetch_response(seq, entry, specs)
             if chunk:
                 self.wfile.write(chunk)
         self.wfile.flush()
         self._ok(tag, "UID FETCH completed" if uid_mode else "FETCH completed")
 
     def _store_flags(self, tag: str, rest: str, store: InboxStore, uid_mode: bool) -> None:
-        # "<spec> <+FLAGS|-FLAGS> (\Flagged)" or for UID: "<sub> <spec> <op> (flags)"
+        # "<spec> <+FLAGS|-FLAGS> (\Flagged)" or for UID: "<op> <spec> <item> (flags)"
         if uid_mode:
             _sub, _, after = rest.partition(" ")
             spec, _, flags = after.partition(" ")
         else:
             spec, _, flags = rest.partition(" ")
-        entries = _imap_list(store, self._mailbox)
-        for i in self._select_indices(spec, len(entries), uid_mode):
-            if "\\Flagged" in flags:
-                store.set_star(
-                    entries[i - 1]["thread"]["id"],
-                    "+FLAGS" in flags.upper() or "-FLAGS" not in flags.upper(),
+        parsed = _parse_store_command(flags)
+        if parsed is None:
+            self._bad(tag, "STORE expects FLAGS, +FLAGS or -FLAGS")
+            return
+        mode, names = parsed
+        silent = ".SILENT" in flags.upper().split(" ", 1)[0]
+        changes = _flag_changes(mode, names)
+        selected = self._selected_entries(store, spec, uid_mode)
+        for seq, entry in selected:
+            thread_id = str(entry["thread"].get("id") or "")
+            if not thread_id:
+                continue
+            per_message: dict[str, bool] = {}
+            if "\\seen" in changes:
+                per_message["seen"] = changes["\\seen"]
+            if "\\answered" in changes:
+                per_message["answered"] = changes["\\answered"]
+            if "\\flagged" in changes:
+                per_message["flagged"] = changes["\\flagged"]
+            if "\\deleted" in changes:
+                per_message["deleted"] = changes["\\deleted"]
+            if per_message:
+                store.set_message_flags(
+                    thread_id,
+                    per_message,
+                    message_id=str(entry["msg"].get("id") or "") or None,
+                    uid=entry["uid"],
                 )
+            # Thread-level mirrors the UI owns: star and trash state.
+            if "\\flagged" in changes:
+                store.set_star(thread_id, changes["\\flagged"])
+            if "\\deleted" in changes:
+                store.set_deleted(thread_id, changes["\\deleted"])
+        if not silent:
+            for seq, entry in selected:
+                names_now = " ".join(_entry_flag_names(entry)).encode("ascii")
+                prefix = f"* {seq} FETCH (FLAGS (".encode("ascii")
+                suffix = b") UID " + str(entry["uid"]).encode("ascii") + b")\r\n"
+                self.wfile.write(prefix + names_now + suffix)
         self.wfile.flush()
         self._ok(tag, "STORE completed")
 

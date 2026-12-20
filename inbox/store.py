@@ -26,6 +26,16 @@ from .verification import VerificationCenter
 ALLOWED_ACTIONS = {"approve", "reject", "refund", "slash"}
 
 
+def _message_timestamp(thread: dict[str, Any], message: dict[str, Any]) -> int:
+    """UNIX timestamp used to number legacy messages (message, then thread)."""
+    for raw in (message.get("created_at"), thread.get("created_at")):
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            continue
+    return 0
+
+
 class InboxStore:
     def __init__(self, org: str = ORG, threads: list[dict] | None = None, db_path: str | None = None) -> None:
         self._lock = threading.Lock()
@@ -35,6 +45,10 @@ class InboxStore:
         self.attachments = AttachmentStore(self.persistence)
         self.threads: list[dict] = []
         self.events: list[dict[str, Any]] = []
+        # Durable per-message UID counter: never reused, monotonic for the life
+        # of the store, shared by every mailbox view (IMAP UIDs are per-account
+        # unique in this gateway, so a message keeps one UID wherever it is shown).
+        self._next_uid = 0
         self.avatars = AvatarRegistry()
         self.verification = VerificationCenter()
         self.paid = PaidInboxEngine(default_rails())
@@ -45,6 +59,9 @@ class InboxStore:
             self._restore(snapshot)
         else:
             self.threads = threads if threads is not None else build_demo_threads()
+        # Legacy snapshots/fixtures carry no ``uid`` on their messages: assign
+        # them in chronological order once, so UIDs are stable from here on.
+        upgraded = self._assign_missing_uids()
         # Full-text index: a derived FTS5 table in the persistence DB (rebuilt
         # from the loaded threads whenever the corpus fingerprint differs).
         # In-memory stores and SQLite builds without FTS5 use scan_search().
@@ -55,7 +72,8 @@ class InboxStore:
                 self._fts.sync(self.threads)
             except sqlite3.Error:
                 self._fts = None
-        if not snapshot:
+        if not snapshot or upgraded:
+            # A legacy snapshot upgraded to durable UIDs is written back at once.
             self._persist()
 
     # ---- persistence ------------------------------------------------------
@@ -68,6 +86,9 @@ class InboxStore:
             "org": self.org,
             "threads": self.threads,
             "events": self.events,
+            # Highest-assigned UID + 1; restores the monotonic allocator across
+            # restarts so trashed/deleted messages never hand their UID back.
+            "next_uid": self._next_uid,
             "paid": {
                 "policies": {k: v.to_dict() for k, v in self.paid.policies.items()},
                 "bids": [b.to_dict() for b in self.paid.bids.values()],
@@ -86,6 +107,7 @@ class InboxStore:
         self.org = snap.get("org", self.org)
         self.threads = snap.get("threads") or []
         self.events = snap.get("events") or []
+        self._next_uid = int(snap.get("next_uid") or 0)
         paid = snap.get("paid") or {}
         self.paid = PaidInboxEngine(default_rails())
         for pol in (paid.get("policies") or {}).values():
@@ -135,6 +157,131 @@ class InboxStore:
             # The snapshot is the source of truth; a failed index refresh heals
             # on the next mutation or on reopen (fingerprint mismatch).
             pass
+
+    # ---- durable per-message UIDs -----------------------------------------
+    def _assign_missing_uids(self) -> bool:
+        """Give every message a stable positive ``uid``; return True if changed.
+
+        Caller holds ``self._lock``. Messages that already carry a valid UID keep
+        it (old UIDs never shift). Legacy messages without one are numbered in
+        chronological order, so a snapshot written before durable UIDs existed
+        yields the same view order it had before, and the counter ends up at
+        ``max(uid) + 1``.
+        """
+        highest = max(0, int(self._next_uid or 0) - 1)
+        used: set[int] = set()
+        missing: list[tuple[tuple[int, int, int], dict[str, Any]]] = []
+        changed = False
+        for ti, thread in enumerate(self.threads):
+            messages = thread.get("messages")
+            if messages is None:
+                thread["messages"] = messages = []
+                changed = True
+            for mi, message in enumerate(messages):
+                if not isinstance(message, dict):
+                    continue
+                if not isinstance(message.get("flags"), dict):
+                    message["flags"] = {}
+                    changed = True
+                uid = message.get("uid")
+                if isinstance(uid, int) and uid > 0 and uid not in used:
+                    used.add(uid)
+                    highest = max(highest, uid)
+                    continue
+                if "uid" in message:
+                    message.pop("uid", None)
+                    changed = True
+                missing.append(((_message_timestamp(thread, message), ti, mi), message))
+        missing.sort(key=lambda item: item[0])
+        for _key, message in missing:
+            highest += 1
+            message["uid"] = highest
+            changed = True
+        self._next_uid = max(int(self._next_uid or 0), highest + 1)
+        return changed
+
+    def ensure_uids(self) -> None:
+        """Assign UIDs to messages added behind the store's back (tolerant read)."""
+        with self._lock:
+            if self._assign_missing_uids() and self.persistence is not None:
+                self.persistence.save_snapshot(self._snapshot())
+
+    def uidnext(self) -> int:
+        """Predicted next UID: the durable counter, never lower than max(uid)+1."""
+        with self._lock:
+            self._assign_missing_uids()
+            return max(1, int(self._next_uid or 1))
+
+    def message_by_uid(self, uid: int) -> dict[str, Any] | None:
+        """The message carrying ``uid`` (any folder, including trash)."""
+        with self._lock:
+            self._assign_missing_uids()
+            for thread in self.threads:
+                for message in thread.get("messages") or []:
+                    if isinstance(message, dict) and int(message.get("uid") or 0) == int(uid):
+                        return message
+            return None
+
+    def _new_uid_locked(self) -> int:
+        """Allocate the next durable UID (caller holds ``self._lock``)."""
+        self._assign_missing_uids()
+        uid = max(1, int(self._next_uid or 1))
+        self._next_uid = uid + 1
+        return uid
+
+    def set_message_flags(
+        self,
+        thread_id: str,
+        changes: dict[str, bool],
+        *,
+        message_id: str | None = None,
+        uid: int | None = None,
+    ) -> tuple[int, dict[str, Any]]:
+        """Merge per-message IMAP flags (seen/flagged/answered/deleted) and persist."""
+        with self._lock:
+            thread = next((t for t in self.threads if t["id"] == thread_id), None)
+            if thread is None:
+                return 404, {"error": "thread not found"}
+            for message in thread.get("messages") or []:
+                if not isinstance(message, dict):
+                    continue
+                if message_id is not None:
+                    if str(message.get("id")) != str(message_id):
+                        continue
+                elif uid is not None and int(message.get("uid") or 0) != int(uid):
+                    continue
+                merged = dict(message.get("flags") or {})
+                for key, value in changes.items():
+                    merged[str(key).lower()] = bool(value)
+                message["flags"] = merged
+                self._persist()
+                return 200, {"ok": True, "flags": dict(merged)}
+            return 404, {"error": "message not found"}
+
+    def expunge_deleted(self) -> int:
+        """Drop trashed threads and \\Deleted messages for good (IMAP EXPUNGE)."""
+        with self._lock:
+            removed = 0
+            kept: list[dict] = []
+            for thread in self.threads:
+                messages = thread.get("messages") or []
+                if thread.get("deleted"):
+                    removed += len(messages) or 1
+                    continue
+                survivors = [
+                    m for m in messages
+                    if not (isinstance(m, dict) and (m.get("flags") or {}).get("deleted"))
+                ]
+                removed += len(messages) - len(survivors)
+                if messages and not survivors:
+                    continue  # every message of the thread was deleted
+                thread["messages"] = survivors
+                kept.append(thread)
+            if removed:
+                self.threads = kept
+                self._event("expunge", "expunge", f"{removed} message(s) expunged")
+                self._persist()
+            return removed
 
     # ---- live updates (Server-Sent Events subscribers) --------------------
     def subscribe(self) -> "queue.Queue[str]":
@@ -384,6 +531,8 @@ class InboxStore:
                         break
             if parent_thread is not None:
                 msg["id"] = msg["id"] or f"m-imp-{len(parent_thread['messages']) + 1:03d}"
+                msg.setdefault("flags", {})
+                msg["uid"] = self._new_uid_locked()
                 parent_thread["messages"].append(msg)
                 if msg.get("subject"):
                     parent_thread["subject"] = msg["subject"]
@@ -398,6 +547,8 @@ class InboxStore:
             n = len([t for t in self.threads if t["id"].startswith("th-imp-")]) + 1
             tid = f"th-imp-{n:03d}"
             msg["id"] = msg["id"] or f"m-imp-{n:03d}"
+            msg.setdefault("flags", {})
+            msg["uid"] = self._new_uid_locked()
             is_nip17 = int(rumor.get("kind", 0) or 0) in (14, 15)
             thread_subject = (
                 (msg.get("subject") or msg.get("intent")) if is_nip17 else msg.get("intent")
@@ -435,9 +586,11 @@ class InboxStore:
                 attachments: list[str] | None = None, folder: str | None = None) -> tuple[int, dict[str, Any]]:
         """Compose a new thread or reply.
 
-        ``folder`` (optional) pins the new thread's folder ("inbox"/"sent");
-        by default local ``@org`` recipients land in INBOX and external
-        recipients in Sent. The reply path is unaffected by ``folder``.
+        ``folder`` (optional) pins the new thread's folder ("inbox"/"sent"/
+        "drafts"); by default local ``@org`` recipients land in INBOX and
+        external recipients in Sent. The reply path is unaffected by ``folder``.
+        Every new message gets a durable ``uid`` from the store allocator and an
+        empty per-message ``flags`` dict (so it arrives UNSEEN).
         """
         subject = (subject or "").strip()
         to_addr = (to_addr or "").strip()
@@ -446,8 +599,8 @@ class InboxStore:
         explicit_folder: str | None = None
         if folder is not None:
             explicit_folder = str(folder).strip().lower()
-            if explicit_folder not in ("inbox", "sent"):
-                return 400, {"error": "folder must be inbox or sent"}
+            if explicit_folder not in ("inbox", "sent", "drafts"):
+                return 400, {"error": "folder must be inbox, sent or drafts"}
         with self._lock:
             code, metas = self._attachment_metas(attachments)
             if code != 200:
@@ -465,6 +618,8 @@ class InboxStore:
                     "typed_intent": {"command": "mail.reply.v1", "args": {"to": to_addr, "in_reply_to": thread["messages"][-1]["id"]}},
                     "postage": None, "capability": "mail.reply.v1", "created_at": int(__import__("time").time()),
                     "attachments": metas,
+                    "uid": self._new_uid_locked(),
+                    "flags": {},
                 }
                 thread["messages"].append(msg)
                 thread["replied"] = True
@@ -473,12 +628,14 @@ class InboxStore:
                 return 200, {"ok": True, "thread": self._thread_summary(thread), "replied": True}
             sender = from_addr or f"laptop@{self.org}"
             local_recipient = to_addr.lower().endswith("@" + self.org.lower())
-            new_folder = "inbox" if local_recipient else "sent"
+            target_folder = explicit_folder if explicit_folder is not None else (
+                "inbox" if local_recipient else "sent"
+            )
             now_ts = int(__import__("time").time())
             # Idempotency: ignore an identical re-submit within 10s (double-click,
             # or a client that both submits over SMTP and APPENDs the same copy).
             for t in self.threads:
-                if t.get("deleted") or t.get("folder", "inbox") != new_folder:
+                if t.get("deleted") or str(t.get("folder") or "inbox").strip().lower() != target_folder:
                     continue
                 msgs = t.get("messages") or []
                 if not msgs:
@@ -509,12 +666,14 @@ class InboxStore:
                 "capability": "mail.compose.v1",
                 "created_at": int(__import__("time").time()),
                 "attachments": metas,
+                "uid": self._new_uid_locked(),
+                "flags": {},
             }
             thread = {
                 "id": tid, "subject": subject, "from": msg["from"], "to": to_addr,
                 "from_did": msg["from_did"],
                 "trust": VERIFIED_MACHINE, "trust_score": 900, "created_at": msg["created_at"],
-                "folder": explicit_folder if explicit_folder is not None else ("inbox" if local_recipient else "sent"),
+                "folder": target_folder,
                 "messages": [msg],
             }
             self.threads.insert(0, thread)
@@ -550,6 +709,30 @@ class InboxStore:
             self._event(thread_id, "archive" if archived else "unarchive", "archived" if archived else "moved to inbox")
             self._persist()
             return 200, {"ok": True, "archived": thread["archived"]}
+
+    def set_priority(self, thread_id: str, priority: bool) -> tuple[int, dict[str, Any]]:
+        """Pin/unpin a thread in the Priority view (paid-inbox slot semantics)."""
+        with self._lock:
+            thread = next((t for t in self.threads if t["id"] == thread_id), None)
+            if thread is None:
+                return 404, {"error": "thread not found"}
+            thread["priority"] = bool(priority)
+            self._event(thread_id, "priority" if priority else "depriority",
+                        "marked priority" if priority else "priority cleared")
+            self._persist()
+            return 200, {"ok": True, "priority": thread["priority"]}
+
+    def set_quarantined(self, thread_id: str, quarantined: bool) -> tuple[int, dict[str, Any]]:
+        """Pin/unpin a thread in the Quarantine view (triage verdict is separate)."""
+        with self._lock:
+            thread = next((t for t in self.threads if t["id"] == thread_id), None)
+            if thread is None:
+                return 404, {"error": "thread not found"}
+            thread["quarantined"] = bool(quarantined)
+            self._event(thread_id, "quarantine" if quarantined else "release",
+                        "quarantined" if quarantined else "released from quarantine")
+            self._persist()
+            return 200, {"ok": True, "quarantined": thread["quarantined"]}
 
     def set_label(self, thread_id: str, label: str) -> tuple[int, dict[str, Any]]:
         label = (label or "").strip().lower()
@@ -902,4 +1085,7 @@ class InboxStore:
             self.verification = VerificationCenter()
             self.paid = PaidInboxEngine(default_rails())
             self.paid.set_policy("laptop@dirgha.mail", base_price_sats=100, auction=True, slots=3)
+            # A full reset starts the demo corpus again from UID 1.
+            self._next_uid = 0
+            self._assign_missing_uids()
             self._persist()

@@ -123,7 +123,7 @@ class TestK9StatusAndCapabilities(_GatewayCase):
         self.assertIn(b'"INBOX"', line)
         self.assertIn(b"MESSAGES 6", line)
         self.assertIn(b"UIDNEXT 7", line)
-        self.assertIn(b"UIDVALIDITY 2", line)
+        self.assertIn(b"UIDVALIDITY 3", line)
         self.assertIn(b"UNSEEN 6", line)
 
     def test_status_emits_only_requested_items_in_order(self) -> None:
@@ -183,7 +183,7 @@ class TestK9StatusAndCapabilities(_GatewayCase):
             )
         )
         self.assertTrue(any(b"[UNSEEN 1]" in line for line in lines))
-        self.assertTrue(any(b"[UIDVALIDITY 2]" in line for line in lines))
+        self.assertTrue(any(b"[UIDVALIDITY 3]" in line for line in lines))
         self.assertTrue(any(b"[UIDNEXT 7]" in line for line in lines))
         self.assertTrue(lines[-1].startswith(b"a2 OK"))
 
@@ -228,7 +228,8 @@ class TestK9Fetch(_GatewayCase):
         )
         for index, (response, entry) in enumerate(zip(responses, entries), start=1):
             self.assertIn(f"UID {index}".encode(), response)
-            self.assertIn(b"FLAGS (\\Seen", response)
+            # Delivered mail arrives UNSEEN: status items do not set \Seen.
+            self.assertIn(b"FLAGS ()", response)
             self.assertRegex(response, date_re)
             self.assertRegex(response, rb"RFC822\.SIZE \d+")
             self.assertIn(b"ENVELOPE (", response)
@@ -252,7 +253,7 @@ class TestK9Fetch(_GatewayCase):
         self.store.set_star(entries[0]["thread"]["id"], True)
         typ, data = m.uid("fetch", "1", "(FLAGS)")
         self.assertEqual(typ, "OK")
-        self.assertIn(b"FLAGS (\\Seen \\Flagged)", b" ".join(data))
+        self.assertIn(b"FLAGS (\\Flagged)", b" ".join(data))
 
     def test_uid_fetch_header_fields_only(self) -> None:
         m = self._imap()
@@ -340,14 +341,14 @@ class TestK9Fetch(_GatewayCase):
         self.assertEqual(typ, "OK")
         response = b" ".join(part for part in data if isinstance(part, bytes))
         self.assertIn(b"UID 1", response)
-        self.assertIn(b"FLAGS (\\Seen)", response)
+        self.assertIn(b"FLAGS ()", response)
         self.assertRegex(response, rb"RFC822\.SIZE \d+")
         self.assertNotIn(b"RFC822 {", response)
 
         typ, data = m.uid("fetch", "2", "(FLAGS)")
         self.assertEqual(typ, "OK")
         response = b" ".join(part for part in data if isinstance(part, bytes))
-        self.assertIn(b"FLAGS (\\Seen)", response)
+        self.assertIn(b"FLAGS ()", response)
         self.assertNotIn(b"UID ", response)
 
     def test_non_ascii_subject_round_trips(self) -> None:

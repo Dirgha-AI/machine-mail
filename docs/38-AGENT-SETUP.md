@@ -391,8 +391,8 @@ curl http://127.0.0.1:8090/healthz
 ### Windows (Task Scheduler or NSSM)
 
 ```powershell
-$py = "C:\Users\ABC\AppData\Roaming\uv\python\cpython-3.12.6-windows-x86_64-none\python.exe"
-$repo = "D:\Projects\Public\machine-mail"
+$py = "C:\Path\To\Python312\python.exe"
+$repo = "C:\machine-mail"
 $action = New-ScheduledTaskAction -Execute $py -Argument "-m inbox serve --port 8090 --db $repo\inbox.db --no-mailgw" -WorkingDirectory $repo
 $trigger = New-ScheduledTaskTrigger -AtLogOn
 Register-ScheduledTask -TaskName "Machine Mail" -Action $action -Trigger $trigger -Description "Dirgha Inbox"
