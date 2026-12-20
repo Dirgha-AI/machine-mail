@@ -41,6 +41,9 @@ from .store import InboxStore
 MAX_MESSAGE_BYTES = 10 * 1024 * 1024
 MAX_LITERAL_BYTES = 8 * 1024 * 1024
 
+#: Bump when the UID allocation layout changes so clients (K-9) invalidate caches.
+IMAP_UIDVALIDITY = 2
+
 
 class Authenticator(Protocol):
     def authenticate(self, username: str, secret: str, scope: str) -> bool: ...
@@ -826,7 +829,7 @@ class _IMAPHandler(_MailHandler):
         )
         if entries:
             self.wfile.write(b"* OK [UNSEEN 1] First unseen\r\n")
-        self.wfile.write(b"* OK [UIDVALIDITY 1] UIDs valid\r\n")
+        self.wfile.write(f"* OK [UIDVALIDITY {IMAP_UIDVALIDITY}] UIDs valid\r\n".encode())
         self.wfile.write(f"* OK [UIDNEXT {len(entries) + 1}] Predicted next UID\r\n".encode())
         self._ok(tag, f"[READ-WRITE] {cmd} completed")
 
@@ -863,7 +866,7 @@ class _IMAPHandler(_MailHandler):
             "MESSAGES": n,
             "RECENT": 0,
             "UIDNEXT": n + 1,
-            "UIDVALIDITY": 1,
+            "UIDVALIDITY": IMAP_UIDVALIDITY,
             "UNSEEN": n,
         }
         parts = [f"{item} {values[item]}" for item in requested if item in values]

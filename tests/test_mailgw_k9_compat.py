@@ -123,7 +123,7 @@ class TestK9StatusAndCapabilities(_GatewayCase):
         self.assertIn(b'"INBOX"', line)
         self.assertIn(b"MESSAGES 6", line)
         self.assertIn(b"UIDNEXT 7", line)
-        self.assertIn(b"UIDVALIDITY 1", line)
+        self.assertIn(b"UIDVALIDITY 2", line)
         self.assertIn(b"UNSEEN 6", line)
 
     def test_status_emits_only_requested_items_in_order(self) -> None:
@@ -183,7 +183,7 @@ class TestK9StatusAndCapabilities(_GatewayCase):
             )
         )
         self.assertTrue(any(b"[UNSEEN 1]" in line for line in lines))
-        self.assertTrue(any(b"[UIDVALIDITY 1]" in line for line in lines))
+        self.assertTrue(any(b"[UIDVALIDITY 2]" in line for line in lines))
         self.assertTrue(any(b"[UIDNEXT 7]" in line for line in lines))
         self.assertTrue(lines[-1].startswith(b"a2 OK"))
 

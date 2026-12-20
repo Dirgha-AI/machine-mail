@@ -245,7 +245,7 @@ class TestK9SentMailbox(_SentCase):
         status = b" ".join(raw.until(b"s4"))
         self.assertIn(b"MESSAGES 1", status)
         self.assertIn(b"UIDNEXT 2", status)
-        self.assertIn(b"UIDVALIDITY 1", status)
+        self.assertIn(b"UIDVALIDITY 2", status)
         self.assertIn(b"UNSEEN 1", status)
 
         # INBOX is unchanged and does not expose the sent copy.
