@@ -11,18 +11,21 @@ Implemented
   ``node_hash(l, r) = SHA256(0x01 || l || r)``, ``EMPTY_ROOT = SHA256(b"")``.
 * Inclusion proofs (``inclusion_proof``) and offline verification (``verify_inclusion``)
   using the standard Certificate Transparency verification loop.
+* RFC 9162 consistency proofs (``consistency_proof``) and offline verification
+  (``verify_consistency``): a client holding two tree heads and the proof learns that
+  the newer tree is an append-only extension of the older one without downloading leaves.
 * Signed checkpoints: BIP-340 Schnorr over SHA-256 of the canonical checkpoint JSON
   *without* ``sig``, plus a prev-hash chain linking each checkpoint to the previous one.
+* Witness cosignatures (``Witness`` / ``verify_witnessed_head``): a witness key signs the
+  tree head (size + root), refuses unsigned, stale and forked heads, and a verifier
+  accepts a head only with a valid cosignature from a configured witness.
+* Public log mirror export/import as JSONL (``export_mirror_jsonl`` /
+  ``import_mirror_jsonl``) with tamper detection: sequence continuity, header root,
+  checkpoint prefix roots and checkpoint chain are all re-verified on import.
 * ``lookup``, ``revoke`` and split-view detection between same-size checkpoints.
 
-Roadmap (NOT implemented here)
-------------------------------
-* Full RFC 9162 consistency proofs (``SUBPROOF`` / ``PROOF``) that let a client prove a
-  newer checkpoint is an append-only extension of an older one without downloading leaves.
-* A public witness / gossip service that monitors checkpoints and publishes split views.
-
-Consistency here therefore means: recompute the Merkle root over the published leaves
-(``entries_root`` / ``verify_checkpoint_consistency``) and compare it to the checkpoint.
+Consistency can also still be checked by recomputing the Merkle root over the published
+leaves (``entries_root`` / ``verify_checkpoint_consistency``), which is what a mirror does.
 """
 
 from __future__ import annotations
@@ -31,22 +34,33 @@ import json
 import time
 from typing import Any, Iterable, Sequence
 
-from .crypto_hal import curve_sign, curve_verify, sha256_bytes, sha256_hex
+from .crypto_hal import curve_sign, curve_verify, derive_pub, sha256_bytes, sha256_hex
 
 __all__ = [
     "EMPTY_ROOT",
     "LEAF_PREFIX",
+    "MIRROR_FORMAT",
+    "MIRROR_VERSION",
     "NODE_PREFIX",
     "KeyTransparencyLog",
+    "MirrorIntegrityError",
+    "Witness",
+    "WitnessError",
     "canonical_checkpoint_json",
     "checkpoint_digest",
     "checkpoint_signing_hash",
     "entries_root",
     "entry_bytes",
+    "export_mirror_jsonl",
+    "import_mirror_jsonl",
     "leaf_hash",
     "node_hash",
     "verify_checkpoint_consistency",
+    "verify_consistency",
     "verify_inclusion",
+    "verify_witness_cosignature",
+    "verify_witnessed_head",
+    "witness_signing_hash",
 ]
 
 LEAF_PREFIX = b"\x00"
@@ -169,6 +183,83 @@ def verify_inclusion(
 
 
 # ---------------------------------------------------------------------------
+# 2b. Offline consistency-proof verification (RFC 9162 section 2.1.4.2)
+# ---------------------------------------------------------------------------
+
+
+def verify_consistency(
+    old_size: int,
+    old_root: bytes,
+    new_size: int,
+    new_root: bytes,
+    proof: Sequence[bytes],
+) -> bool:
+    """Verify an RFC 9162 consistency proof offline.
+
+    Proves that the tree of ``new_size`` leaves is an append-only extension of the
+    tree of ``old_size`` leaves: the first ``old_size`` leaves are unchanged.
+    ``proof`` is the sibling list from ``KeyTransparencyLog.consistency_proof``.
+    An empty tree is consistent with everything (RFC 9162 section 2.1.4.2), and
+    identical sizes are consistent only when the roots match and the proof is empty.
+    Never raises; any malformed input returns ``False``.
+    """
+    try:
+        for value, name in ((old_size, "old_size"), (new_size, "new_size")):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                return False
+        if not isinstance(old_root, (bytes, bytearray)) or len(old_root) != 32:
+            return False
+        if not isinstance(new_root, (bytes, bytearray)) or len(new_root) != 32:
+            return False
+        old_root_b = bytes(old_root)
+        new_root_b = bytes(new_root)
+        siblings: list[bytes] = []
+        for item in proof:
+            if not isinstance(item, (bytes, bytearray)) or len(item) != 32:
+                return False
+            siblings.append(bytes(item))
+
+        if old_size == 0:
+            return True
+        if old_size == new_size:
+            return old_root_b == new_root_b and not siblings
+        if old_size > new_size:
+            return False
+
+        first_node = old_size - 1
+        last_node = new_size - 1
+        while first_node & 1:
+            first_node >>= 1
+            last_node >>= 1
+
+        if first_node == 0:
+            # old_size is a power of two: the old root seeds both computations.
+            first_hash = second_hash = old_root_b
+        else:
+            if not siblings:
+                return False
+            first_hash = second_hash = siblings.pop(0)
+
+        for sibling in siblings:
+            if last_node == 0:
+                return False
+            if (first_node & 1) or first_node == last_node:
+                first_hash = node_hash(sibling, first_hash)
+                second_hash = node_hash(sibling, second_hash)
+                while first_node != 0 and not (first_node & 1):
+                    first_node >>= 1
+                    last_node >>= 1
+            else:
+                second_hash = node_hash(second_hash, sibling)
+            first_node >>= 1
+            last_node >>= 1
+
+        return last_node == 0 and first_hash == old_root_b and second_hash == new_root_b
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------------------
 # 3. Canonical checkpoint encoding
 # ---------------------------------------------------------------------------
 
@@ -210,6 +301,10 @@ class KeyTransparencyLog:
 
         {seq, address, did_key, p256_pub_hex, nostr_pub_hex,
          enclave_profile, ts, op: "bind" | "revoke"}
+
+    plus an optional ``pgp_fingerprint`` (uppercase hex, no separators) when the
+    entry also binds an OpenPGP/Autocrypt key to the address; it is included only
+    when supplied so existing logs keep their exact entry shape.
 
     Inclusion proofs and signed checkpoints are implemented. Full RFC 9162
     consistency proofs and a public witness are roadmap; consistency here means
@@ -269,6 +364,9 @@ class KeyTransparencyLog:
             "ts": int(ts),
             "op": op,
         }
+        pgp_fingerprint = entry_without_seq.get("pgp_fingerprint")
+        if pgp_fingerprint:
+            entry["pgp_fingerprint"] = "".join(str(pgp_fingerprint).split()).replace(":", "").upper()
         self.entries.append(entry)
         self._leaf_hashes.append(leaf_hash(entry_bytes(entry)))
         self._latest_by_address[address] = entry
@@ -329,6 +427,35 @@ class KeyTransparencyLog:
         root: bytes,
     ) -> bool:
         return verify_inclusion(leaf_bytes, index, tree_size, proof, root)
+
+    def consistency_proof(self, old_size: int) -> list[bytes]:
+        """RFC 9162 PROOF for the current tree as an extension of ``old_size`` leaves.
+
+        Returns the sibling hashes (bottom-up) that ``verify_consistency`` needs to
+        check that the first ``old_size`` leaves are unchanged. Empty when
+        ``old_size`` is 0 (the empty tree is trivially a prefix) or equals the
+        current size (nothing was appended).
+        """
+        n = len(self._leaf_hashes)
+        if isinstance(old_size, bool) or not isinstance(old_size, int) or not 0 <= old_size <= n:
+            raise ValueError(f"old_size {old_size!r} out of range for tree of size {n}")
+        if old_size in (0, n):
+            return []
+        return self._subproof(old_size, 0, n, True)
+
+    def _subproof(self, m: int, start: int, end: int, complete: bool) -> list[bytes]:
+        """RFC 9162 SUBPROOF(m, D[start:end], complete)."""
+        n = end - start
+        if m == n:
+            return [] if complete else [_mth_from_leaf_hashes(self._leaf_hashes, start, end)]
+        k = _largest_power_of_two_less_than(n)
+        if m <= k:
+            return self._subproof(m, start, start + k, complete) + [
+                _mth_from_leaf_hashes(self._leaf_hashes, start + k, end)
+            ]
+        return self._subproof(m - k, start + k, end, False) + [
+            _mth_from_leaf_hashes(self._leaf_hashes, start, start + k)
+        ]
 
     # -- checkpoints --------------------------------------------------------
 
@@ -428,10 +555,11 @@ def verify_checkpoint_consistency(
 ) -> bool:
     """Check a checkpoint against published entries by recomputing the root.
 
-    Current consistency model (compact RFC 9162 consistency proofs are roadmap): the
-    caller supplies the published leaves; the root over the first ``ckpt["size"]``
-    entries must equal ``ckpt["root_hex"]``. A longer log therefore also proves an
-    older checkpoint as long as its prefix is unchanged.
+    The caller supplies the published leaves; the root over the first
+    ``ckpt["size"]`` entries must equal ``ckpt["root_hex"]``. A longer log therefore
+    also proves an older checkpoint as long as its prefix is unchanged. This is the
+    mirror/auditor check; a client that only holds two heads uses the compact
+    ``verify_consistency`` proof instead.
     """
     try:
         if not isinstance(ckpt, dict):
@@ -447,3 +575,330 @@ def verify_checkpoint_consistency(
         return entries_root(list(entries)[:size]).hex() == root_hex
     except Exception:
         return False
+
+
+# ---------------------------------------------------------------------------
+# 5. Witness cosignatures (tree-head pinning)
+# ---------------------------------------------------------------------------
+# A witness is an independent party that cosigns a tree head (size + root) it has
+# seen, so a client that trusts a witness key refuses logos that show it a
+# different history. This is the RFC 9162 witness model without the gossip
+# network: a local mock witness with explicit accept/reject rules, no networking.
+
+#: Domain separation for witness signatures: never the same message as a log
+#: checkpoint signature or a leaf hash.
+WITNESS_DOMAIN = b"mimp-witness-v1"
+
+_WITNESS_HEAD_FIELDS = ("size", "root_hex")
+
+
+class WitnessError(ValueError):
+    """Raised when a witness refuses to cosign a head (unsigned, stale or forked)."""
+
+
+def _valid_tree_head(head: Any) -> bool:
+    if not isinstance(head, dict):
+        return False
+    size = head.get("size")
+    if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+        return False
+    root_hex = head.get("root_hex")
+    if not isinstance(root_hex, str) or len(root_hex) != 64:
+        return False
+    try:
+        bytes.fromhex(root_hex)
+    except ValueError:
+        return False
+    return True
+
+
+def witness_signing_hash(head: dict[str, Any]) -> str:
+    """SHA-256 hex over a domain-separated canonical tree head (size + root).
+
+    The witness signs the head itself, not the log checkpoint's timestamp,
+    previous-hash link or log signature: it attests "this log had this root at
+    this size", which is exactly what a fork contradicts.
+    """
+    if not _valid_tree_head(head):
+        raise ValueError("witness head needs an integer size and a 64-hex root_hex")
+    payload = f"{head['size']}:{str(head['root_hex']).lower()}"
+    return sha256_hex(WITNESS_DOMAIN + b":" + payload.encode("ascii"))
+
+
+class Witness:
+    """In-memory mock witness with a key, a name and its last cosigned head.
+
+    ``cosign`` implements the policy a real witness would enforce:
+      * refuse an unsigned/invalid log checkpoint (only cosign what the log signed),
+      * refuse a head older than the last cosigned one (rollback / staleness),
+      * refuse a head with the same size but a different root (fork / split view).
+    A newer head is accepted; callers that need the append-only proof verify
+    ``verify_consistency`` between the two heads separately.
+    """
+
+    def __init__(self, name: str, priv_hex: str) -> None:
+        if not isinstance(priv_hex, str) or not priv_hex:
+            raise ValueError("witness needs a secp256k1 private key hex")
+        self.name = str(name)
+        self._priv_hex = priv_hex
+        self.pub_hex = derive_pub(priv_hex, "secp256k1")
+        self.last_head: dict[str, Any] | None = None
+
+    def cosign(self, ckpt: dict[str, Any], log_pub_hex: str, now: int | None = None) -> dict[str, Any]:
+        """Cosign a signed log checkpoint; raises WitnessError when refusing."""
+        if not KeyTransparencyLog.verify_checkpoint(ckpt, log_pub_hex):
+            raise WitnessError("refusing to cosign an unsigned or invalid log checkpoint")
+        if not _valid_tree_head(ckpt):
+            raise WitnessError("refusing to cosign a malformed tree head")
+        head = {"size": ckpt["size"], "root_hex": str(ckpt["root_hex"]).lower()}
+        if self.last_head is not None:
+            if head["size"] < self.last_head["size"]:
+                raise WitnessError(
+                    f"stale tree head: size {head['size']} is older than the last cosigned "
+                    f"head {self.last_head['size']}"
+                )
+            if head["size"] == self.last_head["size"] and head["root_hex"] != self.last_head["root_hex"]:
+                raise WitnessError(
+                    f"forked tree head: size {head['size']} has a different root than the "
+                    "last cosigned head"
+                )
+        cosig = {
+            "witness": self.name,
+            "pub_hex": self.pub_hex,
+            "size": head["size"],
+            "root_hex": head["root_hex"],
+            "ts": int(time.time()) if now is None else int(now),
+            "sig": curve_sign(self._priv_hex, witness_signing_hash(head), "secp256k1"),
+        }
+        self.last_head = head
+        return cosig
+
+
+def verify_witness_cosignature(
+    cosig: dict[str, Any],
+    head: dict[str, Any],
+    witness_pub_hex: str,
+) -> bool:
+    """Verify a witness cosignature over ``head`` for ``witness_pub_hex``."""
+    try:
+        if not isinstance(cosig, dict) or not _valid_tree_head(head):
+            return False
+        if str(cosig.get("root_hex", "")).lower() != str(head["root_hex"]).lower():
+            return False
+        if cosig.get("size") != head["size"]:
+            return False
+        if cosig.get("pub_hex") != witness_pub_hex:
+            return False
+        sig = cosig.get("sig")
+        if not isinstance(sig, str) or len(sig) != 128:
+            return False
+        return curve_verify(witness_pub_hex, witness_signing_hash(head), sig, "secp256k1")
+    except Exception:
+        return False
+
+
+def verify_witnessed_head(
+    ckpt: dict[str, Any],
+    log_pub_hex: str,
+    cosignatures: Sequence[dict[str, Any]],
+    witness_pub_hexes: Sequence[str],
+    *,
+    previous: dict[str, Any] | None = None,
+    max_age_seconds: int | None = None,
+    now: int | None = None,
+) -> dict[str, Any]:
+    """Decide whether a checkpoint is a fresh, non-forked, witnessed head.
+
+    Returns a display-friendly verdict::
+
+        {"state": "verified" | "stale" | "failed",
+         "ok": bool, "reasons": [...], "witnesses": [...],
+         "size": int | None, "root_hex": str | None}
+
+    Rejections: ``unsigned_log_head`` (missing/invalid log signature),
+    ``no_valid_witness_cosignature`` (unsigned head), ``stale_head`` (older than
+    ``previous``), ``forked_head`` (same size as ``previous``, different root) and
+    ``expired_head`` (cosignature older than ``max_age_seconds``).
+    """
+    reasons: list[str] = []
+    accepted: list[str] = []
+    if not KeyTransparencyLog.verify_checkpoint(ckpt, log_pub_hex):
+        reasons.append("unsigned_log_head")
+    size = ckpt.get("size") if isinstance(ckpt, dict) else None
+    root_hex = str(ckpt.get("root_hex", "")).lower() if isinstance(ckpt, dict) else None
+    if previous is not None:
+        prev_size = previous.get("size")
+        if isinstance(prev_size, int) and isinstance(size, int):
+            if size < prev_size:
+                reasons.append("stale_head")
+            elif size == prev_size and root_hex != str(previous.get("root_hex", "")).lower():
+                reasons.append("forked_head")
+    now_ts = int(time.time()) if now is None else int(now)
+    for cosig in cosignatures or []:
+        for pub in witness_pub_hexes or []:
+            if not verify_witness_cosignature(cosig, ckpt, pub):
+                continue
+            if max_age_seconds is not None:
+                ts = cosig.get("ts")
+                if not isinstance(ts, int) or now_ts - ts > int(max_age_seconds) or ts - now_ts > 60:
+                    continue
+            if cosig.get("witness") not in accepted:
+                accepted.append(str(cosig.get("witness")))
+            break
+    if not accepted:
+        reasons.append("no_valid_witness_cosignature")
+        if max_age_seconds is not None and cosignatures:
+            reasons.append("expired_head")
+    state = "verified" if not reasons else (
+        "stale" if {"stale_head", "expired_head"} & set(reasons) else "failed"
+    )
+    return {
+        "state": state,
+        "ok": not reasons,
+        "reasons": reasons,
+        "witnesses": accepted,
+        "size": size,
+        "root_hex": root_hex,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 6. Public log mirror: JSONL export / import with tamper detection
+# ---------------------------------------------------------------------------
+# A mirror is a plain-text copy of the log anyone can host: one JSON object per
+# line. The header pins size + root, so any edited, reordered, dropped or
+# injected entry is caught on import by recomputing the Merkle root. Checkpoint
+# records, when present, are checked against the entry prefix and against each
+# other's prev-hash chain.
+
+MIRROR_FORMAT = "mimp-kt-mirror"
+MIRROR_VERSION = 1
+
+
+class MirrorIntegrityError(ValueError):
+    """Raised when a mirror is malformed, truncated or tampered with."""
+
+
+def _mirror_line(obj: dict[str, Any]) -> str:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def export_mirror_jsonl(log: KeyTransparencyLog, *, include_checkpoints: bool = True) -> str:
+    """Serialise a log to JSONL: header, one line per entry, then checkpoints."""
+    if not isinstance(log, KeyTransparencyLog):
+        raise TypeError("export_mirror_jsonl() expects a KeyTransparencyLog")
+    lines = [
+        {
+            "type": "header",
+            "format": MIRROR_FORMAT,
+            "version": MIRROR_VERSION,
+            "size": log.size,
+            "root_hex": log.root_hex,
+        }
+    ]
+    lines.extend({"type": "entry", "entry": entry} for entry in log.entries)
+    if include_checkpoints:
+        lines.extend({"type": "checkpoint", "checkpoint": ckpt} for ckpt in log.checkpoints)
+    return "\n".join(_mirror_line(line) for line in lines) + "\n"
+
+
+def import_mirror_jsonl(
+    text: str,
+    *,
+    expected_root_hex: str | None = None,
+    log_pub_hex: str | None = None,
+    max_entries: int | None = None,
+) -> dict[str, Any]:
+    """Parse and verify a JSONL mirror; raises MirrorIntegrityError on any tamper.
+
+    Verification performed:
+      * exactly one header, first, with the supported format/version;
+      * entry ``seq`` values are contiguous from 0 (catches reorder/duplication);
+      * the Merkle root recomputed from the entries equals the header root
+        (catches any edited, dropped or injected entry) and ``expected_root_hex``;
+      * the header size equals the number of entries (catches truncation);
+      * every checkpoint's root matches its entry prefix and the checkpoint
+        prev-hash chain links (catches checkpoint edits);
+      * when ``log_pub_hex`` is given, every checkpoint's log signature verifies.
+
+    Returns ``{"log", "entries", "checkpoints", "size", "root_hex"}``.
+    """
+    if not isinstance(text, str):
+        raise TypeError("import_mirror_jsonl() expects str")
+    header: dict[str, Any] | None = None
+    entries: list[dict[str, Any]] = []
+    checkpoints: list[dict[str, Any]] = []
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        if not raw.strip():
+            continue
+        try:
+            record = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise MirrorIntegrityError(f"line {lineno}: invalid JSON: {exc}") from exc
+        if not isinstance(record, dict):
+            raise MirrorIntegrityError(f"line {lineno}: record is not a JSON object")
+        kind = record.get("type")
+        if kind == "header":
+            if header is not None or entries or checkpoints:
+                raise MirrorIntegrityError(f"line {lineno}: header must be the first record")
+            if record.get("format") != MIRROR_FORMAT:
+                raise MirrorIntegrityError(f"line {lineno}: unknown mirror format {record.get('format')!r}")
+            if record.get("version") != MIRROR_VERSION:
+                raise MirrorIntegrityError(f"line {lineno}: unsupported mirror version {record.get('version')!r}")
+            header = record
+        elif kind == "entry":
+            entry = record.get("entry")
+            if not isinstance(entry, dict):
+                raise MirrorIntegrityError(f"line {lineno}: entry record without an entry object")
+            if entry.get("seq") != len(entries):
+                raise MirrorIntegrityError(
+                    f"line {lineno}: entry seq {entry.get('seq')!r} out of order "
+                    f"(expected {len(entries)})"
+                )
+            entries.append(entry)
+            if max_entries is not None and len(entries) > int(max_entries):
+                raise MirrorIntegrityError(f"line {lineno}: mirror exceeds max_entries={max_entries}")
+        elif kind == "checkpoint":
+            ckpt = record.get("checkpoint")
+            if not isinstance(ckpt, dict):
+                raise MirrorIntegrityError(f"line {lineno}: checkpoint record without a checkpoint object")
+            checkpoints.append(ckpt)
+        else:
+            raise MirrorIntegrityError(f"line {lineno}: unknown record type {kind!r}")
+    if header is None:
+        raise MirrorIntegrityError("missing mirror header")
+
+    log = KeyTransparencyLog(entries)
+    # Entries must already be canonical: a tampered mirror could otherwise smuggle
+    # in extra JSON fields that the log normalisation silently drops, leaving the
+    # recomputed root unchanged.
+    for index, (raw_entry, canonical_entry) in enumerate(zip(entries, log.entries)):
+        if raw_entry != canonical_entry:
+            raise MirrorIntegrityError(f"entry {index} is not canonical (extra or missing fields)")
+    root_hex = log.root_hex
+    if header.get("size") != log.size:
+        raise MirrorIntegrityError(
+            f"mirror size mismatch: header says {header.get('size')!r}, entries give {log.size}"
+        )
+    if str(header.get("root_hex", "")).lower() != root_hex:
+        raise MirrorIntegrityError("mirror root mismatch: entries do not reproduce the header root")
+    if expected_root_hex is not None and root_hex != str(expected_root_hex).lower():
+        raise MirrorIntegrityError("mirror root does not match the expected checkpoint root")
+
+    prev: dict[str, Any] | None = None
+    for index, ckpt in enumerate(checkpoints):
+        if not verify_checkpoint_consistency(ckpt, entries):
+            raise MirrorIntegrityError(f"checkpoint {index} does not match the mirrored entries")
+        if prev is not None and ckpt.get("prev_checkpoint_sha256") != checkpoint_digest(prev):
+            raise MirrorIntegrityError(f"checkpoint {index} does not chain to the previous checkpoint")
+        if log_pub_hex is not None and not KeyTransparencyLog.verify_checkpoint(ckpt, log_pub_hex):
+            raise MirrorIntegrityError(f"checkpoint {index} has an invalid log signature")
+        prev = ckpt
+
+    return {
+        "log": log,
+        "entries": entries,
+        "checkpoints": checkpoints,
+        "size": log.size,
+        "root_hex": root_hex,
+    }

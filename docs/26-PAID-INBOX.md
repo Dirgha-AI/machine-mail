@@ -37,7 +37,7 @@ Threads in `PRIORITY` appear in the **Priority** folder; stats expose
 |---|---|---|
 | `ledger` | `LocalLedgerRail` | In-memory escrow; tests/demo |
 | `cashu` | `CashuBondRail` over `postboxd.postage.RefundableBondEngine` | NUT-10 bond semantics; verified against Nutshell 0.20.2 (docs/19) |
-| `abundance` | `AbundanceRail` → `AbundanceHodlClient` | Live when `ABUNDANCE_URL` is set: `hold` = `POST /api/bank/escrows`, `capture` = `advance settle`, `release` = `advance refund`. Without a daemon it settles on a local ledger with `pending_settlement` |
+| `abundance` | `AbundanceRail` → `AbundanceBackend` / legacy `AbundanceHodlClient` name | Live when `ABUNDANCE_URL` is set: `hold` = `POST /api/bank/escrows` (tUSD8 70/20/10 escrow, **not** a Lightning HODL invoice), `capture` = `advance settle`, `release` = `advance refund`. Sends auth/CSRF headers, persists the escrow-id mapping in SQLite, and is idempotent per `bid_id` via `Idempotency-Key`. Without a daemon it settles on a local ledger with `pending_settlement` |
 | `fiat` | `FiatInvoiceRail(provider)` | Card/bank invoice via **Stripe**, **Razorpay**, **Lemon Squeezy** or **Paddle**. Stripe (`Stripe-Signature`, `t=…,v1=…`, 300 s tolerance) and Razorpay (`X-Razorpay-Signature`) webhooks are verified with HMAC-SHA256 and mark the invoice paid; fiat bids stay `ESCROWED` until the webhook arrives |
 
 Webhook endpoint: `POST /api/webhooks/fiat?provider=stripe|razorpay` reads the raw body,
@@ -49,11 +49,44 @@ verifies the signature with `INBOX_STRIPE_WEBHOOK_SECRET` / `INBOX_RAZORPAY_WEBH
 
 Abundance (Apache-2.0, `D:\Projects\Public\abundance`) is the agent payment-policy
 daemon: budgeted wallets, spending caps, dual-signature approval, x402 V2 on Base,
-AP2 mandates, MPP, LND HODL. `postboxd/abundance_escrow.py` already has
-`AbundanceHodlClient` (health, create escrow, state, advance) and a HODL
-fallback. Wiring: a bid creates an Abundance escrow for the recipient; close
-captures via `advance`; refund releases; slash cancels. For HTTP-style priority
-the x402 exact/upto scheme is the natural rail (USDC on Base).
+AP2 mandates, MPP, LND HODL. The daemon's HTTP escrow surface
+(`POST /api/bank/escrows`) is a **tUSD8 70/20/10 escrow**, not a Lightning HODL
+invoice; the Lightning HODL module in Abundance is library-only (direct LND REST
+is the separate optional path in `postboxd/abundance_escrow.py`).
+
+`postboxd/abundance_backend.py` (`AbundanceBackend`) is the hardened HTTP
+adapter used by the legacy `AbundanceHodlClient` name and by `AbundanceRail`:
+
+- **Auth / CSRF:** sends `x-api-key` or `Authorization: Bearer <token>`, plus
+  `X-CSRF-Token` and the `XSRF-TOKEN` double-submit cookie on state-changing
+  requests. Credentials come from constructor args or `ABUNDANCE_API_KEY` /
+  `ABUNDANCE_BEARER_TOKEN` / `ABUNDANCE_CSRF_TOKEN`.
+- **Health / readiness:** `health()` probes `GET /api/health`; `readiness()`
+  returns a structured ready/unavailable result without raising.
+- **Retry-safe authorize:** `authorize_spend()` maps to the policy-gated tUSD8
+  escrow lock, requires an `idempotencyKey`, sends `Idempotency-Key`, and caches
+  the decision locally so replay returns the original escrow id while a reused
+  key with a different action is refused (`IDEMPOTENCY_CONFLICT`). Transport
+  retries reuse the same key.
+- **Fail-closed errors:** 401/403/400 responses and timeouts are mapped to
+  machine-readable reason codes (`AUTH_REQUIRED`, `CSRF_TOKEN_INVALID`,
+  `INSUFFICIENT_BALANCE`, `POLICY_DENIED`, `PAYEE_NOT_ALLOWED`, `CAP_EXCEEDED`,
+  `KILL_SWITCH_ACTIVE`, `TIMEOUT`, `DAEMON_ERROR`, ...). Denied/timeout results
+  carry `debit: false`, `escrowId: null` and a human `reason`; no local balance
+  moves and no escrow is created.
+- **AP2 mandates (`ap2/0.2` shape):** `issue_mandate()` / `verify_mandate()`
+  plus `FixtureAp2MandateProvider` / `FixtureAp2MandateSigner` for mock tests
+  (`tests/fixtures/ap2_mandate_v02.json`). The fixture signature is HMAC-SHA256
+  and is **not** EIP-712 wire verification; production callers inject a real
+  verifier or let the daemon verify `X-AP2-Mandate`. Coverage checks mirror the
+  daemon's refusal codes (expired, payee/asset/chain/escrow mismatch, amount
+  ceiling, one-time nonce reuse).
+
+Wiring: a bid creates an Abundance tUSD8 escrow for the recipient; the
+`escrow_id` mapping is persisted in the SQLite snapshot and restored on reopen;
+close captures via `advance`; refund releases; slash settles to the treasury.
+Terminal rail operations are once-only per bid. For HTTP-style priority the
+x402 exact/upto scheme is the natural rail (USDC on Base).
 
 ### Fiat rail (cards / banks)
 
@@ -87,7 +120,16 @@ Done (Wave C): x402 rail (`X402Rail`, 402 challenge + `mark_settled`), Lemon Squ
 earnings summary + `withdraw` with receipts (`/api/earnings`, `/api/withdraw`),
 Avatar budgets with over-budget refusal (409).
 
+Done (PAY3, 2026-12-19): `AbundanceBackend` auth/CSRF headers, readiness probe,
+timeout + idempotent authorize with fail-closed reason mapping, AP2 fixture
+issue/verify, legacy `AbundanceHodlClient` fixed to send headers and persist
+escrow ids, idempotent bids, tUSD8-escrow vs Lightning-HODL labels corrected,
+and no synthetic bolt11 invoice is fabricated when no LND backend is configured.
+Mock daemon tests enforce 401 without headers and 403 without CSRF
+(`tests/test_abundance_backend.py`, `tests/test_abundance_wiring.py`).
+
 Pending:
 - Real provider credentials to run against live Stripe/Razorpay/Abundance/x402
   endpoints (interfaces and mock tests are in place).
-- A real facilitator for x402 settlement on Base.
+- Real EIP-712 AP2 signature verification (fixture signer is test-only) and a
+  real facilitator for x402 settlement on Base.

@@ -1,32 +1,78 @@
-"""IMAP4rev1 + SMTP gateway tests with real imaplib / smtplib clients."""
+"""IMAP4rev1 + SMTP gateway tests with real imaplib / smtplib clients over TLS."""
 from __future__ import annotations
 
 import email.message
 import imaplib
+import os
+import shutil
 import smtplib
+import ssl
+import subprocess
+import tempfile
 import unittest
 
-from inbox.mailgw import IMAPGateway, SMTPGateway
+from inbox.mailauth import AppPasswordStore, MailAuth
+from inbox.mailgw import IMAPGateway, SMTPGateway, TLSConfig
 from inbox.store import InboxStore
 
 
+def _make_cert(directory: str) -> tuple[str, str]:
+    cert = os.path.join(directory, "cert.pem")
+    key = os.path.join(directory, "key.pem")
+    subprocess.run(
+        [
+            "openssl", "req", "-x509", "-newkey", "ec",
+            "-pkeyopt", "ec_paramgen_curve:prime256v1",
+            "-keyout", key, "-out", cert, "-days", "2", "-nodes",
+            "-subj", "/CN=localhost",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    return cert, key
+
+
+@unittest.skipUnless(shutil.which("openssl"), "openssl not available for the test certificate")
 class TestMailGateway(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.mkdtemp(prefix="inbox-mailgw-")
+        cls.cert, cls.key = _make_cert(cls._tmp)
+        cls.tls = TLSConfig(mode="starttls", certfile=cls.cert, keyfile=cls.key)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls._tmp, ignore_errors=True)
+
     def setUp(self) -> None:
         self.store = InboxStore()
-        self.imap = IMAPGateway(self.store, "127.0.0.1", 0)
+        self.passwords = AppPasswordStore(iterations=1000)
+        _record, self.secret = self.passwords.create("operator@acme.mimp")
+        self.auth = MailAuth(self.passwords)
+        self.imap = IMAPGateway(self.store, "127.0.0.1", 0, tls=self.tls, auth=self.auth)
         self.host, self.port = self.imap.start()
-        self.smtp = SMTPGateway(self.store, "127.0.0.1", 0)
+        self.smtp = SMTPGateway(self.store, "127.0.0.1", 0, tls=self.tls, auth=self.auth)
         self.smtp.start()
 
     def tearDown(self) -> None:
         self.imap.stop()
         self.smtp.stop()
 
-    def test_imap_login_select_search_fetch(self) -> None:
+    def _imap(self) -> imaplib.IMAP4:
         m = imaplib.IMAP4(self.host, self.port)
+        m.starttls(ssl._create_unverified_context())
+        m.login("operator@acme.mimp", self.secret)
+        return m
+
+    def _smtp(self) -> smtplib.SMTP:
+        s = smtplib.SMTP(self.host, self.smtp.port, timeout=5)
+        s.starttls(context=ssl._create_unverified_context())
+        s.login("operator@acme.mimp", self.secret)
+        return s
+
+    def test_imap_login_select_search_fetch(self) -> None:
+        m = self._imap()
         try:
-            typ, _ = m.login("operator@acme.mimp", "dev")
-            self.assertEqual(typ, "OK")
             typ, mailboxes = m.list()
             self.assertEqual(typ, "OK")
             self.assertIn(b"INBOX", b"".join(mailboxes))
@@ -46,9 +92,8 @@ class TestMailGateway(unittest.TestCase):
             m.logout()
 
     def test_imap_flag_maps_to_star(self) -> None:
-        m = imaplib.IMAP4(self.host, self.port)
+        m = self._imap()
         try:
-            m.login("operator@acme.mimp", "dev")
             m.select("INBOX")
             typ, data = m.uid("search", None, "ALL")
             uid = data[0].split()[0]
@@ -64,7 +109,7 @@ class TestMailGateway(unittest.TestCase):
         msg["To"] = "operator@acme.mimp"
         msg["Subject"] = "Hello from SMTP"
         msg.set_content("Sent by a standard mail client.")
-        with smtplib.SMTP(self.host, self.smtp.port, timeout=5) as s:
+        with self._smtp() as s:
             s.send_message(msg)
         sent = [t for t in self.store.threads if t.get("folder") == "sent"]
         self.assertEqual(len(sent), 1)
@@ -77,11 +122,10 @@ class TestMailGateway(unittest.TestCase):
         msg["To"] = "operator@acme.mimp"
         msg["Subject"] = "Count check"
         msg.set_content("x")
-        with smtplib.SMTP(self.host, self.smtp.port, timeout=5) as s:
+        with self._smtp() as s:
             s.send_message(msg)
-        m = imaplib.IMAP4(self.host, self.port)
+        m = self._imap()
         try:
-            m.login("u", "p")
             typ, data = m.select("INBOX")
             self.assertEqual(int(data[0]), 7)
         finally:
