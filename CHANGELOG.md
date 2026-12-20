@@ -90,6 +90,15 @@
 - Key transparency log (`postboxd/keytransparency.py`: Merkle inclusion proofs, signed checkpoints, split-view detection).
 - Paper v0.5.
 
+## [`Unreleased`] — 2026-12-19 (MM11 agent tooling)
+
+- Tool scopes (`postboxd/tool_scopes.py`): UCAN-style signed, expiring, attenuable capabilities for MCP tool calls; tool-only policy (no wildcard resource/intent), trusted-root chain, caller binding, deny by default. `InboxMCPServer` enforces a scope per call and filters `tools/list`; 12 tests including escalation attempts.
+- A2A Agent Card (`postboxd/a2a_card.py`): spec-shaped A2A v1.0 card with skills and UCAN Bearer security, served at `/.well-known/agent-card.json` (`application/a2a+json`); dependency-free conformance validator + endpoint tests.
+- ACP bridge (`postboxd/acp_bridge.py`): agent-side `initialize` / `session/new` / `session/prompt` / `session/cancel` over an injectable transport, with 1 MiB message bound, session cap, prompt validation and injectable-clock request timeouts.
+- Signed tool receipts (`postboxd/tool_receipts.py`, `postboxd/ed25519.py`): canonical JSON + Ed25519 receipts for tool invocations, verify/tamper tests, attached at `result._meta.receipt` when an `InboxMCPServer` has an issuer.
+- Prompt-injection guard (`postboxd/injection_guard.py`): normalization (NFKC, zero-width/bidi strip, homoglyph fold, HTML unescape), bounded base64/hex/percent/data-URI rescanning, hidden-text detection; 114-case corpus (`tests/fixtures/prompt_injection_corpus.json`) blocked 114/114, benign controls clean, fuzzed.
+- Docs: `31-AGENT-TOOLING.md`.
+
 ## [`v0.4.1`] — 2026-12-19
 
 - Replay-safe fiat/x402 settlement (idempotent mark_paid/mark_settled), shared ledger for ledger-settled rails, fixed-price auto-capture on webhook settlement, `POST /api/x402/settle`.
