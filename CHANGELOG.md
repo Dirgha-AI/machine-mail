@@ -22,6 +22,21 @@
     verifier.
   - `SECURITY.md` updated to match actual behaviour (enforced vs probe-only
     vs dev-CA caveat); tests for CA negatives, probe matrix and attestation.
+## [Unreleased] — 2026-12-19 (MM9 spam/reputation relay policy)
+
+- **Spam/reputation relay policy (MM9)**: `postboxd/relay_policy.py` adds a pre-store
+  `RelayPolicy` with pluggable PoW (NIP-13 over the event id, committed target never
+  trusted below the minimum), Cashu postage (honest `unavailable` without an engine),
+  reputation score, per-DID event/byte quotas and rspamd/CrowdSec adapters behind
+  injectable HTTP clients (sidecars only, never bundled). `AdmissionController` in
+  `postboxd/ratelimit.py` adds per-DID + per-IP buckets with 429/`Retry-After`, 421 for
+  banned keys and LRU-bounded tables/blocklist. The relay now runs the per-IP bucket
+  before signature verification and the per-DID bucket after it, emits
+  `rate-limited:`/`blocked:` OK reasons and real HTTP 429/421 on WebSocket upgrades,
+  and releases quota on replaceable-event replacement.
+- Deterministic structured fuzz (`tests/test_spam_policy_fuzz.py`): 100,000 policy
+  mutations + 20,000 adapter payloads + 20,000 admission ops, no crash, bounded tables.
+- Docs: `docs/31-SPAM-POLICY-REPUTATION.md`; `docs/20` status/roadmap updated.
 ## [Unreleased] — 2026-12-19 (MM13 audit prep & hardening)
 
 - Threat model (`docs/31-THREAT-MODEL.md`) covering keys, relay, storage, network transports, enclaves, payments and build/supply chain; every STRIDE row has a mitigation/test or an explicit accepted risk.

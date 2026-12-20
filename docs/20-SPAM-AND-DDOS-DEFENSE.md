@@ -24,10 +24,15 @@ identity and local economics, with no central blacklist as a single point of fai
 | Economic gate | NIP-13 Hashcash stamp; Cashu postage (refund on reply, slash on abuse); refundable bonds with NUT-10 secrets including the mandatory `refund` tag | `firewall.py`, `postage.py` |
 | Reputation | TrustGrid 0..1000 plus a Merkle key-transparency directory | `reputation_ledger.py` |
 | Escrow | optional Lightning HODL via Abundance or LND REST | `abundance_escrow.py` |
+| Admission control | per-DID + per-IP token buckets, bounded LRU blocklist, 429 + `Retry-After`, 421 for bans | `ratelimit.py`, `nostr_relay.py` |
+| Pre-store policy | pluggable PoW / Cashu postage / reputation / quota checks with explicit rejection reasons | `relay_policy.py`, `nostr_relay.py` |
+| Quotas | per-DID event and byte quotas, LRU-bounded DID table | `relay_policy.py` |
+| External signals | rspamd scoring + CrowdSec decisions via injectable HTTP clients (sidecars, never bundled) | `relay_policy.py` |
 
-**Not yet present:** connection-level rate limiting/token buckets, per-sender accounting,
-content classification, and a relay policy plugin that enforces postage/reputation before
-acceptance.
+**Still not present:** content classification inside the core (external scorers only),
+persistent quotas across restarts, and live-daemon integration tests for rspamd/CrowdSec.
+See `31-SPAM-POLICY-REPUTATION.md` for the implemented policy pipeline, fuzz evidence and
+honest limits.
 
 ## 3. Five-layer defense
 
@@ -117,8 +122,9 @@ imported into the MIT/Apache core.
 
 ## 6. Roadmap tasks (acceptance commands)
 
-1. `postboxd/ratelimit.py` token bucket + tests: burst/sustained/refill, per-key isolation, clock injection.
-2. Wire buckets into SMTP/IMAP/HTTP/relay with `429`/`421` and tests.
-3. Relay policy hook: reject events without valid postage/reputation when configured, with tests.
-4. rspamd sidecar adapter (optional extra), tested against a mock HTTP scorer.
-5. Injection corpus expansion + regression gate.
+1. [done] `postboxd/ratelimit.py` token bucket + tests: burst/sustained/refill, per-key isolation, clock injection.
+2. [done] Wire buckets into SMTP/IMAP/HTTP/relay with `429`/`421` and tests (`AdmissionController`; relay upgrade path emits real HTTP statuses).
+3. [done] Relay policy hook: reject events without valid postage/reputation when configured (`RelayPolicy`, `tests/test_relay_policy.py`).
+4. [done] rspamd sidecar adapter (optional extra), tested against a mock HTTP scorer (`RspamdAdapter`; CrowdSec alongside it).
+5. [done] Structured fuzz corpus + regression gate (`tests/test_spam_policy_fuzz.py`, 100k policy mutations no crash).
+6. [open] Injection corpus expansion and live rspamd/CrowdSec integration runs.

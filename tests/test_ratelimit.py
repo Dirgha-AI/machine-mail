@@ -4,7 +4,7 @@ from __future__ import annotations
 import threading
 import unittest
 
-from postboxd.ratelimit import TokenBucketLimiter
+from postboxd.ratelimit import AdmissionController, TokenBucketLimiter
 
 
 class FakeClock:
@@ -96,6 +96,78 @@ class TestTokenBucket(unittest.TestCase):
         for t in threads:
             t.join()
         self.assertEqual(sum(granted), 50)
+
+
+class TestAdmissionController(unittest.TestCase):
+    def setUp(self) -> None:
+        self.clock = FakeClock()
+        self.did = TokenBucketLimiter(rate=1.0, burst=2.0, clock=self.clock)
+        self.ip = TokenBucketLimiter(rate=1.0, burst=5.0, clock=self.clock)
+        self.controller = AdmissionController(self.did, self.ip)
+
+    def test_admits_burst_then_429_with_retry_after(self) -> None:
+        self.assertTrue(self.controller.admit(did="did:a", ip="10.0.0.1").allowed)
+        self.assertTrue(self.controller.admit(did="did:a", ip="10.0.0.1").allowed)
+        denied = self.controller.admit(did="did:a", ip="10.0.0.1")
+        self.assertFalse(denied.allowed)
+        self.assertEqual(denied.status_code, 429)
+        self.assertGreater(denied.retry_after, 0)
+        self.assertIn("Retry-After", denied.headers())
+        self.assertEqual(denied.http_status_line(), "429 Too Many Requests")
+        self.clock.advance(1.0)
+        self.assertTrue(self.controller.admit(did="did:a", ip="10.0.0.1").allowed)
+
+    def test_per_did_isolation(self) -> None:
+        for _ in range(2):
+            self.controller.admit(did="did:a", ip="10.0.0.1")
+        self.assertFalse(self.controller.admit(did="did:a", ip="10.0.0.1").allowed)
+        self.assertTrue(self.controller.admit(did="did:b", ip="10.0.0.1").allowed)
+
+    def test_per_ip_isolation(self) -> None:
+        controller = AdmissionController(
+            TokenBucketLimiter(rate=1.0, burst=10.0, clock=self.clock),
+            TokenBucketLimiter(rate=1.0, burst=2.0, clock=self.clock),
+        )
+        for _ in range(2):
+            controller.admit(did="did:a", ip="10.0.0.1")
+        self.assertFalse(controller.admit(did="did:a", ip="10.0.0.1").allowed)
+        self.assertTrue(controller.admit(did="did:a", ip="10.0.0.2").allowed)
+
+    def test_blocked_did_and_ip_answer_421(self) -> None:
+        self.controller.block("did:bad")
+        self.controller.block("10.9.9.9", kind="ip")
+        did_denied = self.controller.admit(did="did:bad", ip="10.0.0.1")
+        self.assertEqual((did_denied.allowed, did_denied.status_code), (False, 421))
+        self.assertIn("blocked", did_denied.reason)
+        ip_denied = self.controller.admit(did="did:ok", ip="10.9.9.9")
+        self.assertEqual((ip_denied.allowed, ip_denied.status_code), (False, 421))
+        self.assertEqual(ip_denied.headers(), {})
+
+    def test_blocklist_is_bounded_lru(self) -> None:
+        controller = AdmissionController(max_blocked=3)
+        for key in ("a", "b", "c", "d"):
+            controller.block(key)
+        self.assertEqual(len(controller), 3)
+        self.assertFalse(controller.is_blocked("a"))
+        self.assertTrue(controller.is_blocked("d"))
+        controller.block("b")  # refresh
+        controller.block("e")  # evicts c
+        self.assertTrue(controller.is_blocked("b"))
+        self.assertFalse(controller.is_blocked("c"))
+
+    def test_unblock_and_invalid_kind(self) -> None:
+        self.controller.block("did:x")
+        self.assertTrue(self.controller.unblock("did:x"))
+        self.assertFalse(self.controller.unblock("did:x"))
+        with self.assertRaises(ValueError):
+            self.controller.block("x", kind="nope")
+        with self.assertRaises(ValueError):
+            AdmissionController(max_blocked=0)
+
+    def test_unconfigured_buckets_allow(self) -> None:
+        controller = AdmissionController()
+        self.assertTrue(controller.admit(did="did:a", ip="10.0.0.1").allowed)
+        self.assertTrue(controller.admit().allowed)
 
 
 if __name__ == "__main__":
