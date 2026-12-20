@@ -10,7 +10,7 @@ lazily (PEP 562): the token-free core daemon must not depend on them, and
 
 from typing import Any
 
-from .agentmail_sdk import AgentMailClient, AttachmentStructuredExtractor, WebhookRegistry, build_agent_identity_card
+from .agent_email_sdk import AgentEmailClient, AttachmentStructuredExtractor, WebhookRegistry, build_agent_identity_card
 from .bitchat_ble_bridge import BitchatBLEMeshTopology, BitchatBLENodeAdapter
 from .reputation_ledger import GmailSecurityGuard, KeyTransparencyDirectory, ProtonPrivacyShield, PublicTrustGridLedger
 
@@ -37,7 +37,7 @@ def __getattr__(name: str) -> Any:
 __all__ = [
     "__version__",
     "AbundanceBackend",
-    "AgentMailClient",
+    "AgentEmailClient",
     "AttachmentStructuredExtractor",
     "WebhookRegistry",
     "build_agent_identity_card",

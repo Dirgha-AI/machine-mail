@@ -469,7 +469,7 @@ class ServerlessOrgMesh:
         self.abundance_escrow: Any = None
         self.relay_daemon: Any = None
         self.trust_grid: PublicTrustGridLedger = PublicTrustGridLedger()
-        from .agentmail_sdk import WebhookRegistry
+        from .agent_email_sdk import WebhookRegistry
         from .bitchat_ble_bridge import BitchatBLEMeshTopology
         from .commercial_cloud import CommercialTrustGridCloud
         from .machine_economy_depin import MachineEconomyDePINEngine

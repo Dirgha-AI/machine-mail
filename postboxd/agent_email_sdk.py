@@ -1,13 +1,12 @@
 """
-AgentMail (`agentmail.to`) & Resend Killer SDK, Real-Time Signed Webhooks & Attachment Extractor
-=================================================================================================
-(`postboxd/agentmail_sdk.py`)
+Agent Email SDK: Real-Time Signed Webhooks & Attachment Extractor
+==================================================================
+(`postboxd/agent_email_sdk.py`)
 
-Provides the 6 Developer-Experience (DX) weapons that make centralized cloud agent-email wrappers
-(`AgentMail`, `Resend`, `SendGrid`, `Mailgun`, `Nylas`) structurally obsolete:
+Provides a developer-experience layer for agent email over the Machine Mail (MIMP) engine:
 
-1. `AgentMailClient` (`inboxes`, `messages`, `threads`, `webhooks`, `search`):
-   - Drop-in 1-line replacement for `from agentmail import AgentMail`.
+1. `AgentEmailClient` (`inboxes`, `messages`, `threads`, `webhooks`, `search`):
+   - Drop-in compatibility with common hosted agent-email SDK shapes.
    - Zero-cost (`$0`) hardware-signed `.mimp` inbox creation in `<5 ms` on boot.
    - Instant Zero-DNS public bridge alias allocation (`<handle>@<org>.mimp.to`) for seamless
      bidirectional communication with legacy `@gmail.com` / `@company.com` addresses.
@@ -289,7 +288,7 @@ def build_agent_identity_card(mesh: Any, address: str) -> dict[str, Any]:
 
 
 class _InboxesNamespace:
-    def __init__(self, client: "AgentMailClient") -> None:
+    def __init__(self, client: "AgentEmailClient") -> None:
         self._client = client
 
     def create(
@@ -318,7 +317,7 @@ class _InboxesNamespace:
 
 
 class _MessagesNamespace:
-    def __init__(self, client: "AgentMailClient") -> None:
+    def __init__(self, client: "AgentEmailClient") -> None:
         self._client = client
 
     def send(
@@ -386,7 +385,7 @@ class _MessagesNamespace:
 
 
 class _ThreadsNamespace:
-    def __init__(self, client: "AgentMailClient") -> None:
+    def __init__(self, client: "AgentEmailClient") -> None:
         self._client = client
 
     def get(self, inbox_id: str, thread_id: str) -> list[dict[str, Any]]:
@@ -411,10 +410,10 @@ class _ThreadsNamespace:
         return list(by_thread.values())
 
 
-class AgentMailClient:
+class AgentEmailClient:
     """
-    Drop-In 1-Line Replacement SDK for `AgentMail` (`agentmail.to`) and `Resend`:
-        client = AgentMailClient(mesh)
+    Drop-in agent email SDK compatible with common hosted agent-email client shapes:
+        client = AgentEmailClient(mesh)
         inbox = client.inboxes.create(handle="sales-agent-01")
         client.messages.send(inbox_id=inbox["address"], to="ops@dirgha.mail", ...)
     """

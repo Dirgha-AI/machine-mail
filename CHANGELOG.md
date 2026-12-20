@@ -317,7 +317,7 @@ All notable architectural, cryptographic, protocol, and commercial clearinghouse
   - **Strict Zero-Trust UCAN Gate (`zero_trust_strict_ucan=True`):** Drops 100% of cold-contact mail at Stage 2 unless the sender holds a cryptographically signed `UCAN` capability.
 - **Live `BuckyDaemonHttpClient` Bridge to `Dirgha-AI/abundance-protocol` (`postboxd/abundance_escrow.py`):**
   - Connects `postboxd` directly to `@dirgha/abundance-protocol`'s `BuckyDaemon` Hono HTTP server (`POST /api/tasks`, `GET /api/nodes`, `POST /api/governance`, `GET /api/health`).
-- **Drop-In Agent Email SDK (`postboxd/agentmail_sdk.py`):**
+- **Drop-In Agent Email SDK (`postboxd/agent_email_sdk.py`):**
   - The client (`inboxes.create`, `inboxes.list`, `messages.send`, `messages.reply`, `messages.search`, `threads.get`, `threads.list`, `webhooks.register`) provides 1-line migration from centralized cloud agent-email wrappers at `$0` marginal M2M cost.
   - **`WebhookRegistry`:** Real-time HTTP `POST` webhook push signed by the recipient node's `NIST P-256` Hardware Enclave (`X-MIMP-Webhook-P256-Sig`).
   - **`AttachmentStructuredExtractor`:** Deterministic, zero-LLM-token sandboxed parser converting CSV tables, SARIF 2.1.0 security reports, JSON payloads, and key-value telemetry into compact Markdown tables + JSON inside the `QUARANTINED_DISPLAY_ONLY` plane (~80% token savings).

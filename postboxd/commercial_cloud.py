@@ -44,7 +44,7 @@ COMMERCIAL_PRICING_TIERS: list[dict[str, Any]] = [
     },
     {
         "tier_id": "pro_agent_builder",
-        "name": "Postbox Cloud Pro ('AgentMail Killer')",
+        "name": "Postbox Cloud Pro",
         "monthly_usd": 29,
         "m2m_mimp_emails": "Unlimited ($0 forever)",
         "legacy_bridged_emails_mo": 50000,

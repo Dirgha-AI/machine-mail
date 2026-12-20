@@ -672,7 +672,7 @@ class LoopbackJMAPServer:
                     return
 
                 if parsed.path == "/.well-known/mimp-agent.json":
-                    from .agentmail_sdk import build_agent_identity_card
+                    from .agent_email_sdk import build_agent_identity_card
 
                     qs = parse_qs(parsed.query)
                     addr = qs.get("address", [""])[0]
@@ -1099,7 +1099,7 @@ class LoopbackJMAPServer:
                     return
 
                 if self.path == "/api/v1/attachments/extract":
-                    from .agentmail_sdk import AttachmentStructuredExtractor
+                    from .agent_email_sdk import AttachmentStructuredExtractor
 
                     raw_b = (
                         base64.b64decode(req["data_base64"])
@@ -1363,7 +1363,7 @@ class PostboxMCPServer:
                 return {"jsonrpc": "2.0", "id": req_id, "result": res}
 
             if tool_name == "postbox_get_agent_card":
-                from .agentmail_sdk import build_agent_identity_card
+                from .agent_email_sdk import build_agent_identity_card
 
                 return {
                     "jsonrpc": "2.0",

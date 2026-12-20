@@ -1078,17 +1078,17 @@ class TestV10CompleteFeatures(unittest.TestCase):
             dropped_res = json.loads(resp.read().decode("utf-8"))
         self.assertEqual(dropped_res["action"], "DROPPED_BURNED_STEALTH_ALIAS")
 
-    def test_17_agentmail_compat_sdk_webhooks_fts_search_and_attachment_extractor(self) -> None:
+    def test_17_agent_email_sdk_webhooks_fts_search_and_attachment_extractor(self) -> None:
         """
-        Verify AgentMail Killer SDK (`postboxd/agentmail_sdk.py`):
-          1. 1-line `AgentMailClient`: `inboxes.create`, `messages.send`, `messages.reply`, `threads.get`.
+        Verify the agent email SDK (`postboxd/agent_email_sdk.py`):
+          1. 1-line `AgentEmailClient`: `inboxes.create`, `messages.send`, `messages.reply`, `threads.get`.
           2. Real-time HTTP Webhook push signed with the recipient's Hardware Enclave P-256 key.
           3. SQLite FTS5 & ranked semantic search (`messages.search` & `GET /api/v1/search`).
           4. Sandboxed Attachment-to-Markdown/JSON Extractor (`CSV`, `SARIF`, and key-value logs).
         """
-        from postboxd.agentmail_sdk import AgentMailClient, AttachmentStructuredExtractor
+        from postboxd.agent_email_sdk import AgentEmailClient, AttachmentStructuredExtractor
 
-        sdk = AgentMailClient(self.mesh)
+        sdk = AgentEmailClient(self.mesh)
         agent_card = sdk.inboxes.create(handle="sales-agent-07", enclave="TPM2.0", role="agent")
         self.assertEqual(agent_card["address"], "sales-agent-07@dirgha.mail")
         self.assertEqual(agent_card["public_bridge_alias"], "sales-agent-07.dirgha.mail@mimp.to")
