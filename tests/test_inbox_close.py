@@ -153,7 +153,7 @@ class TestUIMarkers(unittest.TestCase):
     def test_markers(self) -> None:
         for marker in ("Earlier message", "URLSearchParams", "noevents", "EventSource"):
             self.assertIn(marker, WEB_UI, marker)
-        self.assertEqual(len(TOOLS), 23)
+        self.assertEqual(len(TOOLS), 24)
 
 
 if __name__ == "__main__":

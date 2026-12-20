@@ -8,7 +8,7 @@ The 0.2.0–0.6.1 iterations below were internal pre-release builds and are kept
 - **Product name:** public brand is **Machine Mail** (a Dirgha project); console stays **Dirgha Inbox**.
 - **Identity & rail:** spec-conformant `did:key`, NIP-44 v2 / NIP-59 envelopes, live Nostr bridge verified over `wss://relay.primal.net` (NIP-59 gift wrap publish -> second-identity pull -> `VERIFIED_MACHINE`).
 - **Agent-safe gate:** nonce-fenced untrusted text, capability-gated typed intents, postage bonds, Avatar swarm triage, Paid Inbox escrow + ranked auction.
-- **Clients & agents:** 23-tool MCP server (stdio + POST /mcp), TLS IMAP/SMTP gateway with one-command `inbox k9-setup`, installable PWA with DakYak icons, monochrome dark/light console.
+- **Clients & agents:** 24-tool MCP server (stdio + POST /mcp), TLS IMAP/SMTP gateway with one-command `inbox k9-setup`, installable PWA with DakYak icons, monochrome dark/light console.
 - **Docs & release:** README with proof above the fold, DEMO_RUNBOOK, ROADMAP, threat model, audit RFP, claim-evidence map, reproducible SBOM.
 - **Tests:** 1,095 test functions across 82 test modules; CI matrix Ubuntu 3.11–3.13 + Windows 3.12 + audit gates.
 

@@ -76,7 +76,7 @@ One-page command sheet: `DEMO_RUNBOOK.md`.
 - [ ] **Relay reachable:** run the beat-4 publish and pull once before recording so
       `wss://relay.primal.net` is confirmed live from this network.
 - [ ] **MCP terminal ready:** `py -m inbox mcp` already tested once with the
-      `tools/list` request (23 tools).
+      `tools/list` request (24 tools).
 
 ---
 
@@ -194,9 +194,9 @@ is pull-only today, so the publish step is a one-line Python API call. On camera
    ```
 
    Send `initialize`, then
-   `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}` — show the 23
+   `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}` — show the 24
    `inbox_*` tool names scroll by.
-   Voice: *Agents don't need a UI — the same inbox is 23 MCP tools: list, read,
+   Voice: *Agents don't need a UI — the same inbox is 24 MCP tools: list, read,
    triage, approve, bid, run the swarm.*
 
 Notes: keep `nostr-demo.db` separate from the server's `inbox.db` so neither process
@@ -257,7 +257,7 @@ Do not add these to the main cut unless you cut something else; 4:00 is the targ
 
 - 1,000+ tests pass on Windows and Linux (1,095 test functions counted in `tests/`
   on 2026-12-20); zero runtime dependencies (stdlib only).
-- 23-tool MCP server over stdio and `POST /mcp`.
+- 24-tool MCP server over stdio and `POST /mcp`.
 - NIP-44 v2, `did:key` and NIP-01 conformance verified against official vectors.
 - Paid Inbox rails: ledger, Cashu NUT-10 bonds, Abundance tUSD8 escrow, Stripe /
   Razorpay / Lemon Squeezy / Paddle signed webhooks, x402 (USDC on Base). Rails are

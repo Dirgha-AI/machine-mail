@@ -34,7 +34,7 @@ Exposed at `GET /api/taxonomy` and as the MCP resource `inbox://taxonomy`.
 
 JSON-RPC 2.0 over stdio (also served over HTTP at `POST /mcp`); the same store
 the web console uses, so humans and agents work one inbox together. The server
-defines 23 tools; the core ones:
+defines 24 tools; the core ones:
 
 | Tool | Purpose |
 |---|---|
@@ -48,6 +48,7 @@ defines 23 tools; the core ones:
 | `inbox_list_avatars` | Avatar teammates and their assignments |
 | `inbox_assign_avatar` | assign a thread to an Avatar |
 | `inbox_run_swarm` | bounded Avatar swarm triage (proposes only) |
+| `inbox_compose` | compose a new mail or reply (`reply_to_thread`); local `@dirgha.mail` recipients land in INBOX |
 
 ## 4. Avatars and swarm (`inbox/avatars.py`, `inbox/swarm.py`)
 

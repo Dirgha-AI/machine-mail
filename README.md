@@ -61,7 +61,7 @@ python -m inbox serve --port 8090
 | **Payment rails** — ledger, Cashu NUT-10 bonds, Abundance tUSD8 escrow (optional LND HODL path in `postboxd/abundance_escrow.py`), Stripe / Razorpay / Lemon Squeezy / Paddle signed webhooks, x402 challenge; replay-safe settlement | implemented (no live provider keys) |
 | **Identity** — `did:key` (secp256k1 + P-256), NIP-44 v2, NIP-59 sealed envelopes, Double Ratchet, UCAN capabilities, Key Transparency (Merkle inclusion, signed checkpoints, consistency proofs, witness cosignatures, split-view detection) | implemented; hardware enclaves: Windows CNG live, Linux TPM/macOS modelled |
 | **Relay transport** — local relay NIP-01/09/11/40/42/45/65 (optional NIP-86 admin; NIP-77 hook only, no full negentropy), WebSocket client, live bridge (`inbox/nostr_sync.py`: pull/publish kind-1059 gift wraps, NIP-17 kind-14 DMs), per-DID admission and spam policy | implemented; verified over a public relay |
-| **MCP & standards** — **23-tool MCP** server (stdio + `POST /mcp`), A2A agent card, ACP bridge, scoped tool tokens, signed receipts, untrusted-text injection guard | implemented |
+| **MCP & standards** — **24-tool MCP** server (stdio + `POST /mcp`), A2A agent card, ACP bridge, scoped tool tokens, signed receipts, untrusted-text injection guard | implemented |
 | **Mail clients** — TLS-required IMAP4rev1 + SMTP gateway with scoped app passwords; `inbox k9-setup` prints the K-9/Thunderbird setup card with a self-signed P-256 cert and probed ports | verified on K-9 Mail on Android (2026-12-21); protocol-tested |
 | **Persistence & attachments** — SQLite WAL (`--db`), SHA-256 content-addressed attachments with an 8 MiB cap | implemented |
 | **Auth** — NIP-98-style signed requests (BIP-340, replay cache, roles viewer/approver/admin) via `INBOX_AUTH_KEYS`; protects API/MCP clients only, not the browser console | implemented |
@@ -98,7 +98,7 @@ python -m inbox serve --port 8090
 
 ## For agents & machines
 
-- **MCP** — `python -m inbox mcp` (JSON-RPC over stdio) or `POST /mcp`. The **23-tool MCP** surface includes `inbox_list_threads`, `inbox_get_thread`, `inbox_triage_thread`, `inbox_act`, `inbox_run_swarm`, `inbox_place_bid`, `inbox_attach`, `inbox_import_rumor` and the `inbox://taxonomy` resource.
+- **MCP** — `python -m inbox mcp` (JSON-RPC over stdio) or `POST /mcp`. The **24-tool MCP** surface includes `inbox_list_threads`, `inbox_get_thread`, `inbox_triage_thread`, `inbox_compose`, `inbox_act`, `inbox_run_swarm`, `inbox_place_bid`, `inbox_attach`, `inbox_import_rumor` and the `inbox://taxonomy` resource.
 - **A2A card, ACP bridge, scoped tool tokens, signed receipts** — [`docs/31-AGENT-TOOLING.md`](docs/31-AGENT-TOOLING.md).
 - **Paid Inbox** — [`docs/26-PAID-INBOX.md`](docs/26-PAID-INBOX.md): recipient price policy, fixed price + priority auction, escrow rails, refund/slash policy, withdrawals.
 - **Spam and admission** — [`docs/20-SPAM-AND-DDOS-DEFENSE.md`](docs/20-SPAM-AND-DDOS-DEFENSE.md), [`docs/31-SPAM-POLICY-REPUTATION.md`](docs/31-SPAM-POLICY-REPUTATION.md): adaptive Hashcash gate, per-DID admission, postage bonds, CaMeL split-plane firewall, TrustGrid.

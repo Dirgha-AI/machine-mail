@@ -115,7 +115,7 @@ py -m inbox mcp
 ```
 
 The server speaks JSON-RPC over stdio: send `initialize`, then
-`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}` — expect **23**
+`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}` — expect **24**
 `inbox_*` tools.
 
 ---
@@ -155,6 +155,6 @@ With the server on `:8090`:
 - `/healthz` returns `{"ok": true, ...}`
 - all six demo threads render
 - `/icon-192.png`, `/icon-512.png`, `/icon-512-maskable.png` return 200 PNGs
-- `py -m inbox mcp` lists 23 tools
+- `py -m inbox mcp` lists 24 tools
 
 Demo beats and timings: `docs/28-DEMO-SCRIPT.md`.

@@ -229,6 +229,22 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["rumor"],
         },
     },
+    {
+        "name": "inbox_compose",
+        "description": "Compose a new mail or reply in the inbox; local @dirgha.mail recipients are delivered to INBOX (external recipients go to Sent). Pass reply_to_thread to append a reply to an existing thread (subject defaults to 'Re: <thread subject>' when omitted).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "from": {"type": "string", "default": "laptop@dirgha.mail"},
+                "to": {"type": "string"},
+                "subject": {"type": "string"},
+                "body": {"type": "string"},
+                "reply_to_thread": {"type": "string"},
+                "attachments": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["to", "body"],
+        },
+    },
 ]
 
 
@@ -479,6 +495,27 @@ class InboxMCPServer:
             code, payload = self.store.import_mimp_rumor(
                 args.get("rumor") if isinstance(args.get("rumor"), dict) else {},
                 str(args.get("trust", "UNVERIFIED_LEGACY")), int(args.get("trust_score", 350)),
+            )
+            if code != 200:
+                return fail({"status": code, **payload})
+            return ok(payload)
+        if name == "inbox_compose":
+            if args.get("body") is None:
+                return fail({"status": 400, "error": "body is required"})
+            from_addr = str(args.get("from") or "laptop@dirgha.mail")
+            to_addr = str(args.get("to") or "")
+            subject = str(args.get("subject") or "")
+            body = str(args.get("body") or "")
+            reply_raw = args.get("reply_to_thread")
+            reply_to = str(reply_raw) if reply_raw else None
+            if reply_to and not subject.strip():
+                target = self.store.thread(reply_to)
+                if target is not None:
+                    subject = f"Re: {target.get('subject', '')}"
+            attachments = args.get("attachments") if isinstance(args.get("attachments"), list) else None
+            code, payload = self.store.compose(
+                from_addr, to_addr, subject, body,
+                reply_to_thread=reply_to, attachments=attachments,
             )
             if code != 200:
                 return fail({"status": code, **payload})
