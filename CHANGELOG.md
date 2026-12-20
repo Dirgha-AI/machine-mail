@@ -1,5 +1,18 @@
 # Changelog — Postboxd (`MIMP`)
 
+## [Unreleased] — 2026-12-19 (MM6 transport truth)
+
+- **Transport capability registry** (`postboxd/transport_registry.py`): every bearer declares availability plus an honesty label (`real` / `simulated` / `mock` / `unavailable`) and a licence boundary (`permissive` / `injectable-only` / `not-bundled`). Exposed as `postbox transports [--json] [--blossom-url URL]`; docs and UIs read the same matrix instead of over-claiming.
+- **Transport adapters** (`postboxd/transport_adapters.py`, stdlib only):
+  - `BlossomBlobAdapter` — HTTP BUD-01 upload/download; every download is verified against its SHA-256 content address before it is returned.
+  - `ReticulumSidecarAdapter` — JSON-lines request/response protocol over an injected sidecar transport; unsolicited events are queued, the sidecar is never imported.
+  - `MeshtasticAdapter` — thin length-prefixed JSON client over an injected serial/TCP boundary; the vendor client is never imported.
+  - `BLECourier` — store-and-forward over an injected GATT boundary with fragment reassembly, duplicate suppression, TTL expiry and spray-and-wait copy budgets.
+- **Licence boundary doc** (`docs/31-TRANSPORT-LICENSE-BOUNDARY.md`): per-transport dependency licence status and what ships vs. what stays optional/external.
+- **Tests** (`tests/test_transport_truth.py`, 63 tests): registry honesty labels, Blossom hash verification, mock Reticulum sidecar, mock Meshtastic device, BLE courier dedupe/TTL/fragmentation, clean skips (iroh extra, real device, real sidecar) and CLI output.
+- **Fixed** a pre-existing socketpair race in `tests/test_iroh_blobs.py` (sender closed the stream before the receiver wrote its GET request).
+- No new runtime dependencies; no third-party transport code bundled.
+
 ## [Unreleased] — 2026-12-19 (relay completeness)
 
 - **Relay completeness (`postboxd/nostr_relay.py`, `postboxd/nostr_ws_client.py`):**

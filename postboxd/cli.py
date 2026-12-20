@@ -698,6 +698,16 @@ def main() -> None:
     p_service.add_argument("--db-dir", default="./.postboxd_data")
     p_service.add_argument("--out-dir", default=None)
 
+    p_transports = sub.add_parser(
+        "transports", help="Show the transport capability matrix (availability + honesty labels)"
+    )
+    p_transports.add_argument("--json", action="store_true", help="Machine-readable output")
+    p_transports.add_argument(
+        "--blossom-url",
+        default=os.environ.get("BLOSSOM_SERVER_URL", ""),
+        help="Blossom server URL to probe (defaults to BLOSSOM_SERVER_URL)",
+    )
+
     p_status = sub.add_parser("status", help="Show local DIDs, npub, relays, contacts and honest capability limits")
     p_status.add_argument("--org", default="acme.mimp")
     p_status.add_argument("--db-dir", default="./.postboxd_data")
@@ -731,6 +741,15 @@ def main() -> None:
             out_dir=args.out_dir,
         )
         print(json.dumps(res, indent=2), flush=True)
+    elif args.cmd == "transports":
+        from postboxd.transport_registry import build_transport_registry
+
+        registry = build_transport_registry(blossom_url=args.blossom_url or None)
+        if args.json:
+            print(json.dumps(registry.to_dict(), indent=2), flush=True)
+        else:
+            for line in registry.render_lines():
+                print(line, flush=True)
     elif args.cmd == "join":
         res = run_cli_join(
             invite_url_or_token=args.invite,
