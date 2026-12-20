@@ -1,5 +1,15 @@
 # Changelog — Postboxd (`MIMP`)
 
+## [Unreleased] — 2026-12-19
+
+- Release readiness (owner-gated): `docs/35-RELEASE-CHECKLIST.md` (version bump,
+  changelog cut, build/sign, SBOM, test matrix, PyPI trusted publisher,
+  announcement, rollback), `docs/36-ANNOUNCEMENT-DRAFT.md`, and
+  `scripts/release-dry-run.py` - validates version consistency, builds
+  sdist+wheel, installs the wheel into a throwaway venv, smokes both entry
+  points, proves the CycloneDX SBOM is reproducible and prints the upload plan
+  while performing zero uploads or network calls (`tests/test_release_dry_run.py`
+  blocks sockets in every child process to prove it).
 ## [Unreleased] — MM10 mobile/desktop clients
 
 - IMAP/SMTP gateway: STARTTLS (default) or implicit TLS; cleartext credentials refused by default (`--allow-cleartext-mailgw` is a dev-only opt-in). SASL PLAIN/LOGIN accepted over TLS only; IMAP `IDLE`/`APPEND` supported.
