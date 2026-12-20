@@ -25,10 +25,13 @@ from __future__ import annotations
 import base64
 import email
 import email.policy
+import re
 import socketserver
 import ssl
 import threading
+import time
 from dataclasses import dataclass
+from email.utils import formatdate, getaddresses
 from typing import Any, Callable, Protocol
 
 from .store import InboxStore
@@ -210,6 +213,9 @@ def _message_parts(raw: bytes) -> tuple[str, str, str, str]:
 # IMAP4rev1 (subset sufficient for imaplib / Thunderbird / K-9)
 # ---------------------------------------------------------------------------
 
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
 
 def _imap_list(store: InboxStore) -> list[dict[str, Any]]:
     """Messages exposed as INBOX: the latest message of each non-deleted thread."""
@@ -225,19 +231,320 @@ def _imap_list(store: InboxStore) -> list[dict[str, Any]]:
     return out
 
 
+def _entry_timestamp(entry: dict[str, Any]) -> int:
+    """UNIX timestamp of an exposed message (message, else thread created_at)."""
+    for raw in (entry["msg"].get("created_at"), entry["thread"].get("created_at")):
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            continue
+    return 0
+
+
+def _imap_internaldate(entry: dict[str, Any]) -> str:
+    """RFC 3501 date-time, e.g. ``04-Nov-2022 22:57:24 +0000`` (fixed English)."""
+    tm = time.gmtime(_entry_timestamp(entry))
+    return (
+        f"{tm.tm_mday:02d}-{_MONTHS[tm.tm_mon - 1]}-{tm.tm_year:04d} "
+        f"{tm.tm_hour:02d}:{tm.tm_min:02d}:{tm.tm_sec:02d} +0000"
+    )
+
+
 def _rfc822(entry: dict[str, Any]) -> bytes:
     t, m = entry["thread"], entry["msg"]
     headers = [
         f"From: {m.get('from', 'unknown@acme.mimp')}",
         f"To: operator@acme.mimp",
         f"Subject: {t.get('subject', '')}",
-        f"Date: Thu, 01 Jan 2026 00:00:00 +0000",
+        f"Date: {formatdate(_entry_timestamp(entry), usegmt=True)}",
         f"Message-ID: <{m.get('id', 'msg')}@acme.mimp>",
         "MIME-Version: 1.0",
         "Content-Type: text/plain; charset=utf-8",
     ]
     body = (m.get("human_markdown") or "").replace("\r\n", "\n").replace("\n", "\r\n")
     return ("\r\n".join(headers) + "\r\n\r\n" + body + "\r\n").encode("utf-8")
+
+
+# ---- IMAP string/envelope helpers (all output is bytes: wire-exact) ------
+
+
+def _imap_quote(text: str | None) -> bytes:
+    """Quoted IMAP string (UTF-8, backslash/quote escaped); NIL for empty."""
+    if text is None or text == "":
+        return b"NIL"
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+    return b'"' + escaped.encode("utf-8") + b'"'
+
+
+def _unfold(text: str) -> str:
+    """Unfold an RFC 5322 header value into one whitespace-normalised line."""
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+def _header_str(msg: email.message.Message, name: str) -> str:
+    values = msg.get_all(name)
+    if not values:
+        return ""
+    return _unfold(" ".join(str(v) for v in values))
+
+
+def _address_list(msg: email.message.Message, name: str) -> bytes:
+    """``((name adl mailbox host)...)`` address list, or NIL when absent."""
+    values = msg.get_all(name)
+    if not values:
+        return b"NIL"
+    pairs = getaddresses([str(v) for v in values])
+    items: list[bytes] = []
+    for display_name, addr in pairs:
+        addr = addr.strip()
+        if not addr and not display_name:
+            continue
+        if "@" in addr:
+            mailbox, host = addr.rsplit("@", 1)
+        else:
+            mailbox, host = addr, ""
+        items.append(
+            b"(" + _imap_quote(display_name) + b" NIL "
+            + _imap_quote(mailbox) + b" " + _imap_quote(host) + b")"
+        )
+    if not items:
+        return b"NIL"
+    return b"(" + b" ".join(items) + b")"
+
+
+def _envelope(entry: dict[str, Any], raw: bytes) -> bytes:
+    """Standard 10-field ENVELOPE built from the rendered RFC 5322 message."""
+    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    from_addrs = _address_list(msg, "From")
+    sender = _address_list(msg, "Sender") if msg.get("Sender") else from_addrs
+    reply_to = _address_list(msg, "Reply-To") if msg.get("Reply-To") else from_addrs
+    fields = [
+        _imap_quote(_header_str(msg, "Date")),
+        _imap_quote(_header_str(msg, "Subject")),
+        from_addrs,
+        sender,
+        reply_to,
+        _address_list(msg, "To"),
+        _address_list(msg, "Cc"),
+        _address_list(msg, "Bcc"),
+        _imap_quote(_header_str(msg, "In-Reply-To")),
+        _imap_quote(_header_str(msg, "Message-ID")),
+    ]
+    return b"(" + b" ".join(fields) + b")"
+
+
+def _bodystructure(entry: dict[str, Any], raw: bytes) -> bytes:
+    """Minimal single-part BODYSTRUCTURE for the rendered text body."""
+    _head, _sep, body = raw.partition(b"\r\n\r\n")
+    size = len(body)
+    lines = body.count(b"\n")
+    return (
+        b'("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" '
+        + str(size).encode("ascii") + b" " + str(lines).encode("ascii") + b")"
+    )
+
+
+def _header_block(head: bytes) -> bytes:
+    return head + b"\r\n\r\n" if head else b"\r\n"
+
+
+def _match_header_lines(head: bytes, field: str) -> list[bytes]:
+    """All (folded) header lines in ``head`` whose field name matches, case-blind."""
+    want = field.strip().encode("utf-8", "replace") + b":"
+    lines = head.split(b"\r\n")
+    out: list[bytes] = []
+    i = 0
+    while i < len(lines):
+        if lines[i][: len(want)].upper() == want.upper():
+            out.append(lines[i])
+            i += 1
+            while i < len(lines) and lines[i][:1] in (b" ", b"\t"):
+                out.append(lines[i])
+                i += 1
+            continue
+        i += 1
+    return out
+
+
+def _header_fields_block(head: bytes, fields: list[str], exclude: bool = False) -> bytes:
+    """Header lines for ``fields`` (requested order, repeats honoured) + blank line."""
+    out: list[bytes] = []
+    if exclude:
+        keep = {
+            line
+            for f in fields
+            for line in _match_header_lines(head, f)
+        }
+        for line in head.split(b"\r\n"):
+            if line and line not in keep:
+                out.append(line)
+    else:
+        for f in fields:
+            out.extend(_match_header_lines(head, f))
+    return b"\r\n".join(out) + b"\r\n\r\n" if out else b"\r\n"
+
+
+def _parse_field_list(section: str) -> list[str]:
+    """Field names from ``HEADER.FIELDS (FROM TO ...)`` section text."""
+    inner = section.partition("(")[2].partition(")")[0]
+    return [f.strip().strip('"') for f in inner.split() if f.strip().strip('"')]
+
+
+# ---- FETCH item parsing ---------------------------------------------------
+
+
+def _tokenize_fetch_items(text: str) -> list[str]:
+    """Split a FETCH item list at top level, honouring (...) and [...]."""
+    s = (text or "").strip()
+    if s.startswith("("):
+        depth = 0
+        end = -1
+        for i, ch in enumerate(s):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    end = i
+                    break
+        if end == len(s) - 1:
+            s = s[1:end]
+    tokens: list[str] = []
+    cur: list[str] = []
+    bracket = paren = 0
+    for ch in s:
+        if ch == "[":
+            bracket += 1
+        elif ch == "]":
+            bracket = max(0, bracket - 1)
+        elif ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren = max(0, paren - 1)
+        if ch == " " and bracket == 0 and paren == 0:
+            if cur:
+                tokens.append("".join(cur).strip("()"))
+                cur = []
+        else:
+            cur.append(ch)
+    tail = "".join(cur).strip("()")
+    if tail:
+        tokens.append(tail)
+    return [t for t in tokens if t]
+
+
+def _parse_partial(tail: str) -> tuple[int, int | None] | None:
+    """``<start.count>`` / ``<start>`` partial fetch suffix -> (start, count)."""
+    if not tail.startswith("<") or not tail.endswith(">"):
+        return None
+    inner = tail[1:-1]
+    if "." in inner:
+        a, _, b = inner.partition(".")
+        return (int(a) if a.isdigit() else 0, int(b) if b.isdigit() else None)
+    return (int(inner) if inner.isdigit() else 0, None)
+
+
+def _parse_fetch_item(token: str) -> dict[str, Any] | None:
+    u = token.upper()
+    simple = {
+        "UID": "uid",
+        "FLAGS": "flags",
+        "INTERNALDATE": "internaldate",
+        "RFC822.SIZE": "size",
+        "ENVELOPE": "envelope",
+        "BODYSTRUCTURE": "bodystructure",
+    }
+    if u in simple:
+        return {"kind": simple[u]}
+    if u == "RFC822":
+        return {"kind": "literal", "section": "full", "label": b"RFC822", "fields": None, "partial": None}
+    if u == "RFC822.HEADER":
+        return {"kind": "literal", "section": "header", "label": b"RFC822.HEADER", "fields": None, "partial": None}
+    if u == "RFC822.TEXT":
+        return {"kind": "literal", "section": "text", "label": b"RFC822.TEXT", "fields": None, "partial": None}
+    if u.startswith("BODY") and "[" in token:
+        core, _, rest = token.partition("[")
+        section, _, tail = rest.partition("]")
+        core_u, section_u = core.upper(), section.strip().upper()
+        if core_u not in ("BODY", "BODY.PEEK"):
+            return None
+        # RFC 3501: the response label never carries .PEEK (K-9 looks up "BODY").
+        label = "BODY[" + section.strip() + "]"
+        partial = _parse_partial(tail)
+        if partial is not None:
+            label += f"<{partial[0]}>"
+        if section_u == "":
+            sec = "full"
+        elif section_u == "HEADER":
+            sec = "header"
+        elif section_u == "TEXT":
+            sec = "text"
+        elif section_u.startswith("HEADER.FIELDS.NOT"):
+            sec = "headerfieldsnot"
+        elif section_u.startswith("HEADER.FIELDS"):
+            sec = "headerfields"
+        elif re.fullmatch(r"[0-9]+(\.[0-9]+)*", section_u):
+            sec = "text"  # single-part text body: MIME part == the body
+        else:
+            return None
+        fields = _parse_field_list(section) if sec in ("headerfields", "headerfieldsnot") else None
+        return {"kind": "literal", "section": sec, "label": label.encode("utf-8"), "fields": fields, "partial": partial}
+    return None
+
+
+def _parse_fetch_items(items: str) -> list[dict[str, Any]]:
+    tokens = _tokenize_fetch_items(items)
+    if not tokens:
+        tokens = ["RFC822"]  # bare `FETCH n` keeps the historical default
+    specs: list[dict[str, Any]] = []
+    for tok in tokens:
+        spec = _parse_fetch_item(tok)
+        if spec is not None:
+            specs.append(spec)
+    return specs
+
+
+def _fetch_response(seq: int, entry: dict[str, Any], specs: list[dict[str, Any]]) -> bytes | None:
+    """One ``* n FETCH (...)`` response with only the requested items, in order."""
+    raw = _rfc822(entry)
+    head, _sep, body = raw.partition(b"\r\n\r\n")
+    parts: list[bytes] = []
+    for spec in specs:
+        kind = spec["kind"]
+        if kind == "uid":
+            parts.append(b"UID " + str(seq).encode("ascii"))
+        elif kind == "flags":
+            flags = b"\\Seen" + (b" \\Flagged" if entry["starred"] else b"")
+            parts.append(b"FLAGS (" + flags + b")")
+        elif kind == "internaldate":
+            parts.append(b'INTERNALDATE "' + _imap_internaldate(entry).encode("ascii") + b'"')
+        elif kind == "size":
+            parts.append(b"RFC822.SIZE " + str(len(raw)).encode("ascii"))
+        elif kind == "envelope":
+            parts.append(b"ENVELOPE " + _envelope(entry, raw))
+        elif kind == "bodystructure":
+            parts.append(b"BODYSTRUCTURE " + _bodystructure(entry, raw))
+        else:  # literal
+            section = spec["section"]
+            if section == "full":
+                data = raw
+            elif section == "header":
+                data = _header_block(head)
+            elif section == "headerfields":
+                data = _header_fields_block(head, spec["fields"] or [])
+            elif section == "headerfieldsnot":
+                data = _header_fields_block(head, spec["fields"] or [], exclude=True)
+            else:  # "text"
+                data = body
+            start, count = spec["partial"] or (0, None)
+            if start:
+                data = data[start:]
+            if count is not None:
+                data = data[:count]
+            parts.append(spec["label"] + b" {" + str(len(data)).encode("ascii") + b"}\r\n" + data)
+    if not parts:
+        return None
+    return b"* " + str(seq).encode("ascii") + b" FETCH (" + b" ".join(parts) + b")\r\n"
 
 
 class _IMAPHandler(_MailHandler):
@@ -262,6 +569,14 @@ class _IMAPHandler(_MailHandler):
                     self._capability(tag)
                 elif cmd == "NOOP":
                     self._ok(tag, "NOOP completed")
+                elif cmd == "ID":
+                    # RFC 2971: optional client identification; NIL = "nothing to disclose".
+                    self.wfile.write(b"* ID NIL\r\n")
+                    self._ok(tag, "ID completed")
+                elif cmd == "NAMESPACE":
+                    # RFC 2342: personal namespace is the empty prefix with "/" delimiter.
+                    self.wfile.write(b'* NAMESPACE (("" "/")) NIL NIL\r\n')
+                    self._ok(tag, "NAMESPACE completed")
                 elif cmd == "LOGOUT":
                     self.wfile.write(b"* BYE Dirgha Inbox signing off\r\n")
                     self._ok(tag, "LOGOUT completed")
@@ -340,9 +655,17 @@ class _IMAPHandler(_MailHandler):
                     self.wfile.write(f"* {len(entries)} EXISTS\r\n".encode())
                     self.wfile.write(b"* 0 RECENT\r\n")
                     self.wfile.write(b"* FLAGS (\\Seen \\Answered \\Flagged \\Deleted \\Draft)\r\n")
+                    self.wfile.write(
+                        b"* OK [PERMANENTFLAGS (\\Seen \\Answered \\Flagged \\Deleted \\Draft)] "
+                        b"Flags permitted\r\n"
+                    )
+                    if entries:
+                        self.wfile.write(b"* OK [UNSEEN 1] First unseen\r\n")
                     self.wfile.write(b"* OK [UIDVALIDITY 1] UIDs valid\r\n")
                     self.wfile.write(f"* OK [UIDNEXT {len(entries) + 1}] Predicted next UID\r\n".encode())
                     self._ok(tag, f"[READ-WRITE] {cmd} completed")
+                elif cmd == "STATUS":
+                    self._status(tag, rest, store)
                 elif cmd == "CLOSE":
                     self._ok(tag, "CLOSE completed")
                 elif cmd == "UID":
@@ -377,13 +700,54 @@ class _IMAPHandler(_MailHandler):
 
     # ---- helpers ---------------------------------------------------------
     def _capability(self, tag: str) -> None:
-        caps = ["IMAP4rev1"]
+        caps = ["IMAP4rev1", "ID", "NAMESPACE", "IDLE"]
         if self._auth_available():
             caps += ["AUTH=PLAIN", "AUTH=LOGIN"]
         elif getattr(self.server, "tls_context", None) is not None:
             caps += ["STARTTLS", "LOGINDISABLED"]
         self.wfile.write(f"* CAPABILITY {' '.join(caps)}\r\n".encode())
         self._ok(tag, "CAPABILITY completed")
+
+    def _status(self, tag: str, rest: str, store: InboxStore) -> None:
+        """RFC 3501 STATUS: only the requested items, in the requested order."""
+        text = rest.strip()
+        if text.startswith('"'):
+            i = 1
+            while i < len(text):
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if text[i] == '"':
+                    break
+                i += 1
+            mailbox = text[1:i].replace('\\"', '"').replace("\\\\", "\\")
+            items_txt = text[i + 1 :].strip()
+        else:
+            mailbox, _, items_txt = text.partition(" ")
+            items_txt = items_txt.strip()
+        if items_txt.startswith("(") and items_txt.endswith(")"):
+            items_txt = items_txt[1:-1]
+        requested = [tok.upper() for tok in items_txt.split() if tok]
+        if not requested:
+            self._bad(tag, "STATUS requires an item list")
+            return
+        entries = _imap_list(store)
+        n = len(entries)
+        values = {
+            "MESSAGES": n,
+            "RECENT": 0,
+            "UIDNEXT": n + 1,
+            "UIDVALIDITY": 1,
+            "UNSEEN": n,
+        }
+        parts = [f"{item} {values[item]}" for item in requested if item in values]
+        if not parts:
+            self._bad(tag, "STATUS: no supported items requested")
+            return
+        quoted = '"' + mailbox.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        self.wfile.write(f"* STATUS {quoted} ({' '.join(parts)})\r\n".encode("utf-8"))
+        self.wfile.flush()
+        self._ok(tag, "STATUS completed")
 
     def _read_continuation(self) -> str | None:
         """Read a client continuation line; ``None`` means the client cancelled."""
@@ -472,44 +836,46 @@ class _IMAPHandler(_MailHandler):
         self.wfile.flush()
 
     def _select_indices(self, spec: str, total: int, uid_mode: bool) -> list[int]:
+        spec = (spec or "").strip()
         if spec == "":
             return []
-        if spec == "*":
-            return list(range(1, total + 1))
-        if ":" in spec:
-            a, _, b = spec.partition(":")
-            start = total if a == "*" else int(a) if a.isdigit() else 1
-            end = total if b == "*" else int(b) if b.isdigit() else 1
-            lo, hi = sorted((start, end))
-            return [i for i in range(max(1, lo), min(total, hi) + 1)]
-        return [int(spec)] if spec.isdigit() and 1 <= int(spec) <= total else []
+        out: list[int] = []
+        seen: set[int] = set()
+        for part in spec.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if part == "*":
+                indices = list(range(1, total + 1))
+            elif ":" in part:
+                a, _, b = part.partition(":")
+                start = total if a == "*" else int(a) if a.isdigit() else 1
+                end = total if b == "*" else int(b) if b.isdigit() else 1
+                lo, hi = sorted((start, end))
+                indices = [i for i in range(max(1, lo), min(total, hi) + 1)]
+            else:
+                indices = [int(part)] if part.isdigit() and 1 <= int(part) <= total else []
+            for i in indices:
+                if i not in seen:
+                    seen.add(i)
+                    out.append(i)
+        return out
 
     def _uid_fetch(self, tag: str, rest: str, store: InboxStore, uid_mode: bool) -> None:
-        # rest looks like "1:* (UID FLAGS RFC822)" or "1 (BODY[])"
-        args = rest.split(" ", 1)
-        if len(args) == 1 and not uid_mode:
-            spec, items = args[0], "(RFC822)"
-        elif uid_mode and len(args) >= 2:
-            # called from UID FETCH: rest = "<sub> <spec> <items>"
+        # rest looks like "FETCH 1:* (UID FLAGS RFC822)" (UID mode)
+        # or "1:* (UID FLAGS RFC822)" (non-UID FETCH).
+        if uid_mode:
             _sub, _, after = rest.partition(" ")
-            a2 = after.split(" ", 1)
-            spec = a2[0]
-            items = a2[1] if len(a2) > 1 else "(RFC822)"
+            spec, _, items = after.partition(" ")
         else:
-            spec = args[0]
-            items = args[1] if len(args) > 1 else "(RFC822)"
+            spec, _, items = rest.partition(" ")
+        specs = _parse_fetch_items(items)
         entries = _imap_list(store)
         total = len(entries)
-        items_u = items.upper()
         for i in self._select_indices(spec, total, uid_mode):
-            e = entries[i - 1]
-            flags = "\\Seen" + (" \\Flagged" if e["starred"] else "")
-            body = _rfc822(e)
-            if "RFC822" in items_u or "BODY" in items_u:
-                head = f"* {i} FETCH (UID {i} FLAGS ({flags}) RFC822 {{{len(body)}}}\r\n".encode()
-                self.wfile.write(head + body + b")\r\n")
-            else:
-                self.wfile.write(f"* {i} FETCH (UID {i} FLAGS ({flags}))\r\n".encode())
+            chunk = _fetch_response(i, entries[i - 1], specs)
+            if chunk:
+                self.wfile.write(chunk)
         self.wfile.flush()
         self._ok(tag, "UID FETCH completed" if uid_mode else "FETCH completed")
 
