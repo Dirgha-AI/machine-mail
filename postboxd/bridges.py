@@ -685,6 +685,20 @@ class LoopbackJMAPServer:
                         })
                     return
 
+                if parsed.path == "/.well-known/agent-card.json":
+                    from .a2a_card import A2A_MEDIA_TYPE, build_inbox_agent_card
+
+                    host = self.headers.get("Host") or (
+                        f"{self.server.server_address[0]}:{self.server.server_address[1]}"
+                    )
+                    body = json.dumps(build_inbox_agent_card(f"http://{host}"), sort_keys=True).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", A2A_MEDIA_TYPE)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+
                 if parsed.path == "/api/v1/search":
                     qs = parse_qs(parsed.query)
                     addr = qs.get("address", [next(iter(mesh.nodes.keys()), "")])[0]

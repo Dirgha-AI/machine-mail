@@ -12,6 +12,7 @@ import urllib.request
 
 from postboxd.ratelimit import TokenBucketLimiter
 
+from inbox.mailauth import MailAuth
 from inbox.mailgw import IMAPGateway
 from inbox.mcp import TOOLS, InboxMCPServer
 from inbox.server import InboxHTTPServer
@@ -124,7 +125,8 @@ class TestHealthAndMCPHttp(unittest.TestCase):
 class TestGatewayGarbage(unittest.TestCase):
     def test_garbage_then_valid_imap_session(self) -> None:
         store = InboxStore()
-        gw = IMAPGateway(store, "127.0.0.1", 0)
+        gw = IMAPGateway(store, "127.0.0.1", 0, allow_cleartext=True,
+                         auth=MailAuth(None, allow_dev_login=True))
         host, port = gw.start()
         try:
             sock = socket.create_connection((host, port), timeout=5)

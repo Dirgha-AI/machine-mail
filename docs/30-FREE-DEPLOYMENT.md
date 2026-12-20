@@ -10,11 +10,11 @@ free relays, free payment rails and free backups.
 > automatically when `INBOX_AUTH_KEYS` (JSON `{"<pubkey_hex>": "admin"}`) or
 > `INBOX_AUTH_KEYS_FILE` is set; with no keys the console behaves as before
 > (local demo). When enabled, `/api/*` and `/mcp` require a signed request;
-> `/` and `/healthz` stay open; `/api/events` (SSE) and `/api/webhooks/*`
-> (provider HMAC) are exempt. **Still true:** there is no TLS in the app itself
-> and the IMAP/SMTP gateway has no real auth — put an authenticating TLS proxy
-> (Cloudflare Access, Tailscale, Caddy+Authelia) in front before exposing 8090.
-> Without any auth layer, keep it on loopback or a trusted LAN only.
+> `/`, `/healthz` and the PWA assets stay open; `/api/events` (SSE) and
+> `/api/webhooks/*` (provider HMAC) are exempt. The HTTP console itself has no
+> TLS - put a TLS proxy (Caddy/Tailscale/Cloudflare Access) in front before
+> exposing 8090. The IMAP/SMTP gateway has its own TLS and app-password auth
+> (docs/29); it refuses cleartext credentials unless explicitly opted in.
 
 ---
 
@@ -40,8 +40,10 @@ python3 -m inbox serve --port 8090 --db ./inbox.db --no-mailgw
   do not want that warning, pass `--no-mailgw` (or `--imap-port 0 --smtp-port 0`).
 - Default bind is `127.0.0.1`. `--host 0.0.0.0` exposes the console on the LAN with
   **no authentication** — trusted networks only (README, docs/24, docs/29).
-- The gateway itself is a LAN development surface: LOGIN accepts any non-empty
-  password and there is no TLS (docs/29). Keep it off any untrusted network.
+- The gateway requires TLS and an app password by default (docs/29). Without
+  `--tls-cert/--tls-key` it stays disabled unless you explicitly pass
+  `--allow-cleartext-mailgw` (dev only). Create a per-device password with
+  `python -m inbox app-password create --db <db> --user <addr>`.
 - Without `--db`, state is in-memory demo data (six demo threads). With `--db`, state
   persists in SQLite (WAL mode).
 
@@ -82,8 +84,9 @@ Notes:
 - The container runs as uid 10001. With the named volume `inbox-data` Docker copies
   ownership correctly. With a **bind mount** instead, `chown 10001:10001 ./data`
   first or SQLite cannot write `/data/inbox.db`.
-- The container deliberately passes `--no-mailgw`: the gateway has no real auth/TLS
-  and should not be published from a container.
+- The container deliberately passes `--no-mailgw`: publishing IMAP/SMTP from
+  a container needs explicit TLS certificate material and app passwords
+  (docs/29), so it is opt-in rather than a default.
 - Compose does not pass any `INBOX_*` secrets; add them only via an untracked env
   file if you ever need fiat webhook verification (see §8).
 
@@ -160,8 +163,8 @@ unreliable and publish to several.
   Stalwart sidecar (docs/29) needs a host — which can be the free VM from §3.
 - **Nostr-only operation costs $0**: sealed MIMP envelopes over the free relays in
   §5, with the Inbox console reading what arrives. No domain, no mailbox rent.
-- The IMAP/SMTP gateway in `inbox/mailgw.py` is for LAN clients (K-9 Mail,
-  Thunderbird) only — it is not internet mail.
+- The IMAP/SMTP gateway is a LAN surface (TLS + app passwords, docs/29) - it is
+  not internet mail.
 
 ---
 
@@ -215,8 +218,9 @@ accident.
 
 - [ ] **Authentication:** export `INBOX_AUTH_KEYS` (signed-request auth in
       `inbox/auth.py`, roles viewer/approver/admin) before any public exposure, and
-      put an authenticating TLS proxy in front for the HTML shell, `/api/events`
-      and the IMAP/SMTP gateway, which are not covered by signed-request auth.
+      put an authenticating TLS proxy in front for the HTML shell and
+      `/api/events`, which are not covered by signed-request auth. The
+      IMAP/SMTP gateway has its own TLS + app-password auth (docs/29).
 - [ ] **Loopback bind:** keep the compose mapping `127.0.0.1:8090:8090` and the app
       default `--host 127.0.0.1`. Only change to `0.0.0.0` for a trusted LAN, and
       never alongside a router port-forward.
@@ -225,8 +229,10 @@ accident.
       `GET /healthz` is harmless; the rest are not.
 - [ ] **Remote access:** prefer Tailscale Serve (private tailnet). Never Tailscale
       Funnel, never a public tunnel, until auth exists.
-- [ ] **Mail gateway:** pass `--no-mailgw` unless you need LAN IMAP/SMTP; it accepts
-      any non-empty login and has no TLS (docs/29). The Docker image disables it.
+- [ ] **Mail gateway:** pass `--no-mailgw` unless you need LAN IMAP/SMTP. When
+      you do, run it with `--tls-cert/--tls-key` and per-device app passwords
+      (docs/29); it refuses cleartext credentials by default. The Docker image
+      disables it.
 - [ ] **Secrets:** never commit `INBOX_*` env vars (today:
       `INBOX_STRIPE_WEBHOOK_SECRET`, `INBOX_RAZORPAY_WEBHOOK_SECRET`,
       `INBOX_FIAT_WEBHOOK_SECRET`, and provider keys used by `paid.py`). Keep them in

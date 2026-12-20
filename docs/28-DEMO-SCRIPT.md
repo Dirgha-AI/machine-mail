@@ -52,5 +52,6 @@ were built in the buildathon week with Nexus." *(Add your real usage detail here
 
 - 430+ tests pass on Windows and Linux; zero runtime dependencies (stdlib only).
 - NIP-44 v2, did:key and NIP-01 conformance verified against official vectors.
-- Paid Inbox rails: ledger, Cashu bonds, Abundance HODL escrow, Stripe/Razorpay/Lemon
+- Paid Inbox rails: ledger, Cashu bonds, Abundance tUSD8 escrow (auth/CSRF + persisted
+  escrow ids; Lightning HODL only via direct LND REST), Stripe/Razorpay/Lemon
   Squeezy/Paddle webhooks, x402 (USDC on Base).

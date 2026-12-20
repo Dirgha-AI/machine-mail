@@ -14,7 +14,7 @@ Research basis (docs/26-PAID-INBOX.md):
 Payment rails are pluggable. The engine is pure stdlib and in-process:
 - LocalLedgerRail : in-memory escrow ledger (tests, demos)
 - CashuBondRail   : adapts postboxd.postage.RefundableBondEngine when present
-- AbundanceRail   : HODL / x402 settlement through the Abundance daemon
+- AbundanceRail   : tUSD8 escrow settlement through the Abundance daemon
 - FiatInvoiceRail : card/bank invoice (Stripe / Razorpay / Lemon Squeezy)
                     settled to sats on webhook; provider call is out of scope
 """
@@ -134,67 +134,157 @@ class CashuBondRail(PaymentRail):
 
 
 class AbundanceRail(PaymentRail):
-    """HODL escrow through the Abundance daemon (postboxd.abundance_escrow).
+    """tUSD8 escrow through the Abundance daemon (postboxd.abundance_backend).
 
-    With a daemon URL (argument or ABUNDANCE_URL) each bid becomes an escrow via
-    ``POST /api/bank/escrows``; capture settles it (``advance settle``), release
-    refunds it (``advance refund``), slash settles it to the treasury. Without a
-    daemon the rail records the intent and settles through a local ledger
+    With a daemon URL (argument or ABUNDANCE_URL) each bid becomes a tUSD8
+    70/20/10 escrow via ``POST /api/bank/escrows``; capture settles it
+    (``advance settle``), release refunds it (``advance refund``), slash settles
+    it to the treasury. The legacy name ``AbundanceHodlClient`` is kept for API
+    compatibility, but the daemon escrow is **not** a Lightning HODL invoice.
+
+    Bids are idempotent per ``bid_id``: replaying ``hold`` returns the stored
+    escrow id without creating a second escrow, and the escrow id mapping is
+    persisted by `InboxStore` in the SQLite snapshot. Without a daemon the rail
+    records the intent and settles through a local ledger
     (``pending_settlement``), so demos and tests still work offline.
     """
 
     name = "abundance"
 
-    def __init__(self, daemon_url: str | None = None, client: Any = None, sats_per_tusd8: float = 1000.0) -> None:
+    def __init__(
+        self,
+        daemon_url: str | None = None,
+        client: Any = None,
+        sats_per_tusd8: float = 1000.0,
+        *,
+        api_key: str | None = None,
+        bearer_token: str | None = None,
+        csrf_token: str | None = None,
+    ) -> None:
         self.daemon_url = daemon_url or os.environ.get("ABUNDANCE_URL") or ""
         self.sats_per_tusd8 = float(sats_per_tusd8)
         if client is None and self.daemon_url:
             from postboxd.abundance_escrow import AbundanceHodlClient  # same repo
 
-            client = AbundanceHodlClient(daemon_url=self.daemon_url)
+            client = AbundanceHodlClient(
+                daemon_url=self.daemon_url,
+                api_key=api_key,
+                bearer_token=bearer_token,
+                csrf_token=csrf_token,
+            )
         self._client = client
         self._local = LocalLedgerRail()
         self._escrows: dict[str, str] = {}
+        self._terminal: dict[str, str] = {}
         self.pending_settlement: list[dict[str, Any]] = []
 
+    def snapshot_state(self) -> dict[str, Any]:
+        """JSON-serialisable escrow-id mapping for SQLite snapshot persistence."""
+        return {
+            "escrows": dict(self._escrows),
+            "terminal": dict(self._terminal),
+            "pending_settlement": list(self.pending_settlement),
+        }
+
+    def restore_state(self, state: dict[str, Any] | None) -> None:
+        if not isinstance(state, dict):
+            return
+        escrows = state.get("escrows") or {}
+        if isinstance(escrows, dict):
+            self._escrows.update({str(k): str(v) for k, v in escrows.items()})
+        terminal = state.get("terminal") or {}
+        if isinstance(terminal, dict):
+            self._terminal.update({str(k): str(v) for k, v in terminal.items()})
+        pending = state.get("pending_settlement") or []
+        if isinstance(pending, list):
+            self.pending_settlement = list(pending)
+
+    def escrow_id_for(self, bid_id: str) -> str | None:
+        return self._escrows.get(bid_id)
+
     def hold(self, bid_id: str, sender: str, recipient: str, amount_sats: int) -> dict[str, Any]:
+        if amount_sats <= 0:
+            raise ValueError("amount_sats must be positive")
         if self._client is None:
             self._local.hold(bid_id, sender, recipient, amount_sats)
             return {"rail": self.name, "bid_id": bid_id, "state": ESCROWED, "settlement": "pending"}
-        doc = self._client.create_hodl_escrow(
-            description=f"Paid Inbox bid {bid_id}: {sender} -> {recipient}",
-            amount_tusd8=amount_sats / self.sats_per_tusd8,
-            entity_id=os.environ.get("ABUNDANCE_ENTITY_ID", "inbox"),
-            payer_agent_id=sender,
-        )
+        if bid_id in self._escrows:
+            return {
+                "rail": self.name,
+                "bid_id": bid_id,
+                "escrow_id": self._escrows[bid_id],
+                "state": ESCROWED,
+                "settlement": "tusd8_escrow",
+                "idempotent": True,
+            }
+        payload = {
+            "description": f"Paid Inbox bid {bid_id}: {sender} -> {recipient}",
+            "amount_tusd8": amount_sats / self.sats_per_tusd8,
+            "entity_id": os.environ.get("ABUNDANCE_ENTITY_ID", "inbox"),
+            "payer_agent_id": sender,
+            "idempotency_key": f"paid-inbox-bid:{bid_id}",
+        }
+        create = getattr(self._client, "create_tusd8_escrow", None)
+        if create is not None:
+            doc = create(**payload)
+        else:  # compatibility with older/custom clients
+            payload.pop("idempotency_key", None)
+            doc = self._client.create_hodl_escrow(**payload)
         escrow = doc.get("escrow", doc) if isinstance(doc, dict) else {}
         escrow_id = str(escrow.get("id") or doc.get("id") or "")
         if not escrow_id:
             raise RuntimeError("Abundance daemon did not return an escrow id")
         self._escrows[bid_id] = escrow_id
-        return {"rail": self.name, "bid_id": bid_id, "escrow_id": escrow_id, "state": ESCROWED, "settlement": "hodl"}
+        return {
+            "rail": self.name,
+            "bid_id": bid_id,
+            "escrow_id": escrow_id,
+            "state": ESCROWED,
+            "settlement": "tusd8_escrow",
+        }
 
-    def _advance(self, bid_id: str, action: str) -> None:
-        self._client.advance_hodl_escrow(self._escrows[bid_id], action)
+    def _advance(self, bid_id: str, action: str, *, op: str | None = None) -> None:
+        if bid_id not in self._escrows:
+            raise KeyError(f"unknown bid on {self.name}: {bid_id}")
+        if op is not None:
+            previous = self._terminal.get(bid_id)
+            if previous == op:
+                return
+            if previous is not None:
+                raise ValueError(f"bid {bid_id} already settled ({previous})")
+        advance = getattr(self._client, "advance_tusd8_escrow", None)
+        if advance is not None:
+            try:
+                advance(
+                    self._escrows[bid_id],
+                    action,
+                    idempotency_key=f"paid-inbox-bid:{bid_id}:{action}",
+                )
+            except TypeError:
+                advance(self._escrows[bid_id], action)
+        else:
+            self._client.advance_hodl_escrow(self._escrows[bid_id], action)
+        if op is not None:
+            self._terminal[bid_id] = op
 
     def capture(self, bid_id: str) -> None:
         if self._client is None:
             self._local.capture(bid_id)
             self.pending_settlement.append({"bid_id": bid_id, "op": "capture"})
             return
-        self._advance(bid_id, "settle")
+        self._advance(bid_id, "settle", op="capture")
 
     def release(self, bid_id: str) -> None:
         if self._client is None:
             self._local.release(bid_id)
             return
-        self._advance(bid_id, "refund")
+        self._advance(bid_id, "refund", op="release")
 
     def slash(self, bid_id: str) -> None:
         if self._client is None:
             self._local.slash(bid_id)
             return
-        self._advance(bid_id, "settle")
+        self._advance(bid_id, "settle", op="slash")
 
 
 class FiatInvoiceRail(PaymentRail):
@@ -506,20 +596,35 @@ class PaidInboxEngine:
                                       "window_seconds": 3600, "free_senders": [], "refund_on_reply": True}
 
     # ---- bids ------------------------------------------------------------
-    def place_bid(self, thread_id: str, sender: str, recipient: str, amount_sats: int, rail: str = "ledger") -> dict[str, Any]:
+    def place_bid(
+        self,
+        thread_id: str,
+        sender: str,
+        recipient: str,
+        amount_sats: int,
+        rail: str = "ledger",
+        *,
+        bid_id: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
         if rail not in self.rails:
             raise ValueError(f"unknown payment rail: {rail}")
+        bid_id = bid_id or idempotency_key
+        if bid_id is not None:
+            existing = self.bids.get(bid_id)
+            if existing is not None:
+                return {**existing.to_dict(), "idempotent": True}
         policy = self.policies.get(recipient)
         if policy is None:
             raise ValueError(f"recipient has no paid-inbox policy: {recipient}")
         if amount_sats < policy.base_price_sats:
             raise ValueError(f"bid {amount_sats} below reserve {policy.base_price_sats}")
         if sender in policy.free_senders:
-            bid_id = f"bid_{secrets.token_hex(5)}"
+            bid_id = bid_id or f"bid_{secrets.token_hex(5)}"
             bid = Bid(bid_id, thread_id, sender, recipient, 0, "free", PRIORITY, self.clock())
             self.bids[bid_id] = bid
             return bid.to_dict()
-        bid_id = f"bid_{secrets.token_hex(5)}"
+        bid_id = bid_id or f"bid_{secrets.token_hex(5)}"
         receipt = self.rails[rail].hold(bid_id, sender, recipient, amount_sats)
         bid = Bid(bid_id, thread_id, sender, recipient, int(amount_sats), rail, ESCROWED, self.clock())
         self.bids[bid_id] = bid
