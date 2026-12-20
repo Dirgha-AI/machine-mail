@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import queue
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,11 +24,58 @@ MAX_ATTACH_BODY = 12 * 1024 * 1024  # base64 of an 8 MiB attachment plus JSON ov
 _START = time.time()
 
 # GET paths served without signed-request auth: the console shell, health,
-# the SSE stream (EventSource cannot send headers) and installable-app assets.
+# Prometheus metrics, the SSE stream (EventSource cannot send headers) and
+# installable-app assets.
 PUBLIC_GET_PATHS = frozenset(
-    {"/", "/healthz", "/api/events", "/manifest.webmanifest", "/sw.js",
+    {"/", "/healthz", "/metrics", "/api/events", "/manifest.webmanifest", "/sw.js",
      "/icon-192.png", "/icon-512.png", "/icon-512-maskable.png"}
 )
+
+
+def render_metrics(store: InboxStore, uptime_s: int | None = None) -> str:
+    """Prometheus text exposition format (version 0.0.4), computed live."""
+    m = store.metrics()
+    uptime = int(time.time() - _START) if uptime_s is None else int(uptime_s)
+    lines = [
+        "# HELP machine_mail_up Whether the inbox store is reachable (1 = up).",
+        "# TYPE machine_mail_up gauge",
+        "machine_mail_up 1",
+        "# HELP machine_mail_uptime_seconds Seconds since the HTTP server module started.",
+        "# TYPE machine_mail_uptime_seconds gauge",
+        f"machine_mail_uptime_seconds {uptime}",
+        "# HELP machine_mail_threads_total Threads in the store.",
+        "# TYPE machine_mail_threads_total gauge",
+        f"machine_mail_threads_total {m['threads']}",
+        "# HELP machine_mail_messages_total Messages across all threads.",
+        "# TYPE machine_mail_messages_total gauge",
+        f"machine_mail_messages_total {m['messages']}",
+        "# HELP machine_mail_verified_total Threads from a verified machine.",
+        "# TYPE machine_mail_verified_total gauge",
+        f"machine_mail_verified_total {m['verified']}",
+        "# HELP machine_mail_quarantined_total Quarantined threads.",
+        "# TYPE machine_mail_quarantined_total gauge",
+        f"machine_mail_quarantined_total {m['quarantined']}",
+        "# HELP machine_mail_events_total Audit events recorded in memory.",
+        "# TYPE machine_mail_events_total gauge",
+        f"machine_mail_events_total {m['events']}",
+    ]
+    try:
+        from .mcp import TOOLS
+
+        lines += [
+            "# HELP machine_mail_mcp_tools_total MCP tools exposed on /mcp.",
+            "# TYPE machine_mail_mcp_tools_total gauge",
+            f"machine_mail_mcp_tools_total {len(TOOLS)}",
+        ]
+    except Exception:
+        pass
+    version = platform.python_version().replace("\\", "").replace('"', "")
+    lines += [
+        "# HELP machine_mail_python_info Python runtime version.",
+        "# TYPE machine_mail_python_info gauge",
+        f'machine_mail_python_info{{version="{version}"}} 1',
+    ]
+    return "\n".join(lines) + "\n"
 
 
 class InboxHTTPServer(ThreadingHTTPServer):
@@ -163,6 +211,10 @@ class _Handler(BaseHTTPRequestHandler):
             st = store.state()["stats"]
             self._json(200, {"ok": True, "org": store.org, "threads": st["threads"], "uptime_s": int(time.time() - _START)})
             return
+        if path == "/metrics":
+            self._bytes(200, render_metrics(store).encode("utf-8"), "text/plain; charset=utf-8",
+                        {"Cache-Control": "no-store"})
+            return
         if path == "/api/metrics":
             st = store.state()["stats"]
             self._json(200, {"uptime_s": int(time.time() - _START), **st,
@@ -201,8 +253,21 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/search":
             from urllib.parse import parse_qs
 
-            q = (parse_qs(urlparse(self.path).query).get("q") or [""])[0]
-            self._json(200, {"threads": store.search(q)})
+            qs = parse_qs(urlparse(self.path).query)
+            q = (qs.get("q") or [""])[0]
+            raw_limit = (qs.get("limit") or [""])[0]
+            try:
+                limit = int(raw_limit) if raw_limit.strip() else 50
+            except ValueError:
+                limit = 50
+            limit = max(1, min(limit, 200))
+            # ``threads`` keeps the original substring+operator shape; ``query``
+            # and ``results`` expose the ranked FTS5 search.
+            self._json(200, {
+                "query": q,
+                "results": store.search_fts(q, limit=limit),
+                "threads": store.search(q),
+            })
             return
         if path.startswith("/api/attach/"):
             content_hash = unquote(path[len("/api/attach/"):])

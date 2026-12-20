@@ -23,11 +23,13 @@ the gateway.
 from __future__ import annotations
 
 import base64
+import datetime
 import email
 import email.parser
 import email.policy
 import html as html_lib
 import re
+import select
 import socketserver
 import ssl
 import threading
@@ -40,6 +42,12 @@ from .store import InboxStore
 
 MAX_MESSAGE_BYTES = 10 * 1024 * 1024
 MAX_LITERAL_BYTES = 8 * 1024 * 1024
+
+#: How often an IDLE handler re-checks the store for new mail (seconds).
+IDLE_POLL_SECONDS = 0.4
+#: Upper bound on a single IDLE; the client is told the IDLE ended (RFC 2177
+#: asks clients to re-issue IDLE at least every 29 minutes).
+IDLE_MAX_SECONDS = 30 * 60
 
 #: Bump when the UID allocation layout changes so clients (K-9) invalidate caches.
 IMAP_UIDVALIDITY = 2
@@ -320,7 +328,9 @@ def _imap_list(store: InboxStore, mailbox: str = "INBOX") -> list[dict[str, Any]
     if canonical is None:
         return []
     rows: list[tuple[tuple[int, int, int], dict[str, Any]]] = []
-    for ti, t in enumerate(store.threads):
+    # Snapshot the thread list: IDLE re-reads it from another thread every
+    # tick, so never iterate a list another thread is mutating.
+    for ti, t in enumerate(list(store.threads)):
         if t.get("deleted"):
             continue
         is_sent = str(t.get("folder") or "inbox").lower() == "sent"
@@ -653,6 +663,320 @@ def _fetch_response(seq: int, entry: dict[str, Any], specs: list[dict[str, Any]]
     return b"* " + str(seq).encode("ascii") + b" FETCH (" + b" ".join(parts) + b")\r\n"
 
 
+# ---------------------------------------------------------------------------
+# IMAP SEARCH criteria (RFC 3501 subset, evaluated over the selected view)
+# ---------------------------------------------------------------------------
+#
+# Matching is per *view entry*, so UIDs are the 1-based positions in the
+# selected mailbox: ``SEARCH`` replies with sequence numbers, ``UID SEARCH``
+# with the same numbers as UIDs (the gateway maps one message to one UID).
+#
+# Documented flag semantics: the store has no per-message seen state and every
+# message is reported as ``\Seen`` by FETCH, so ``SEEN`` matches every message
+# and ``UNSEEN`` matches none. Starred threads are exposed as ``\Flagged``, so
+# FLAGGED/UNFLAGGED follow the thread's star.
+
+_SEARCH_STRING_FIELDS = {"FROM": "from", "TO": "to", "SUBJECT": "subject",
+                         "BODY": "body", "TEXT": "text"}
+_SEARCH_DATE_OPS = {"SINCE": "since", "BEFORE": "before", "ON": "on"}
+_SEARCH_SIZE_OPS = {"LARGER": "larger", "SMALLER": "smaller"}
+
+
+def _search_date(text: str) -> datetime.date:
+    """Parse ``dd-Mon-yyyy`` (RFC 3501) or ``yyyy-mm-dd`` into a date."""
+    value = (text or "").strip().strip('"')
+    m = re.fullmatch(r"(\d{1,2})-([A-Za-z]{3})-(\d{4})", value)
+    if m:
+        day, mon, year = m.groups()
+        try:
+            month = [name.lower() for name in _MONTHS].index(mon.lower()) + 1
+        except ValueError:
+            raise ValueError(f"invalid search date {text!r}") from None
+        return datetime.date(int(year), month, int(day))
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", value)
+    if m:
+        year, month, day = (int(part) for part in m.groups())
+        return datetime.date(year, month, day)
+    raise ValueError(f"invalid search date {text!r}")
+
+
+def _search_tokens(text: str, read_literal: Callable[[int], str] | None = None) -> list[str]:
+    """Split SEARCH criteria into atoms, keeping ``(``/``)`` as own tokens.
+
+    Quoted strings honour backslash escapes and become one argument (an empty
+    quoted string is an empty argument). ``{n}`` / ``{n+}`` non-synchronising
+    literals are read through ``read_literal`` and replaced by their content.
+    """
+    tokens: list[str] = []
+    cur: list[str] = []
+    has = False
+    quoted = False
+    i = 0
+
+    def flush() -> None:
+        nonlocal has
+        if has:
+            tokens.append("".join(cur))
+            cur.clear()
+            has = False
+
+    while i < len(text):
+        ch = text[i]
+        if quoted:
+            if ch == "\\" and i + 1 < len(text):
+                i += 1
+                cur.append(text[i])
+            elif ch == '"':
+                quoted = False
+                # A quoted string is a whole argument, even when empty.
+                tokens.append("".join(cur))
+                cur = []
+                has = False
+            else:
+                cur.append(ch)
+            i += 1
+            continue
+        if ch == '"':
+            flush()
+            quoted = True
+            i += 1
+            continue
+        if ch in "()":
+            flush()
+            tokens.append(ch)
+            i += 1
+            continue
+        if ch == " ":
+            flush()
+            i += 1
+            continue
+        cur.append(ch)
+        has = True
+        i += 1
+    if quoted:
+        raise ValueError("unterminated quoted string in search criteria")
+    flush()
+    resolved: list[str] = []
+    for token in tokens:
+        literal = re.fullmatch(r"\{(\d+)\+?\}", token)
+        if literal is None:
+            resolved.append(token)
+            continue
+        if read_literal is None:
+            raise ValueError("literal in search criteria cannot be read here")
+        resolved.append(read_literal(int(literal.group(1))))
+    return resolved
+
+
+class _SearchParser:
+    """Recursive-descent parser for SEARCH criteria -> boolean node tree."""
+
+    def __init__(self, tokens: list[str]) -> None:
+        self.tokens = tokens
+        self.pos = 0
+
+    def parse(self) -> tuple[Any, ...]:
+        if not self.tokens:
+            return ("all",)  # bare SEARCH keeps the historical "everything"
+        node = self._key_list(inside_group=False)
+        if self.pos != len(self.tokens):
+            raise ValueError("unexpected trailing search argument")
+        return node
+
+    def _peek(self) -> str | None:
+        return self.tokens[self.pos] if self.pos < len(self.tokens) else None
+
+    def _next(self, what: str) -> str:
+        token = self._peek()
+        if token is None:
+            raise ValueError(f"missing {what} in search criteria")
+        self.pos += 1
+        return token
+
+    def _key_list(self, *, inside_group: bool) -> tuple[Any, ...]:
+        nodes: list[tuple[Any, ...]] = []
+        first = True
+        while True:
+            token = self._peek()
+            if token is None or token == ")":
+                break
+            if first and token.upper() == "CHARSET":
+                # RFC 3501: CHARSET may only open the criteria list; the
+                # gateway always compares UTF-8 text, so the name is ignored.
+                self.pos += 1
+                self._next("charset name")
+                first = False
+                continue
+            nodes.append(self._key())
+            first = False
+        if not nodes:
+            raise ValueError("empty search criteria")
+        return ("and", nodes)
+
+    def _key(self) -> tuple[Any, ...]:
+        """One criterion, either a key or a parenthesised (AND) group."""
+        if self._peek() == "(":
+            self.pos += 1
+            node = self._key_list(inside_group=True)
+            if self._peek() != ")":
+                raise ValueError("unbalanced parentheses in search criteria")
+            self.pos += 1
+            return node
+        return self._parse_key()
+
+    def _parse_key(self) -> tuple[Any, ...]:
+        token = self._next("criterion")
+        word = token.upper()
+        if word == "ALL":
+            return ("all",)
+        if word == "SEEN":
+            return ("seen",)
+        if word == "UNSEEN":
+            return ("unseen",)
+        if word == "FLAGGED":
+            return ("flagged",)
+        if word == "UNFLAGGED":
+            return ("unflagged",)
+        if word in _SEARCH_STRING_FIELDS:
+            value = self._next(f"{word} argument")
+            return ("string", _SEARCH_STRING_FIELDS[word], value)
+        if word == "HEADER":
+            field = self._next("HEADER field name")
+            value = self._next("HEADER value")
+            return ("header", field, value)
+        if word in _SEARCH_DATE_OPS:
+            return ("date", _SEARCH_DATE_OPS[word], _search_date(self._next(f"{word} date")))
+        if word in _SEARCH_SIZE_OPS:
+            size = self._next(f"{word} octet count")
+            if not size.isdigit():
+                raise ValueError(f"invalid {word} size {size!r}")
+            return ("size", _SEARCH_SIZE_OPS[word], int(size))
+        if word == "UID":
+            spec = self._next("UID set")
+            if not re.fullmatch(r"[0-9,:*]+", spec):
+                raise ValueError(f"invalid UID set {spec!r}")
+            return ("uid", spec)
+        if word == "NOT":
+            return ("not", self._key())
+        if word == "OR":
+            return ("or", self._key(), self._key())
+        raise ValueError(f"unsupported search key {token!r}")
+
+
+class _SearchTarget:
+    """Lazily rendered message used by SEARCH evaluation (one per entry)."""
+
+    __slots__ = ("entry", "uid", "_raw", "_parsed", "_text", "_body")
+
+    def __init__(self, entry: dict[str, Any], uid: int) -> None:
+        self.entry = entry
+        self.uid = uid
+        self._raw: bytes | None = None
+        self._parsed: email.message.Message | None = None
+        self._text: str | None = None
+        self._body: str | None = None
+
+    @property
+    def raw(self) -> bytes:
+        if self._raw is None:
+            self._raw = _rfc822(self.entry)
+        return self._raw
+
+    @property
+    def parsed(self) -> email.message.Message:
+        if self._parsed is None:
+            self._parsed = email.message_from_bytes(self.raw, policy=email.policy.default)
+        return self._parsed
+
+    @property
+    def text(self) -> str:
+        if self._text is None:
+            self._text = self.raw.decode("utf-8", errors="replace")
+        return self._text
+
+    @property
+    def body(self) -> str:
+        if self._body is None:
+            self._body = self.text.partition("\r\n\r\n")[2]
+        return self._body
+
+    @property
+    def date(self) -> datetime.date:
+        tm = time.gmtime(_entry_timestamp(self.entry))
+        return datetime.date(tm.tm_year, tm.tm_mon, tm.tm_mday)
+
+
+def _uid_set_matches(spec: str, uid: int, total: int) -> bool:
+    """True when ``uid`` is in an IMAP set (``1,3:5,7:*``); ``*`` = highest."""
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if ":" in part:
+            low_text, _, high_text = part.partition(":")
+            low = total if low_text == "*" else int(low_text) if low_text.isdigit() else None
+            high = total if high_text == "*" else int(high_text) if high_text.isdigit() else None
+            if low is None or high is None:
+                continue
+            start, end = sorted((low, high))
+            if start <= uid <= end:
+                return True
+        elif part == "*":
+            if uid == total:
+                return True
+        elif part.isdigit() and int(part) == uid:
+            return True
+    return False
+
+
+def _search_match(node: tuple[Any, ...], target: _SearchTarget, total: int) -> bool:
+    """Evaluate a parsed SEARCH criterion for one entry."""
+    kind = node[0]
+    if kind == "and":
+        return all(_search_match(child, target, total) for child in node[1])
+    if kind == "all":
+        return True
+    if kind == "seen":
+        return True  # every message is reported \Seen by FETCH (see module note)
+    if kind == "unseen":
+        return False
+    if kind == "flagged":
+        return bool(target.entry["starred"])
+    if kind == "unflagged":
+        return not target.entry["starred"]
+    if kind == "not":
+        return not _search_match(node[1], target, total)
+    if kind == "or":
+        return (
+            _search_match(node[1], target, total)
+            or _search_match(node[2], target, total)
+        )
+    if kind == "string":
+        field, value = node[1], str(node[2]).lower()
+        if field == "body":
+            haystack = target.body
+        elif field == "text":
+            haystack = target.text
+        else:  # from / to / subject read the rendered header
+            haystack = _header_str(target.parsed, field.capitalize())
+        return value in haystack.lower()
+    if kind == "header":
+        return str(node[2]).lower() in _header_str(target.parsed, str(node[1])).lower()
+    if kind == "date":
+        op, when = node[1], node[2]
+        if op == "since":
+            return target.date >= when
+        if op == "before":
+            return target.date < when
+        return target.date == when
+    if kind == "size":
+        size = len(target.raw)
+        return size > node[2] if node[1] == "larger" else size < node[2]
+    if kind == "uid":
+        return _uid_set_matches(str(node[1]), target.uid, total)
+    return False
+
+
 class _IMAPHandler(_MailHandler):
     def handle(self) -> None:  # noqa: C901 - protocol loop
         store: InboxStore = self.server.store  # type: ignore[attr-defined]
@@ -746,13 +1070,7 @@ class _IMAPHandler(_MailHandler):
                 elif not authed:
                     self._no(tag, "authenticate first")
                 elif cmd == "IDLE":
-                    self.wfile.write(b"+ idling\r\n")
-                    self.wfile.flush()
-                    idle_line = self.rfile.readline(65536)
-                    if idle_line.strip().upper() == b"DONE":
-                        self._ok(tag, "IDLE terminated")
-                    else:
-                        self._bad(tag, "expected DONE")
+                    self._idle(tag, store)
                 elif cmd == "APPEND":
                     self._append(tag, rest, store)
                 elif cmd == "LIST":
@@ -772,10 +1090,7 @@ class _IMAPHandler(_MailHandler):
                     sub, _, _args = rest.partition(" ")
                     sub = sub.upper()
                     if sub == "SEARCH":
-                        entries = _imap_list(store, self._mailbox)
-                        ids = " ".join(str(i + 1) for i in range(len(entries)))
-                        self.wfile.write(f"* SEARCH {ids}\r\n".encode())
-                        self._ok(tag, "UID SEARCH completed")
+                        self._search(tag, _args, store, uid_mode=True)
                     elif sub == "FETCH":
                         self._uid_fetch(tag, rest, store, uid_mode=True)
                     elif sub == "STORE":
@@ -785,10 +1100,7 @@ class _IMAPHandler(_MailHandler):
                 elif cmd == "FETCH":
                     self._uid_fetch(tag, rest, store, uid_mode=False)
                 elif cmd == "SEARCH":
-                    entries = _imap_list(store, self._mailbox)
-                    ids = " ".join(str(i + 1) for i in range(len(entries)))
-                    self.wfile.write(f"* SEARCH {ids}\r\n".encode())
-                    self._ok(tag, "SEARCH completed")
+                    self._search(tag, rest, store, uid_mode=False)
                 elif cmd == "STORE":
                     self._store_flags(tag, rest, store, uid_mode=False)
                 elif cmd == "EXPUNGE":
@@ -977,6 +1289,130 @@ class _IMAPHandler(_MailHandler):
     def _bad(self, tag: str, text: str) -> None:
         self.wfile.write(f"{tag} BAD {text}\r\n".encode())
         self.wfile.flush()
+
+    # ---- SEARCH ----------------------------------------------------------
+    def _read_search_literal(self, size: int) -> str:
+        """Read a ``{n}`` literal argument of a SEARCH command from the client.
+
+        Unlike APPEND this term is only used for matching, so a literal bigger
+        than ``MAX_LITERAL_BYTES`` is refused outright (the connection may then
+        desync; clients are not expected to send multi-MB search terms).
+        """
+        if size < 0 or size > MAX_LITERAL_BYTES:
+            raise ValueError("search literal too large")
+        data = self.rfile.read(size)
+        if len(data) != size:
+            raise ValueError("truncated search literal")
+        self.rfile.readline(2)  # CRLF that closes the literal
+        return data.decode("utf-8", errors="replace")
+
+    def _search(self, tag: str, rest: str, store: InboxStore, uid_mode: bool) -> None:
+        """RFC 3501 SEARCH over the selected mailbox view.
+
+        ``SEARCH`` replies with sequence numbers, ``UID SEARCH`` with the same
+        numbers as UIDs. Malformed criteria are a tagged BAD, never a crash.
+        """
+        try:
+            tokens = _search_tokens(rest.strip(), self._read_search_literal)
+            criteria = _SearchParser(tokens).parse()
+        except ValueError:
+            self._bad(tag, "invalid search criteria")
+            return
+        entries = _imap_list(store, self._mailbox)
+        total = len(entries)
+        ids: list[str] = []
+        for uid, entry in enumerate(entries, start=1):
+            try:
+                matched = _search_match(criteria, _SearchTarget(entry, uid), total)
+            except Exception:  # noqa: BLE001 - one odd message must not kill SEARCH
+                matched = False
+            if matched:
+                ids.append(str(uid))
+        reply = "* SEARCH" + (" " + " ".join(ids) if ids else "") + "\r\n"
+        self.wfile.write(reply.encode("ascii"))
+        self._ok(tag, "UID SEARCH completed" if uid_mode else "SEARCH completed")
+
+    # ---- IDLE ------------------------------------------------------------
+    def _idle_buffered(self) -> bool:
+        """True when the reader already holds bytes the socket won't signal."""
+        peek = getattr(self.rfile, "peek", None)
+        sock = self.connection
+        if peek is None or sock is None:
+            return False
+        try:
+            previous = sock.gettimeout()
+        except (OSError, ValueError):
+            return False
+        try:
+            sock.settimeout(0.0)  # non-blocking: peek must never block the tick
+            try:
+                return bool(peek(1))
+            finally:
+                # Restore the handler's own socket timeout (the peek must not
+                # kill the 60 s slow-client guard for later commands).
+                sock.settimeout(previous)
+        except (BlockingIOError, InterruptedError):
+            return False
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def _idle_read(self, timeout: float) -> bytes | None:
+        """One line of client input during IDLE; ``None`` when nothing arrived."""
+        if not self._idle_buffered():
+            try:
+                ready, _, _ = select.select([self.connection], [], [], timeout)
+            except (OSError, ValueError):
+                return b""
+            if not ready:
+                return None
+        line = self.rfile.readline(65536)
+        return line if line else b""
+
+    def _idle(self, tag: str, store: InboxStore) -> None:
+        """RFC 2177 IDLE with server push of ``* n EXISTS`` on new mail.
+
+        The loop polls with a short ``select`` so a quiet IDLE never blocks on
+        a socket read: the handler's 60 s socket timeout therefore does not
+        kill a long idle (only ``IDLE_MAX_SECONDS`` ends it). Only an *increase*
+        over the count seen when IDLE started is pushed, so a client that idles
+        on a quiet mailbox sees no spurious EXISTS.
+        """
+        def baseline_count() -> int:
+            try:
+                return len(_imap_list(store, self._mailbox))
+            except Exception:  # noqa: BLE001 - never let a store hiccup kill IDLE
+                return -1
+
+        baseline = baseline_count()
+        if baseline < 0:
+            baseline = 0
+        self.wfile.write(b"+ idling\r\n")
+        self.wfile.flush()
+        deadline = time.monotonic() + IDLE_MAX_SECONDS
+        while True:
+            if time.monotonic() >= deadline:
+                self._ok(tag, "IDLE terminated")
+                return
+            line = self._idle_read(IDLE_POLL_SECONDS)
+            if line is None:
+                count = baseline_count()
+                if count > baseline:
+                    baseline = count
+                    self.wfile.write(f"* {count} EXISTS\r\n".encode("ascii"))
+                    self.wfile.flush()
+                elif count >= 0 and count != baseline:
+                    # Messages left the view (e.g. a thread was trashed): adopt
+                    # the new count without pushing a line, so a later arrival
+                    # still reports the right EXISTS.
+                    baseline = count
+                continue
+            if not line:
+                return  # client closed the connection
+            if line.strip().upper() == b"DONE":
+                self._ok(tag, "IDLE terminated")
+                return
+            self._bad(tag, "expected DONE")
+            return
 
     def _select_indices(self, spec: str, total: int, uid_mode: bool) -> list[int]:
         spec = (spec or "").strip()

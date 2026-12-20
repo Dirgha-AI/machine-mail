@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import queue
 import secrets
+import sqlite3
 import threading
 from typing import Any
 
 from .attachments import AttachmentStore
 from .avatars import AvatarRegistry
 from .demo import ORG, QUARANTINED, VERIFIED_MACHINE, build_demo_threads
+from .fts import FtsIndex, clamp_limit, fts5_available, scan_search
 from .paid import AbundanceRail, Bid, LocalLedgerRail, PaidInboxEngine, default_rails
 from .persistence import SqlitePersistence
 from .swarm import run_swarm
@@ -43,6 +45,17 @@ class InboxStore:
             self._restore(snapshot)
         else:
             self.threads = threads if threads is not None else build_demo_threads()
+        # Full-text index: a derived FTS5 table in the persistence DB (rebuilt
+        # from the loaded threads whenever the corpus fingerprint differs).
+        # In-memory stores and SQLite builds without FTS5 use scan_search().
+        self._fts: FtsIndex | None = None
+        if self.persistence is not None and fts5_available():
+            try:
+                self._fts = FtsIndex(self.persistence._conn, self.persistence._lock)
+                self._fts.sync(self.threads)
+            except sqlite3.Error:
+                self._fts = None
+        if not snapshot:
             self._persist()
 
     # ---- persistence ------------------------------------------------------
@@ -109,7 +122,19 @@ class InboxStore:
     def _persist(self) -> None:
         if self.persistence is not None:
             self.persistence.save_snapshot(self._snapshot())
+        self._fts_sync()
         self._notify()
+
+    def _fts_sync(self) -> None:
+        """Keep the derived FTS5 index in step with the thread list."""
+        if self._fts is None:
+            return
+        try:
+            self._fts.sync(self.threads)
+        except sqlite3.Error:
+            # The snapshot is the source of truth; a failed index refresh heals
+            # on the next mutation or on reopen (fingerprint mismatch).
+            pass
 
     # ---- live updates (Server-Sent Events subscribers) --------------------
     def subscribe(self) -> "queue.Queue[str]":
@@ -131,6 +156,7 @@ class InboxStore:
                 pass
 
     def close(self) -> None:
+        self._fts = None
         if self.persistence is not None:
             self.persistence.close()
 
@@ -606,12 +632,18 @@ class InboxStore:
                     return out
             return None
 
-    def search(self, query: str) -> list[dict[str, Any]]:
-        """Free-text search with operators: from:, label:, is:quarantined|priority|starred|archived|unread, has:attachment."""
+    def search(self, query: str, limit: int | None = None) -> list[dict[str, Any]]:
+        """Free-text search with operators: from:, label:, is:quarantined|priority|starred|archived|unread, has:attachment.
+
+        Legacy substring search over thread summaries (empty query returns every
+        thread). ``limit`` optionally caps the number of summaries returned.
+        For ranked full-text search use :meth:`search_fts`.
+        """
         q = (query or "").strip().lower()
         with self._lock:
             if not q:
-                return [self._thread_summary(t) for t in self.threads]
+                out = [self._thread_summary(t) for t in self.threads]
+                return out if limit is None else out[: max(0, int(limit))]
             terms: list[str] = []
             ops: dict[str, list[str]] = {}
             for tok in q.split():
@@ -649,7 +681,58 @@ class InboxStore:
                 if any(v != "attachment" or not (last.get("attachments") or []) for v in ops.get("has", [])):
                     continue
                 hits.append(self._thread_summary(t))
-            return hits
+            return hits if limit is None else hits[: max(0, int(limit))]
+
+    def search_fts(self, query: str, limit: int = 50) -> list[dict[str, Any]]:
+        """Ranked full-text search.
+
+        Returns ``[{id, subject, from, snippet, score}]`` ordered best match
+        first (score is positive; higher is better). An empty or
+        punctuation-only query returns ``[]``. Trashed threads are excluded.
+        Uses the SQLite FTS5 index when the store has a database, otherwise an
+        equivalent in-memory scan. Query syntax: plain words, "quoted phrases"
+        and prefix terms like ``spin*``.
+        """
+        if not isinstance(query, str) or not query.strip():
+            return []
+        lim = clamp_limit(limit)
+        with self._lock:
+            hits: list[dict[str, Any]] | None = None
+            if self._fts is not None:
+                try:
+                    hits = self._fts.search(query, lim)
+                except sqlite3.Error:
+                    hits = None
+            if hits is None:
+                return scan_search(self.threads, query, lim)
+            by_id = {t["id"]: t for t in self.threads}
+            results: list[dict[str, Any]] = []
+            for h in hits:
+                t = by_id.get(h["id"])
+                if t is None or t.get("deleted"):
+                    continue
+                results.append(
+                    {
+                        "id": t["id"],
+                        "subject": t.get("subject", ""),
+                        "from": t.get("from", ""),
+                        "snippet": h.get("snippet", ""),
+                        "score": h.get("score", 0.0),
+                    }
+                )
+            return results
+
+    def metrics(self) -> dict[str, int]:
+        """Small O(threads) counter set for the Prometheus /metrics endpoint."""
+        with self._lock:
+            st = self._stats()
+            return {
+                "threads": st["threads"],
+                "messages": sum(len(t.get("messages") or []) for t in self.threads),
+                "verified": st["verified"],
+                "quarantined": st["quarantined"],
+                "events": st["events"],
+            }
 
     def _task_state(self, t: dict[str, Any], tri: Any) -> str:
         status = t.get("status", "")
