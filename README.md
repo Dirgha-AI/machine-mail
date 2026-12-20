@@ -106,6 +106,8 @@ python -m inbox mcp --api http://127.0.0.1:8090  # bridge tools to a running ser
 
 - The **24-tool MCP** surface includes `inbox_list_threads`, `inbox_get_thread`, `inbox_triage_thread`, `inbox_compose`, `inbox_act`, `inbox_run_swarm`, `inbox_place_bid`, `inbox_attach`, `inbox_import_rumor` and the `inbox://taxonomy` resource. Tools are also served over `POST /mcp` on the console server.
 - **Machine-readable repo guide:** [llms.txt](llms.txt).
+- **Agent setup and skill:** [AGENTS.md](AGENTS.md) — deploy Machine Mail and wire MCP from any agent; [skills/machine-mail/SKILL.md](skills/machine-mail/SKILL.md) — agent skill (tools, workflow, recipes, safety); [docs/38-AGENT-SETUP.md](docs/38-AGENT-SETUP.md) — full setup guide with Tailscale, Cloudflare Tunnel, LAN and VPS options.
+- **New-mail triggers:** [scripts/mail_trigger.py](scripts/mail_trigger.py) and [docs/39-MAIL-TRIGGERS.md](docs/39-MAIL-TRIGGERS.md) watch the live server and wake a persistent agent session when mail arrives.
 - **Agent tooling:** A2A card, ACP bridge, scoped tool tokens, signed receipts, injection guard — [docs/31-AGENT-TOOLING.md](docs/31-AGENT-TOOLING.md).
 - **Deep dives:** [Paid Inbox](docs/26-PAID-INBOX.md) · [spam and DDoS defence](docs/20-SPAM-AND-DDOS-DEFENSE.md) · [spam policy and reputation](docs/31-SPAM-POLICY-REPUTATION.md) · [payments](docs/31-PAYMENTS-AND-SETTLEMENT.md) · [identity](docs/31-IDENTITY-AND-DISCOVERY.md) · [Nostr relay](docs/31-NOSTR-RELAY.md).
 
@@ -115,7 +117,7 @@ python -m inbox mcp --api http://127.0.0.1:8090  # bridge tools to a running ser
 - **Demo:** [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md) — exact commands and the 4-minute walkthrough.
 - **Roadmap:** [ROADMAP.md](ROADMAP.md) — pending hardening work and known blockers.
 - **Release notes:** [CHANGELOG.md](CHANGELOG.md) · release process: [RELEASE.md](RELEASE.md).
-- **Documentation:** [docs/](docs/) holds 31 design, audit, deployment and research documents. Good starting points: [Inbox](docs/24-INBOX.md), [Avatars and swarm](docs/25-INBOX-AGENTS-AVATARS.md), [Android and external mail](docs/29-ANDROID-AND-EXTERNAL-MAIL.md), [agent tooling](docs/31-AGENT-TOOLING.md), [free deployment](docs/30-FREE-DEPLOYMENT.md), [threat model](docs/31-THREAT-MODEL.md), [reproducible builds](docs/34-REPRODUCIBLE-BUILDS.md), [claim-evidence map](docs/claim-evidence-map.tsv).
+- **Documentation:** [docs/](docs/) holds 34 design, audit, deployment and research documents. Good starting points: [Inbox](docs/24-INBOX.md), [Avatars and swarm](docs/25-INBOX-AGENTS-AVATARS.md), [Android and external mail](docs/29-ANDROID-AND-EXTERNAL-MAIL.md), [agent tooling](docs/31-AGENT-TOOLING.md), [free deployment](docs/30-FREE-DEPLOYMENT.md), [agent setup](docs/38-AGENT-SETUP.md), [mail triggers](docs/39-MAIL-TRIGGERS.md), [feature gaps and open source](docs/40-FEATURE-GAPS-AND-OPEN-SOURCE.md), [threat model](docs/31-THREAT-MODEL.md), [reproducible builds](docs/34-REPRODUCIBLE-BUILDS.md), [claim-evidence map](docs/claim-evidence-map.tsv).
 
 ## FAQ
 
@@ -162,13 +164,14 @@ Run `python -m inbox mcp` for MCP over stdio, or `python -m inbox mcp --api http
 | `inbox/` | Dirgha Inbox console, store, triage, gate, Avatars/swarm, Paid Inbox, Nostr bridge, MCP server, auth, IMAP/SMTP gateway, PWA, `k9_setup.py` |
 | `postboxd/` | MIMP engine: crypto (secp256k1/P-256/NIP-44/NIP-59), Double Ratchet, Nostr relay, firewall/UCAN, postage, key transparency, email interop, OpenMLS sidecar client |
 | `tests/` | 88 test modules, 1,150 test functions |
-| `docs/` | 31 design, audit, deployment and research documents, plus `claim-evidence-map.tsv` and `sbom.cdx.json` |
+| `docs/` | 34 design, audit, deployment and research documents, plus `claim-evidence-map.tsv` and `sbom.cdx.json` |
 | `docs/assets/`, `docs/screenshots/` | README banner and console screenshots |
 | `paper/` | v0.1.1 preprint: `paper.md`, `paper.pdf`, `paper.html`, `evidence/` |
 | `rust/mls-sidecar/` | OpenMLS sidecar (JSON-lines stdio) |
 | `Dockerfile`, `docker-compose.yml` | Container deployment |
 | `scripts/` | Release dry-run, SBOM, claim-map, metadata and licence gates, paper build |
-| Root files | `README.md`, `llms.txt`, `CITATION.cff`, `SECURITY.md`, `CONTRIBUTING.md`, `DEMO_RUNBOOK.md`, `ROADMAP.md`, `CHANGELOG.md`, `RELEASE.md`, `NOTICE` |
+| `skills/machine-mail/SKILL.md` | Agent skill for reading, triaging, replying and acting over MCP |
+| Root files | `README.md`, `AGENTS.md`, `llms.txt`, `CITATION.cff`, `SECURITY.md`, `CONTRIBUTING.md`, `DEMO_RUNBOOK.md`, `ROADMAP.md`, `CHANGELOG.md`, `RELEASE.md`, `NOTICE` |
 
 ## Contributing, licence & citation
 

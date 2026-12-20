@@ -10,3 +10,7 @@ build/
 .postboxd_data/
 internal_ip/
 rust/*/target/
+
+# local trigger state
+.mail-trigger-state.json
+.mail-trigger-state.json.lock

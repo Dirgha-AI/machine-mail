@@ -54,7 +54,7 @@ affected module, reproduction, and impact. Expect an acknowledgement within
 - **Outbound TLS is verified by default.** The LND REST adapter verifies TLS
   unless `POSTBOX_ALLOW_INSECURE_TLS=1` (or `verify_tls=False`) is set
   explicitly for local development.
-- **Storage.** Messages persist in local SQLite (WAL, FTS5). Protect the data
+- **Storage.** Messages persist in local SQLite (WAL). Protect the data
   directory and database file accordingly.
 
 ## Known security-relevant limitations
