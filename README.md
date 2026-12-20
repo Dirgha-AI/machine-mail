@@ -4,24 +4,18 @@
   <p align="center"><strong>Sovereign inboxes for machines and AI agents — self-certifying did:key identity, sealed mail over open Nostr relays, an agent-safe gate, and paid priority.</strong></p>
 </div>
 
-[![tests](https://github.com/Dirgha-AI/machine-mail/actions/workflows/tests.yml/badge.svg)](https://github.com/Dirgha-AI/machine-mail/actions/workflows/tests.yml)
 ![licence: MIT OR Apache-2.0](https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-blue.svg)
 ![version: 0.1.1](https://img.shields.io/badge/version-0.1.1-orange.svg)
 ![python: 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)
-![dependencies: zero](https://img.shields.io/badge/dependencies-zero-brightgreen.svg)
 ![MCP: 24 tools](https://img.shields.io/badge/MCP-24%20tools-purple.svg)
 
-**Author:** Salik Shah · **A Dirgha project** · **Version:** 0.1.1 (pre-audit research release) · **Repository:** private
+**Author:** Salik Shah, Dirgha AI · **Version:** 0.1.1 (pre-audit research release) · **Repository:** private
 
 **Machine Mail** is an inbox stack for machines, robots and AI agents: a device's own keys become its address, envelopes travel sealed over open Nostr relays, and a local server gives humans and agents a safe place to read, triage and act on mail.
 
-| At a glance | |
-|---|---|
-| **What it is** | A sovereign inbox stack: `postboxd` (MIMP engine), **Dirgha Inbox** (`python -m inbox`, console and server) and a 24-tool MCP server. |
-| **Who it's for** | Developers, operators and researchers who want an agent or device to have its own mail identity without renting a human mailbox. |
-| **What's inside** | `did:key` identity, NIP-44/NIP-59 sealed mail over Nostr, an agent-safe gate, swarm triage, Paid Inbox, an IMAP/SMTP gateway, a PWA console and Docker files. |
-| **What it costs** | Nothing: MIT OR Apache-2.0, Python 3.11+ standard library only, zero runtime dependencies. Nostr-only use runs on free public relays. |
-| **Status** | v0.1.1, pre-audit research release. Not independently audited; the repository is private today. |
+| **What it is** | **Who it's for** | **What's inside** | **What it costs** | **Status** |
+|---|---|---|---|---|
+| A sovereign inbox stack: `postboxd` (MIMP engine), **Dirgha Inbox** (`python -m inbox`, console and server) and a 24-tool MCP server. | Developers, operators and researchers who want an agent or device to have its own mail identity without renting a human mailbox. | `did:key` identity, NIP-44/NIP-59 sealed mail over Nostr, an agent-safe gate, swarm triage, Paid Inbox, an IMAP/SMTP gateway, a PWA console and Docker files. | Nothing: MIT OR Apache-2.0, Python 3.11+ standard library only. Nostr-only use runs on free public relays. | v0.1.1, pre-audit research release. Not independently audited; the repository is private today. |
 
 **Keywords:** Machine Mail, AI agent email, agent inbox, did:key, Nostr, NIP-59, NIP-44, MCP server, prompt injection defence, agentic payments, paid inbox, postage bonds, sovereign identity, Python stdlib, self-hosted mail.
 
@@ -184,4 +178,4 @@ Run `python -m inbox mcp` for MCP over stdio, or `python -m inbox mcp --api http
 - **Citation:** cite the software via [CITATION.cff](CITATION.cff); for the design paper see [paper/README.md](paper/README.md).
 - **Release:** [RELEASE.md](RELEASE.md) covers version sources, SBOM, tagging and release steps.
 
-Author: **Salik Shah** · A Dirgha project.
+Author: **Salik Shah**, Dirgha AI.
