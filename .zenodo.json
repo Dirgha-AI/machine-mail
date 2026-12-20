@@ -1,0 +1,52 @@
+{
+  "title": "Machine Mail: Device-Rooted Identity, Capability-Gated Agent Mail, Refundable Postage and a Paid Inbox in a Loopback Mail Daemon (Preprint v0.1.1)",
+  "description": "<p>Every server, robot, drone and AI agent that needs asynchronous mail today must rent a cloud mailbox: a domain, DNS MX/SPF/DKIM records, KYC and a per-message fee; devices behind CGNAT, on intermittent links, or inside a factory with no WAN have no inbox at all. Machine Mail (<code>postboxd</code>, implementing the Machine Identity Mail Protocol, MIMP) is a loopback mail daemon that derives a self-certifying address from a device&#x27;s own keys, exposes SMTP, IMAP4rev1, JMAP and MCP endpoints on <code>127.0.0.1</code> and carries sealed envelopes over relays or offline bearers. Dirgha Inbox is the human-facing console on the same engine: a Gmail-style monochrome web application where a human and a bounded swarm of agent teammates review machine mail together, approval of a typed command is refused unless the sender is a verified machine, the message is not quarantined and the capability covers the command, and recipients may set a price for priority access behind one escrow state machine. Version 0.1.1 (21 December 2026) adds a TLS-required IMAP/SMTP gateway verified end-to-end with stock K-9 Mail on Android over Tailscale (INBOX and Sent mailboxes, per-message UIDs, RFC 5322 SMTP parsing), a 24-tool MCP server whose HTTP bridge lets a live coding agent read and reply through the running inbox, and a redesigned console. We contribute an integration, not a primitive: <code>did:key</code> identity that can be bound to a hardware-held key, capability-gated inbound agent mail, refundable postage and a gated paid inbox in one loopback system, explicitly built on prior art credited in Section 2. On Windows 10 with 8 GB RAM and Python 3.12.6 we measure a median 216.4 ms loopback SMTP send-to-inbox round trip (n = 10), a 1.27 s console start to first healthy response and a 26.8 MB working set, and count 1,150 test functions across 88 test modules (the recorded v0.1.1 local run reports 1,117 passed and 29 skipped; CI was last reported green on <code>main</code> at <code>dcef8eb</code>). In dated field observations (2026-12-19 to 2026-12-21), a sealed gift wrap crossed a public relay and arrived as a <code>VERIFIED_MACHINE</code> thread under a second identity, a live coding agent completed a list, read, reply and new-mail sequence over MCP in 13 s, and 6 of 22 public Nostr relays answered from this network. We do not claim MLS conformance, production hardware attestation, real BLE/LoRa drivers, external internet mail delivery, live payment-rail credentials, or an independent audit.</p>",
+  "creators": [
+    {
+      "name": "Salik Shah",
+      "affiliation": "Dirgha"
+    },
+    {
+      "name": "Dirgha",
+      "affiliation": "Dirgha"
+    }
+  ],
+  "keywords": [
+    "machine mail",
+    "agentic email",
+    "did:key",
+    "Nostr",
+    "NIP-44",
+    "NIP-59",
+    "loopback mail daemon",
+    "IMAP",
+    "SMTP",
+    "Model Context Protocol",
+    "capability-based security",
+    "prompt injection",
+    "paid inbox",
+    "refundable postage",
+    "Cashu",
+    "K-9 Mail",
+    "preprint"
+  ],
+  "license": "cc-by-4.0",
+  "upload_type": "publication",
+  "publication_type": "preprint",
+  "publication_date": "2026-12-21",
+  "version": "0.1.1",
+  "language": "eng",
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/Dirgha-AI/machine-mail",
+      "relation": "documents",
+      "scheme": "url"
+    },
+    {
+      "identifier": "https://github.com/Dirgha-AI/machine-mail/releases/tag/v0.1.1",
+      "relation": "isVersionOf",
+      "scheme": "url"
+    }
+  ],
+  "notes": "Preprint v0.1.1, 21 December 2026. Paper text licensed CC-BY-4.0; the Machine Mail software (postboxd, MIMP) and Dirgha Inbox are licensed MIT OR Apache-2.0 in the repository. Pre-audit research release; no independent security audit has been completed."
+}

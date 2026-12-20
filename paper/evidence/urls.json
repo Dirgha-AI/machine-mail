@@ -1,0 +1,374 @@
+[
+  {
+    "name": "did:key spec",
+    "url": "https://w3c-ccg.github.io/did-method-key/",
+    "status": 404,
+    "final": "https://w3c-ccg.github.io/did-method-key/"
+  },
+  {
+    "name": "UCAN",
+    "url": "https://ucan.xyz",
+    "status": 200,
+    "final": "https://ucan.xyz"
+  },
+  {
+    "name": "Nostr NIPs",
+    "url": "https://github.com/nostr-protocol/nips",
+    "status": 200,
+    "final": "https://github.com/nostr-protocol/nips"
+  },
+  {
+    "name": "RFC 3501 IMAP4rev1",
+    "url": "https://www.rfc-editor.org/rfc/rfc3501",
+    "status": 200,
+    "final": "https://www.rfc-editor.org/info/rfc3501/"
+  },
+  {
+    "name": "RFC 5321 SMTP",
+    "url": "https://www.rfc-editor.org/rfc/rfc5321",
+    "status": 200,
+    "final": "https://www.rfc-editor.org/info/rfc5321/"
+  },
+  {
+    "name": "RFC 5322 IMF",
+    "url": "https://www.rfc-editor.org/rfc/rfc5322",
+    "status": 200,
+    "final": "https://www.rfc-editor.org/info/rfc5322/"
+  },
+  {
+    "name": "RFC 2047",
+    "url": "https://www.rfc-editor.org/rfc/rfc2047",
+    "status": 200,
+    "final": "https://www.rfc-editor.org/info/rfc2047/"
+  },
+  {
+    "name": "RFC 6154 special-use",
+    "url": "https://www.rfc-editor.org/rfc/rfc6154",
+    "status": 200,
+    "final": "https://www.rfc-editor.org/info/rfc6154/"
+  },
+  {
+    "name": "RFC 6455 WebSocket",
+    "url": "https://www.rfc-editor.org/rfc/rfc6455",
+    "status": 200,
+    "final": "https://www.rfc-editor.org/info/rfc6455/"
+  },
+  {
+    "name": "RFC 8620 JMAP core",
+    "url": "https://www.rfc-editor.org/rfc/rfc8620",
+    "status": 200,
+    "final": "https://www.rfc-editor.org/info/rfc8620/"
+  },
+  {
+    "name": "RFC 8621 JMAP mail",
+    "url": "https://www.rfc-editor.org/rfc/rfc8621",
+    "status": 200,
+    "final": "https://www.rfc-editor.org/info/rfc8621/"
+  },
+  {
+    "name": "RFC 9420 MLS",
+    "url": "https://www.rfc-editor.org/rfc/rfc9420",
+    "status": 200,
+    "final": "https://www.rfc-editor.org/info/rfc9420/"
+  },
+  {
+    "name": "RFC 9162 CT v2",
+    "url": "https://www.rfc-editor.org/rfc/rfc9162",
+    "status": 200,
+    "final": "https://www.rfc-editor.org/info/rfc9162/"
+  },
+  {
+    "name": "RFC 8032 Ed25519",
+    "url": "https://www.rfc-editor.org/rfc/rfc8032",
+    "status": 200,
+    "final": "https://www.rfc-editor.org/info/rfc8032/"
+  },
+  {
+    "name": "BIP-340",
+    "url": "https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki",
+    "status": 200,
+    "final": "https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki"
+  },
+  {
+    "name": "CaMeL arXiv",
+    "url": "https://arxiv.org/abs/2503.18813",
+    "status": 200,
+    "final": "https://arxiv.org/abs/2503.18813"
+  },
+  {
+    "name": "Double Ratchet spec",
+    "url": "https://signal.org/docs/specifications/doubleratchet/",
+    "status": 200,
+    "final": "https://signal.org/docs/specifications/doubleratchet/"
+  },
+  {
+    "name": "Hashcash",
+    "url": "http://www.hashcash.org/papers/hashcash.pdf",
+    "status": 200,
+    "final": "http://www.hashcash.org/papers/hashcash.pdf"
+  },
+  {
+    "name": "Cashu NUTs",
+    "url": "https://github.com/cashubtc/nuts",
+    "status": 200,
+    "final": "https://github.com/cashubtc/nuts"
+  },
+  {
+    "name": "MCP spec",
+    "url": "https://modelcontextprotocol.io",
+    "status": 200,
+    "final": "https://modelcontextprotocol.io/docs/2026-07-28/getting-started/intro"
+  },
+  {
+    "name": "AP2",
+    "url": "https://github.com/google-agentic-commerce/AP2",
+    "status": 200,
+    "final": "https://github.com/google-agentic-commerce/AP2"
+  },
+  {
+    "name": "x402",
+    "url": "https://github.com/x402-foundation/x402",
+    "status": 200,
+    "final": "https://github.com/x402-foundation/x402"
+  },
+  {
+    "name": "OpenMLS",
+    "url": "https://github.com/openmls/openmls",
+    "status": 200,
+    "final": "https://github.com/openmls/openmls"
+  },
+  {
+    "name": "Marmot",
+    "url": "https://github.com/marmot-protocol/marmot",
+    "status": 200,
+    "final": "https://github.com/marmot-protocol/marmot"
+  },
+  {
+    "name": "MDK",
+    "url": "https://github.com/marmot-protocol/mdk",
+    "status": 200,
+    "final": "https://github.com/marmot-protocol/mdk"
+  },
+  {
+    "name": "Proton Mail Bridge",
+    "url": "https://github.com/ProtonMail/proton-bridge",
+    "status": 200,
+    "final": "https://github.com/ProtonMail/proton-bridge"
+  },
+  {
+    "name": "Nostr Mail Bridge",
+    "url": "https://github.com/nogringo/nostr-mail-bridge",
+    "status": 200,
+    "final": "https://github.com/nogringo/nostr-mail-bridge"
+  },
+  {
+    "name": "chatmail core",
+    "url": "https://github.com/chatmail/core",
+    "status": 200,
+    "final": "https://github.com/chatmail/core"
+  },
+  {
+    "name": "chatmail relay",
+    "url": "https://github.com/chatmail/relay",
+    "status": 200,
+    "final": "https://github.com/chatmail/relay"
+  },
+  {
+    "name": "Delta Chat",
+    "url": "https://delta.chat",
+    "status": 200,
+    "final": "https://delta.chat"
+  },
+  {
+    "name": "Stalwart",
+    "url": "https://github.com/stalwartlabs/stalwart",
+    "status": 200,
+    "final": "https://github.com/stalwartlabs/stalwart"
+  },
+  {
+    "name": "Mailpit",
+    "url": "https://github.com/axllent/mailpit",
+    "status": 200,
+    "final": "https://github.com/axllent/mailpit"
+  },
+  {
+    "name": "GreenMail",
+    "url": "https://github.com/greenmail-mail-test/greenmail",
+    "status": 200,
+    "final": "https://github.com/greenmail-mail-test/greenmail"
+  },
+  {
+    "name": "Mail-0/Zero",
+    "url": "https://github.com/Mail-0/Zero",
+    "status": 200,
+    "final": "https://github.com/Mail-0/Zero"
+  },
+  {
+    "name": "OpenAgentEmail",
+    "url": "https://github.com/openagentemail/openagentemail",
+    "status": 200,
+    "final": "https://github.com/openagentemail/openagentemail"
+  },
+  {
+    "name": "AgentMail",
+    "url": "https://agentmail.to",
+    "status": 200,
+    "final": "https://www.agentmail.to/"
+  },
+  {
+    "name": "mcp-email-server",
+    "url": "https://github.com/Wh1isper/mcp-email-server",
+    "status": 200,
+    "final": "https://github.com/Wh1isper/mcp-email-server"
+  },
+  {
+    "name": "Bitchat",
+    "url": "https://github.com/permissionlesstech/bitchat",
+    "status": 200,
+    "final": "https://github.com/permissionlesstech/bitchat"
+  },
+  {
+    "name": "Reticulum",
+    "url": "https://github.com/markqvist/Reticulum",
+    "status": 200,
+    "final": "https://github.com/markqvist/Reticulum"
+  },
+  {
+    "name": "LXMF",
+    "url": "https://github.com/markqvist/LXMF",
+    "status": 200,
+    "final": "https://github.com/markqvist/LXMF"
+  },
+  {
+    "name": "Meshtastic",
+    "url": "https://meshtastic.org",
+    "status": 200,
+    "final": "https://meshtastic.org"
+  },
+  {
+    "name": "iroh",
+    "url": "https://github.com/n0-computer/iroh",
+    "status": 200,
+    "final": "https://github.com/n0-computer/iroh"
+  },
+  {
+    "name": "Blossom",
+    "url": "https://github.com/hzrd149/blossom",
+    "status": 200,
+    "final": "https://github.com/hzrd149/blossom"
+  },
+  {
+    "name": "Briar",
+    "url": "https://briarproject.org",
+    "status": 200,
+    "final": "https://briarproject.org"
+  },
+  {
+    "name": "SimpleX",
+    "url": "https://github.com/simplex-chat/simplex-chat",
+    "status": 200,
+    "final": "https://github.com/simplex-chat/simplex-chat"
+  },
+  {
+    "name": "Cwtch",
+    "url": "https://cwtch.im",
+    "status": 200,
+    "final": "https://docs.cwtch.im/?404"
+  },
+  {
+    "name": "XMTP",
+    "url": "https://github.com/xmtp/libxmtp",
+    "status": 200,
+    "final": "https://github.com/xmtp/libxmtp"
+  },
+  {
+    "name": "Matrix",
+    "url": "https://matrix.org",
+    "status": 200,
+    "final": "https://matrix.org"
+  },
+  {
+    "name": "libsignal",
+    "url": "https://github.com/signalapp/libsignal",
+    "status": 200,
+    "final": "https://github.com/signalapp/libsignal"
+  },
+  {
+    "name": "K-9 / Thunderbird Android",
+    "url": "https://github.com/thunderbird/thunderbird-android",
+    "status": 200,
+    "final": "https://github.com/thunderbird/thunderbird-android"
+  },
+  {
+    "name": "Thunderbird",
+    "url": "https://www.thunderbird.net",
+    "status": 200,
+    "final": "https://www.thunderbird.net/en-US/"
+  },
+  {
+    "name": "LND",
+    "url": "https://github.com/lightningnetwork/lnd",
+    "status": 200,
+    "final": "https://github.com/lightningnetwork/lnd"
+  },
+  {
+    "name": "NIP-44 vectors",
+    "url": "https://github.com/nostr-protocol/nips/blob/master/44.md",
+    "status": 200,
+    "final": "https://github.com/nostr-protocol/nips/blob/master/44.md"
+  },
+  {
+    "name": "NIP-59",
+    "url": "https://github.com/nostr-protocol/nips/blob/master/59.md",
+    "status": 200,
+    "final": "https://github.com/nostr-protocol/nips/blob/master/59.md"
+  },
+  {
+    "name": "NIP-17",
+    "url": "https://github.com/nostr-protocol/nips/blob/master/17.md",
+    "status": 200,
+    "final": "https://github.com/nostr-protocol/nips/blob/master/17.md"
+  },
+  {
+    "name": "NIP-13",
+    "url": "https://github.com/nostr-protocol/nips/blob/master/13.md",
+    "status": 200,
+    "final": "https://github.com/nostr-protocol/nips/blob/master/13.md"
+  },
+  {
+    "name": "NIP-98",
+    "url": "https://github.com/nostr-protocol/nips/blob/master/98.md",
+    "status": 200,
+    "final": "https://github.com/nostr-protocol/nips/blob/master/98.md"
+  },
+  {
+    "name": "Abundance",
+    "url": "https://github.com/Dirgha-AI/abundance-protocol",
+    "status": 200,
+    "final": "https://github.com/Dirgha-AI/abundance"
+  },
+  {
+    "name": "Tailscale Serve",
+    "url": "https://tailscale.com/kb/1242/tailscale-serve",
+    "status": 200,
+    "final": "https://tailscale.com/docs/reference/tailscale-cli/serve"
+  },
+  {
+    "name": "Nutshell cashu mint",
+    "url": "https://github.com/cashubtc/nutshell",
+    "status": 200,
+    "final": "https://github.com/cashubtc/nutshell"
+  },
+  {
+    "name": "Phosphor Icons",
+    "url": "https://github.com/phosphor-icons/core",
+    "status": 200,
+    "final": "https://github.com/phosphor-icons/core"
+  },
+  {
+    "name": "OpenCode",
+    "url": "https://github.com/sst/opencode",
+    "status": 200,
+    "final": "https://github.com/anomalyco/opencode"
+  }
+]

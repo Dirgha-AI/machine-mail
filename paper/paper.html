@@ -1,0 +1,758 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Machine Mail — Preprint v0.1.1 (21 December 2026)</title>
+  <meta name="description" content="Machine Mail: device-rooted identity, capability-gated agent mail, refundable postage and a paid inbox in a loopback mail daemon. Preprint v0.1.1." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="paper.css" />
+</head>
+<body id="top">
+  <div class="progress-track" aria-hidden="true"><div class="progress-bar" id="read-progress"></div></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#top">Machine Mail</a>
+      <nav class="topnav" aria-label="Primary sections">
+        <a href="#overview">Overview</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#results">Measurements</a>
+        <a href="#paper">Full Paper</a>
+      </nav>
+      <a class="btn-primary" href="#paper">Read paper</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero" id="overview">
+      <div class="wrap">
+        <div class="hero-meta">
+          <span>Machine Mail by Dirgha</span>
+          <span aria-hidden="true">·</span>
+          <span>Preprint v0.1.1, 21 December 2026</span>
+          <span aria-hidden="true">·</span>
+          <span>60 references</span>
+          <span aria-hidden="true">·</span>
+          <span>Pre-audit research release</span>
+        </div>
+        <h1>What if the device is the mail server and its identity is its own keys?</h1>
+        <p class="hero-deck">
+          Machine Mail (<code>postboxd</code>, MIMP) is a loopback mail daemon with device-rooted <code>did:key</code> identity,
+          sealed Nostr envelopes, a split-plane agent firewall, refundable postage and a paid inbox.
+          Dirgha Inbox is the console, gateway and 24-tool MCP server built on the same store.
+        </p>
+        <div class="hero-actions">
+          <a class="btn-primary" href="#paper">Read full manuscript</a>
+          <a class="btn-secondary" href="paper.pdf">Download PDF</a>
+          <a class="hero-text-link" href="evidence/MACHINE-MAIL-FACTS-2026-12-21.md">Fact sheet</a>
+          <a class="hero-text-link" href="evidence/MEASUREMENTS-2026-12-21.md">Measurements log</a>
+          <a class="hero-text-link" href="../scripts/build_paper.mjs">Build script</a>
+        </div>
+
+        <div class="kpi-strip">
+          <div class="kpi-item">
+            <div class="kpi-value">216.4 ms</div>
+            <div class="kpi-label">Median loopback SMTP send-to-inbox round trip</div>
+            <div class="kpi-sub">n = 10 · min 199.5 · max 232.2 · 11/11 delivered · 2026-12-21</div>
+          </div>
+          <div class="kpi-item">
+            <div class="kpi-value">1.27 s · 26.8 MB</div>
+            <div class="kpi-label">Console start to first healthy response; working set</div>
+            <div class="kpi-sub">one stdlib-only process · demo DB 98,696 bytes (~96 KiB)</div>
+          </div>
+          <div class="kpi-item">
+            <div class="kpi-value">1,150</div>
+            <div class="kpi-label">Test functions across 88 test modules</div>
+            <div class="kpi-sub">388 in 34 inbox-importing modules · CI green at dcef8eb</div>
+          </div>
+          <div class="kpi-item">
+            <div class="kpi-value">13 s</div>
+            <div class="kpi-label">Live MCP agent rehearsal: list, read, reply, compose</div>
+            <div class="kpi-sub">K-9 Mail on Android verified 2026-12-21 · relay round trip 2026-12-20</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-dark" id="architecture">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">01 · Architecture</p>
+            <h2>One loopback system, from device keys to stock clients</h2>
+            <p>Identity, envelopes, the agent gate, postage and the paid inbox share one message path and one SQLite store. Every claim is labelled implemented, optional, modelled or not implemented.</p>
+          </div>
+        </div>
+
+        <div class="figure-card">
+          <div class="figure-header">
+            <h3 class="figure-title">Figure 1. Machine Mail v0.1.1 end-to-end path</h3>
+            <div class="figure-legend">
+              <span class="legend-item"><span class="legend-swatch" style="background:#22c55e"></span>Verified against real clients or relays</span>
+              <span class="legend-item"><span class="legend-swatch" style="background:#f59e0b"></span>Known limit or dated observation</span>
+            </div>
+          </div>
+          <div class="svg-scroll">
+            <svg class="chart-svg" viewBox="0 0 1100 172" role="img" aria-label="Six-stage Machine Mail architecture from device keys through postboxd and sealed envelopes to Dirgha Inbox and clients">
+    <line x1="16" y1="136" x2="1084" y2="136" stroke="#242934" stroke-width="1" stroke-dasharray="3 4" />
+    
+        <g>
+          <rect x="16" y="26" width="158" height="100" rx="8" fill="#1d212a" stroke="#313643" stroke-width="1" />
+          <line x1="28" y1="26" x2="68" y2="26" stroke="#3f444e" stroke-width="2" />
+          <text x="30" y="48" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="10">01</text>
+          <text x="30" y="68" fill="#f4f4f5" font-family="Plus Jakarta Sans, sans-serif" font-size="13.5" font-weight="700">Device keys</text>
+          <text x="30" y="86" fill="#c7cbd4" font-family="DM Sans, sans-serif" font-size="11.5">did:key + P-256</text>
+          <text x="30" y="109" fill="#9ca3af" font-family="JetBrains Mono, monospace" font-size="9.5">secp256k1 / 0xe7</text>
+          <text x="95" y="150" text-anchor="middle" fill="#a1a7b3" font-family="JetBrains Mono, monospace" font-size="10">attestable, not attested</text>
+        </g>
+        <line x1="174" y1="76" x2="196" y2="76" stroke="#525763" stroke-width="1.5" />
+             <polygon points="194,72 202,76 194,80" fill="#8b92a1" />
+
+        <g>
+          <rect x="198" y="26" width="158" height="100" rx="8" fill="#1d212a" stroke="#313643" stroke-width="1" />
+          <line x1="210" y1="26" x2="250" y2="26" stroke="#3f444e" stroke-width="2" />
+          <text x="212" y="48" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="10">02</text>
+          <text x="212" y="68" fill="#f4f4f5" font-family="Plus Jakarta Sans, sans-serif" font-size="13.5" font-weight="700">postboxd</text>
+          <text x="212" y="86" fill="#c7cbd4" font-family="DM Sans, sans-serif" font-size="11.5">Loopback daemon</text>
+          <text x="212" y="109" fill="#9ca3af" font-family="JetBrains Mono, monospace" font-size="9.5">SMTP · IMAP · JMAP · MCP</text>
+          <text x="277" y="150" text-anchor="middle" fill="#a1a7b3" font-family="JetBrains Mono, monospace" font-size="10">127.0.0.1 by default</text>
+        </g>
+        <line x1="356" y1="76" x2="378" y2="76" stroke="#525763" stroke-width="1.5" />
+             <polygon points="376,72 384,76 376,80" fill="#8b92a1" />
+
+        <g>
+          <rect x="380" y="26" width="158" height="100" rx="8" fill="#1d212a" stroke="#313643" stroke-width="1" />
+          <line x1="392" y1="26" x2="432" y2="26" stroke="#22c55e" stroke-width="2" />
+          <text x="394" y="48" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="10">03</text>
+          <text x="394" y="68" fill="#f4f4f5" font-family="Plus Jakarta Sans, sans-serif" font-size="13.5" font-weight="700">Envelopes</text>
+          <text x="394" y="86" fill="#c7cbd4" font-family="DM Sans, sans-serif" font-size="11.5">NIP-44 v2 / NIP-59</text>
+          <text x="394" y="109" fill="#9ca3af" font-family="JetBrains Mono, monospace" font-size="9.5">seal + gift wrap</text>
+          <text x="459" y="150" text-anchor="middle" fill="#a1a7b3" font-family="JetBrains Mono, monospace" font-size="10">live relay 2026-12-20</text>
+        </g>
+        <line x1="538" y1="76" x2="560" y2="76" stroke="#525763" stroke-width="1.5" />
+             <polygon points="558,72 566,76 558,80" fill="#8b92a1" />
+
+        <g>
+          <rect x="562" y="26" width="158" height="100" rx="8" fill="#1d212a" stroke="#313643" stroke-width="1" />
+          <line x1="574" y1="26" x2="614" y2="26" stroke="#f59e0b" stroke-width="2" />
+          <text x="576" y="48" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="10">04</text>
+          <text x="576" y="68" fill="#f4f4f5" font-family="Plus Jakarta Sans, sans-serif" font-size="13.5" font-weight="700">Rail or mesh</text>
+          <text x="576" y="86" fill="#c7cbd4" font-family="DM Sans, sans-serif" font-size="11.5">Relays / LAN / radio</text>
+          <text x="576" y="109" fill="#9ca3af" font-family="JetBrains Mono, monospace" font-size="9.5">wss · Blossom · models</text>
+          <text x="641" y="150" text-anchor="middle" fill="#a1a7b3" font-family="JetBrains Mono, monospace" font-size="10">6 of 22 relays answered</text>
+        </g>
+        <line x1="720" y1="76" x2="742" y2="76" stroke="#525763" stroke-width="1.5" />
+             <polygon points="740,72 748,76 740,80" fill="#8b92a1" />
+
+        <g>
+          <rect x="744" y="26" width="158" height="100" rx="8" fill="#1d212a" stroke="#313643" stroke-width="1" />
+          <line x1="756" y1="26" x2="796" y2="26" stroke="#22c55e" stroke-width="2" />
+          <text x="758" y="48" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="10">05</text>
+          <text x="758" y="68" fill="#f4f4f5" font-family="Plus Jakarta Sans, sans-serif" font-size="13.5" font-weight="700">Dirgha Inbox</text>
+          <text x="758" y="86" fill="#c7cbd4" font-family="DM Sans, sans-serif" font-size="11.5">Gate · triage · paid</text>
+          <text x="758" y="109" fill="#9ca3af" font-family="JetBrains Mono, monospace" font-size="9.5">store-enforced 403</text>
+          <text x="823" y="150" text-anchor="middle" fill="#a1a7b3" font-family="JetBrains Mono, monospace" font-size="10">approve only VERIFIED</text>
+        </g>
+        <line x1="902" y1="76" x2="924" y2="76" stroke="#525763" stroke-width="1.5" />
+             <polygon points="922,72 930,76 922,80" fill="#8b92a1" />
+
+        <g>
+          <rect x="926" y="26" width="158" height="100" rx="8" fill="#1d212a" stroke="#313643" stroke-width="1" />
+          <line x1="938" y1="26" x2="978" y2="26" stroke="#22c55e" stroke-width="2" />
+          <text x="940" y="48" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="10">06</text>
+          <text x="940" y="68" fill="#f4f4f5" font-family="Plus Jakarta Sans, sans-serif" font-size="13.5" font-weight="700">Clients</text>
+          <text x="940" y="86" fill="#c7cbd4" font-family="DM Sans, sans-serif" font-size="11.5">K-9 · PWA · agents</text>
+          <text x="940" y="109" fill="#9ca3af" font-family="JetBrains Mono, monospace" font-size="9.5">IMAP/SMTP TLS · 24 MCP</text>
+          <text x="1005" y="150" text-anchor="middle" fill="#a1a7b3" font-family="JetBrains Mono, monospace" font-size="10">K-9 + agent verified</text>
+        </g>
+        
+  </svg>
+          </div>
+          <p class="figure-caption">
+            The gateway is TLS-required by default (scoped app passwords, INBOX and Sent mailboxes, per-message UIDs, RFC 5322 SMTP parsing).
+            The browser console is not behind session auth yet; <code>INBOX_AUTH_KEYS</code> covers API and MCP clients only.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="results">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">02 · Headline measurements</p>
+            <h2>Dated observations, one laptop, honest error bars</h2>
+            <p>Fresh single-host measurements were taken on 2026-12-21; field observations are dated 2026-12-19 to 2026-12-21 and come from project records. None is a benchmark.</p>
+          </div>
+        </div>
+
+        <div class="charts-grid">
+          <div class="figure-card">
+            <div class="figure-header">
+              <h3 class="figure-title">Figure 2. Live observations (wall-clock seconds)</h3>
+            </div>
+            <div class="svg-scroll"><svg class="chart-svg" viewBox="0 0 568 258" role="img" aria-label="Dated live observation timings: relay publish and pulls, k9-setup self-check, and MCP agent rehearsal">
+    <line x1="190" y1="18" x2="190" y2="228" stroke="#e4e4e7" stroke-width="1" />
+              <text x="190" y="244" text-anchor="middle" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="10">0 s</text>
+<line x1="245.35714285714286" y1="18" x2="245.35714285714286" y2="228" stroke="#e4e4e7" stroke-width="1" />
+              <text x="245.35714285714286" y="244" text-anchor="middle" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="10">5 s</text>
+<line x1="300.7142857142857" y1="18" x2="300.7142857142857" y2="228" stroke="#e4e4e7" stroke-width="1" />
+              <text x="300.7142857142857" y="244" text-anchor="middle" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="10">10 s</text>
+<line x1="356.07142857142856" y1="18" x2="356.07142857142856" y2="228" stroke="#e4e4e7" stroke-width="1" />
+              <text x="356.07142857142856" y="244" text-anchor="middle" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="10">15 s</text>
+<line x1="411.42857142857144" y1="18" x2="411.42857142857144" y2="228" stroke="#e4e4e7" stroke-width="1" />
+              <text x="411.42857142857144" y="244" text-anchor="middle" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="10">20 s</text>
+<line x1="466.7857142857143" y1="18" x2="466.7857142857143" y2="228" stroke="#e4e4e7" stroke-width="1" />
+              <text x="466.7857142857143" y="244" text-anchor="middle" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="10">25 s</text>
+    
+        <text x="178" y="34" text-anchor="end" fill="#111318" font-family="DM Sans, sans-serif" font-size="11.5" font-weight="600">Relay publish</text>
+        <text x="178" y="47" text-anchor="end" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="9">2026-12-20</text>
+        <rect x="190" y="26" width="107.6" height="20" rx="3" fill="#111318" />
+        <text x="304.6" y="40" fill="#111318" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600">9.72 s</text>
+
+        <text x="178" y="68" text-anchor="end" fill="#111318" font-family="DM Sans, sans-serif" font-size="11.5" font-weight="600">Relay pull #1</text>
+        <text x="178" y="81" text-anchor="end" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="9">imported 0</text>
+        <rect x="190" y="60" width="81.4" height="20" rx="3" fill="#a1a1aa" />
+        <text x="278.4" y="74" fill="#111318" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600">7.35 s</text>
+
+        <text x="178" y="102" text-anchor="end" fill="#111318" font-family="DM Sans, sans-serif" font-size="11.5" font-weight="600">Relay pull #2</text>
+        <text x="178" y="115" text-anchor="end" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="9">imported 1</text>
+        <rect x="190" y="94" width="49.3" height="20" rx="3" fill="#166534" />
+        <text x="246.3" y="108" fill="#111318" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600">4.45 s</text>
+
+        <text x="178" y="136" text-anchor="end" fill="#111318" font-family="DM Sans, sans-serif" font-size="11.5" font-weight="600">Publish to imported</text>
+        <text x="178" y="149" text-anchor="end" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="9">th-imp-001</text>
+        <rect x="190" y="128" width="282.3" height="20" rx="3" fill="#3f444e" />
+        <text x="479.3" y="142" fill="#111318" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600">25.50 s</text>
+
+        <text x="178" y="170" text-anchor="end" fill="#111318" font-family="DM Sans, sans-serif" font-size="11.5" font-weight="600">k9-setup self-check</text>
+        <text x="178" y="183" text-anchor="end" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="9">TLS + LOGIN</text>
+        <rect x="190" y="162" width="136.1" height="20" rx="3" fill="#111318" />
+        <text x="333.1" y="176" fill="#111318" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600">12.29 s</text>
+
+        <text x="178" y="204" text-anchor="end" fill="#111318" font-family="DM Sans, sans-serif" font-size="11.5" font-weight="600">MCP agent rehearsal</text>
+        <text x="178" y="217" text-anchor="end" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="9">13 s, exit 0</text>
+        <rect x="190" y="196" width="143.9" height="20" rx="3" fill="#166534" />
+        <text x="340.9" y="210" fill="#111318" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600">13.00 s</text>
+  </svg></div>
+            <p class="figure-caption">Relay round trip 2026-12-20 (publish, two pulls, about 25.5 s publish to imported); k9-setup self-check 12.29 s; MCP agent rehearsal 13 s on 2026-12-21.</p>
+          </div>
+
+          <div class="figure-card">
+            <div class="figure-header">
+              <h3 class="figure-title">Figure 3. Public relay reachability, 2026-12-19</h3>
+            </div>
+            <div class="svg-scroll"><svg class="chart-svg" viewBox="0 0 568 270" role="img" aria-label="Public Nostr relay reachability on 2026-12-19: 6 of 22 relays answered">
+    <text x="24" y="26" fill="#111318" font-family="DM Sans, sans-serif" font-size="12" font-weight="600">22 public relays probed from one vantage point, 2026-12-19</text>
+    <rect x="24" y="44" width="38" height="38" rx="4" fill="#166534" />
+       <text x="43" y="68" text-anchor="middle" fill="#ffffff" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">✓</text>
+<rect x="70" y="44" width="38" height="38" rx="4" fill="#166534" />
+       <text x="89" y="68" text-anchor="middle" fill="#ffffff" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">✓</text>
+<rect x="116" y="44" width="38" height="38" rx="4" fill="#166534" />
+       <text x="135" y="68" text-anchor="middle" fill="#ffffff" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">✓</text>
+<rect x="162" y="44" width="38" height="38" rx="4" fill="#166534" />
+       <text x="181" y="68" text-anchor="middle" fill="#ffffff" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">✓</text>
+<rect x="208" y="44" width="38" height="38" rx="4" fill="#166534" />
+       <text x="227" y="68" text-anchor="middle" fill="#ffffff" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">✓</text>
+<rect x="254" y="44" width="38" height="38" rx="4" fill="#166534" />
+       <text x="273" y="68" text-anchor="middle" fill="#ffffff" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">✓</text>
+<rect x="300" y="44" width="38" height="38" rx="4" fill="#e4e4e7" />
+       <text x="319" y="68" text-anchor="middle" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">–</text>
+<rect x="346" y="44" width="38" height="38" rx="4" fill="#e4e4e7" />
+       <text x="365" y="68" text-anchor="middle" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">–</text>
+<rect x="392" y="44" width="38" height="38" rx="4" fill="#e4e4e7" />
+       <text x="411" y="68" text-anchor="middle" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">–</text>
+<rect x="438" y="44" width="38" height="38" rx="4" fill="#e4e4e7" />
+       <text x="457" y="68" text-anchor="middle" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">–</text>
+<rect x="484" y="44" width="38" height="38" rx="4" fill="#e4e4e7" />
+       <text x="503" y="68" text-anchor="middle" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">–</text>
+<rect x="24" y="96" width="38" height="38" rx="4" fill="#e4e4e7" />
+       <text x="43" y="120" text-anchor="middle" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">–</text>
+<rect x="70" y="96" width="38" height="38" rx="4" fill="#e4e4e7" />
+       <text x="89" y="120" text-anchor="middle" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">–</text>
+<rect x="116" y="96" width="38" height="38" rx="4" fill="#e4e4e7" />
+       <text x="135" y="120" text-anchor="middle" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">–</text>
+<rect x="162" y="96" width="38" height="38" rx="4" fill="#e4e4e7" />
+       <text x="181" y="120" text-anchor="middle" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">–</text>
+<rect x="208" y="96" width="38" height="38" rx="4" fill="#e4e4e7" />
+       <text x="227" y="120" text-anchor="middle" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">–</text>
+<rect x="254" y="96" width="38" height="38" rx="4" fill="#e4e4e7" />
+       <text x="273" y="120" text-anchor="middle" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">–</text>
+<rect x="300" y="96" width="38" height="38" rx="4" fill="#e4e4e7" />
+       <text x="319" y="120" text-anchor="middle" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">–</text>
+<rect x="346" y="96" width="38" height="38" rx="4" fill="#e4e4e7" />
+       <text x="365" y="120" text-anchor="middle" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">–</text>
+<rect x="392" y="96" width="38" height="38" rx="4" fill="#e4e4e7" />
+       <text x="411" y="120" text-anchor="middle" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">–</text>
+<rect x="438" y="96" width="38" height="38" rx="4" fill="#e4e4e7" />
+       <text x="457" y="120" text-anchor="middle" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">–</text>
+<rect x="484" y="96" width="38" height="38" rx="4" fill="#e4e4e7" />
+       <text x="503" y="120" text-anchor="middle" fill="#8b92a1" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">–</text>
+    <text x="300" y="172" fill="#111318" font-family="JetBrains Mono, monospace" font-size="26" font-weight="600">6 / 22</text>
+    <text x="300" y="192" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="10">answered (27%)</text>
+    <text x="300" y="212" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="10">one day, one probe each</text>
+    <text x="300" y="232" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="10">no claim about why 16 failed</text>
+    <text x="24" y="168" fill="#3f444e" font-family="JetBrains Mono, monospace" font-size="10">relay.primal.net</text>
+<text x="24" y="183" fill="#3f444e" font-family="JetBrains Mono, monospace" font-size="10">relay.ditto.pub</text>
+<text x="24" y="198" fill="#3f444e" font-family="JetBrains Mono, monospace" font-size="10">relay.nostrcheck.me</text>
+<text x="24" y="213" fill="#3f444e" font-family="JetBrains Mono, monospace" font-size="10">relay.snort.social</text>
+<text x="24" y="228" fill="#3f444e" font-family="JetBrains Mono, monospace" font-size="10">relay.nostr.place</text>
+<text x="24" y="243" fill="#3f444e" font-family="JetBrains Mono, monospace" font-size="10">relay.nostr.info</text>
+  </svg></div>
+            <p class="figure-caption">6 of 22 public Nostr relays answered from one vantage point on one day. Relays are treated as replaceable and multi-homed.</p>
+          </div>
+
+          <div class="figure-card span-2">
+            <div class="figure-header">
+              <h3 class="figure-title">Figure 4. Test tree, MCP surface and verification status at v0.1.1</h3>
+            </div>
+            <div class="svg-scroll"><svg class="chart-svg" viewBox="0 0 568 190" role="img" aria-label="Test tree at v0.1.1: 1,150 test functions across 88 modules, 388 in 34 modules importing inbox, and 24 MCP tools">
+    
+        <text x="184" y="41" text-anchor="end" fill="#111318" font-family="DM Sans, sans-serif" font-size="11.5" font-weight="600">All test functions</text>
+        <text x="184" y="54" text-anchor="end" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="9">88 modules</text>
+        <rect x="196" y="32" width="300" height="18" rx="3" fill="#f4f4f5" />
+        <rect x="196" y="32" width="300.0" height="18" rx="3" fill="#111318" />
+        <text x="504.0" y="45" fill="#111318" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600">1150</text>
+
+        <text x="184" y="85" text-anchor="end" fill="#111318" font-family="DM Sans, sans-serif" font-size="11.5" font-weight="600">Modules importing inbox</text>
+        <text x="184" y="98" text-anchor="end" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="9">34 modules</text>
+        <rect x="196" y="76" width="300" height="18" rx="3" fill="#f4f4f5" />
+        <rect x="196" y="76" width="101.2" height="18" rx="3" fill="#166534" />
+        <text x="305.2" y="89" fill="#111318" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600">388</text>
+
+        <text x="184" y="129" text-anchor="end" fill="#111318" font-family="DM Sans, sans-serif" font-size="11.5" font-weight="600">MCP tools</text>
+        <text x="184" y="142" text-anchor="end" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="9">inbox/mcp.py</text>
+        <rect x="196" y="120" width="300" height="18" rx="3" fill="#f4f4f5" />
+        <rect x="196" y="120" width="72.0" height="18" rx="3" fill="#3f444e" />
+        <text x="276.0" y="133" fill="#111318" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600">24</text>
+    <text x="16" y="176" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="9.5">AST count 2026-12-21 · recorded local run: 1,117 passed + 29 skipped · CI last reported green at dcef8eb</text>
+  </svg></div>
+            <p class="figure-caption">The full suite was not re-run for this paper (owner constraint on heavy local processes). The recorded local v0.1.1 run reports 1,117 passed and 29 skipped, plus 2 wheel/package tests in the build venv; the CI matrix is configured for Ubuntu 3.11-3.13, Windows 3.12 and audit gates.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="analysis" style="background:#ffffff">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">03 · What is verified and what is not</p>
+            <h2>A layered evidence base with explicit limits</h2>
+            <p>Every number in the manuscript is labelled by how it was obtained: freshly measured here, dated field observation, CI-recorded, locally recorded, mock-tested or modelled.</p>
+          </div>
+        </div>
+
+        <div class="takeaway-grid">
+          <div class="takeaway">
+            <h3>1. Verified against real clients</h3>
+            <p>Stock K-9 Mail on Android synced the INBOX over Tailscale with the self-signed certificate trusted as a user CA, saw the Sent mailbox (<code>\Sent</code>) and showed replies as new UIDs. A live coding agent listed, read, replied and composed mail through the MCP HTTP bridge in 13 s. A NIP-59 gift wrap crossed a public relay and arrived as a <code>VERIFIED_MACHINE</code> thread.</p>
+          </div>
+          <div class="takeaway">
+            <h3>2. Measured on one laptop</h3>
+            <p>Loopback SMTP round trip median 216.4 ms (n = 10), console start to first healthy response 1.274 s, working set 26.76 MB, demo database 98,696 bytes, 1,150 test functions across 88 modules, 24 MCP tools. These are single-run observations on Windows 10 with 8 GB RAM and Python 3.12.6.</p>
+          </div>
+          <div class="takeaway">
+            <h3>3. Not claimed</h3>
+            <p>No independent audit; demo factory CA (<code>FACTORY_CA_IS_DEMO</code>); pure-Python curve arithmetic is not constant-time; the group ratchet is not RFC 9420 MLS; browser console and SSE lack session auth; payment rails are mock-tested; external internet mail needs a bridge; BLE/LoRa/Iroh are models or injectable adapters.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="paper">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">04 · Full manuscript</p>
+            <h2>Unabridged preprint text &amp; tables</h2>
+            <p>Salik Shah, Dirgha (corresponding author) · Generated directly from <code>paper/paper.md</code> · 60 references, all cited.</p>
+          </div>
+        </div>
+
+        <details class="toc-mobile">
+          <summary>Jump to section</summary>
+          <ul>
+            <li><a href="#abstract">Abstract</a></li>
+                <li><a href="#1-introduction">1 Introduction</a></li>
+                <li><a href="#2-background-and-related-work">2 Background and related work</a></li>
+                <li><a href="#3-system-design">3 System design</a></li>
+                <li><a href="#4-implementation">4 Implementation</a></li>
+                <li><a href="#5-evaluation">5 Evaluation</a></li>
+                <li><a href="#6-security-analysis">6 Security analysis</a></li>
+                <li><a href="#7-discussion-and-limitations">7 Discussion and limitations</a></li>
+                <li><a href="#8-future-work">8 Future work</a></li>
+                <li><a href="#9-ethics-and-availability">9 Ethics and availability</a></li>
+                <li><a href="#10-conclusion">10 Conclusion</a></li>
+                <li><a href="#acknowledgments">Acknowledgments</a></li>
+                <li><a href="#references">References</a></li>
+                <li><a href="#appendix-a-design-choices-mapped-to-the-landscape-audit">Appendix A. Design choices mapped to the landscape audit</a></li>
+                <li><a href="#appendix-b-audit-readiness-and-scope">Appendix B. Audit readiness and scope</a></li>
+                <li><a href="#appendix-c-claim-evidence-map-summary">Appendix C. Claim-evidence map summary</a></li>
+                <li><a href="#appendix-d-reproduction-and-evidence">Appendix D. Reproduction and evidence</a></li>
+          </ul>
+        </details>
+
+        <div class="paper-layout">
+          <aside class="toc-rail" aria-label="Paper sections">
+            <p class="toc-title">Contents</p>
+            <ul class="toc-list">
+              <li><a href="#abstract" data-toc-link="abstract">Abstract</a></li>
+            <li><a href="#1-introduction" data-toc-link="1-introduction">1 Introduction</a></li>
+            <li><a href="#2-background-and-related-work" data-toc-link="2-background-and-related-work">2 Background and related work</a></li>
+            <li><a href="#3-system-design" data-toc-link="3-system-design">3 System design</a></li>
+            <li><a href="#4-implementation" data-toc-link="4-implementation">4 Implementation</a></li>
+            <li><a href="#5-evaluation" data-toc-link="5-evaluation">5 Evaluation</a></li>
+            <li><a href="#6-security-analysis" data-toc-link="6-security-analysis">6 Security analysis</a></li>
+            <li><a href="#7-discussion-and-limitations" data-toc-link="7-discussion-and-limitations">7 Discussion and limitations</a></li>
+            <li><a href="#8-future-work" data-toc-link="8-future-work">8 Future work</a></li>
+            <li><a href="#9-ethics-and-availability" data-toc-link="9-ethics-and-availability">9 Ethics and availability</a></li>
+            <li><a href="#10-conclusion" data-toc-link="10-conclusion">10 Conclusion</a></li>
+            <li><a href="#acknowledgments" data-toc-link="acknowledgments">Acknowledgments</a></li>
+            <li><a href="#references" data-toc-link="references">References</a></li>
+            <li><a href="#appendix-a-design-choices-mapped-to-the-landscape-audit" data-toc-link="appendix-a-design-choices-mapped-to-the-landscape-audit">Appendix A. Design choices mapped to the landscape audit</a></li>
+            <li><a href="#appendix-b-audit-readiness-and-scope" data-toc-link="appendix-b-audit-readiness-and-scope">Appendix B. Audit readiness and scope</a></li>
+            <li><a href="#appendix-c-claim-evidence-map-summary" data-toc-link="appendix-c-claim-evidence-map-summary">Appendix C. Claim-evidence map summary</a></li>
+            <li><a href="#appendix-d-reproduction-and-evidence" data-toc-link="appendix-d-reproduction-and-evidence">Appendix D. Reproduction and evidence</a></li>
+            </ul>
+          </aside>
+
+          <article class="paper-body">
+            <h1 id="machine-mail-device-rooted-identity-capability-gated-agent-mail-refundable-posta">Machine Mail: Device-Rooted Identity, Capability-Gated Agent Mail, Refundable Postage and a Paid Inbox in a Loopback Mail Daemon</h1>
+<p>Salik Shah, Dirgha (corresponding author)</p>
+<p>Preprint — v0.1.1, 21 December 2026</p>
+<h2 id="abstract">Abstract</h2>
+<p>Every server, robot, drone and AI agent that needs asynchronous mail today must rent a cloud mailbox: a domain, DNS MX/SPF/DKIM records, KYC and a per-message fee; devices behind CGNAT, on intermittent links, or inside a factory with no WAN have no inbox at all. Machine Mail (<code>postboxd</code>, implementing the Machine Identity Mail Protocol, MIMP) is a loopback mail daemon that derives a self-certifying address from a device&#39;s own keys, exposes SMTP, IMAP4rev1, JMAP and MCP endpoints on <code>127.0.0.1</code> and carries sealed envelopes over relays or offline bearers. Dirgha Inbox is the human-facing console on the same engine: a Gmail-style monochrome web application where a human and a bounded swarm of agent teammates review machine mail together, approval of a typed command is refused unless the sender is a verified machine, the message is not quarantined and the capability covers the command, and recipients may set a price for priority access behind one escrow state machine. Version 0.1.1 (21 December 2026) adds a TLS-required IMAP/SMTP gateway verified end-to-end with stock K-9 Mail on Android over Tailscale (INBOX and Sent mailboxes, per-message UIDs, RFC 5322 SMTP parsing), a 24-tool MCP server whose HTTP bridge lets a live coding agent read and reply through the running inbox, and a redesigned console. We contribute an integration, not a primitive: <code>did:key</code> identity that can be bound to a hardware-held key, capability-gated inbound agent mail, refundable postage and a gated paid inbox in one loopback system, explicitly built on prior art credited in Section 2. On Windows 10 with 8 GB RAM and Python 3.12.6 we measure a median 216.4 ms loopback SMTP send-to-inbox round trip (n = 10), a 1.27 s console start to first healthy response and a 26.8 MB working set, and count 1,150 test functions across 88 test modules (the recorded v0.1.1 local run reports 1,117 passed and 29 skipped; CI was last reported green on <code>main</code> at <code>dcef8eb</code>). In dated field observations (2026-12-19 to 2026-12-21), a sealed gift wrap crossed a public relay and arrived as a <code>VERIFIED_MACHINE</code> thread under a second identity, a live coding agent completed a list, read, reply and new-mail sequence over MCP in 13 s, and 6 of 22 public Nostr relays answered from this network. We do not claim MLS conformance, production hardware attestation, real BLE/LoRa drivers, external internet mail delivery, live payment-rail credentials, or an independent audit.</p>
+<h2 id="1-introduction">1 Introduction</h2>
+<p>Machine-generated mail is trapped inside centralised relays. A Linux server emails through a hosted API; a robot or drone behind CGNAT cannot email at all; an AI agent gets an address only by renting a SaaS inbox. Inbound mail has also become an attack surface for agents, because a single poisoned message can hijack an agent&#39;s tools when prose and commands share one channel. And the mailbox is increasingly a market: strangers want a recipient&#39;s attention, and recipients increasingly want to be paid for it.</p>
+<p>Machine Mail asks a different question: what if the device is the mail server, its identity is derived from its own keys (and held in its own silicon where an enclave exists), and the transport is whatever is available, whether relay, LAN or radio? Dirgha Inbox then asks what the human-facing mail client for such machines should look like: not a webmail bolted onto a cloud provider, but a console where trust verdicts, quarantined prose, capability-gated typed commands and money are first-class and enforced in one store.</p>
+<p>We built <code>postboxd</code>, a Python standard-library daemon implementing MIMP: SMTP, IMAP4rev1, JMAP/webmail and Model Context Protocol (MCP) JSON-RPC on <code>127.0.0.1</code>, so existing clients and agent harnesses work unchanged. Identity is a <code>did:key</code> over secp256k1 and, where available, a non-exportable P-256 enclave key; messages are sealed NIP-59-style envelopes over Nostr relays, with Blossom for blobs and models for BLE and LoRa; inbound prose is quarantined as display-only text and only capability-authorised typed intents can act; cold senders attach refundable proof-of-work or ecash postage. On the same store, <code>inbox/</code> adds Dirgha Inbox: deterministic triage, Avatar swarm triage, a Paid Inbox, SQLite persistence, content-addressed attachments, SSE updates, a TLS-required IMAP4rev1+SMTP gateway, a PWA and a 24-tool MCP server.</p>
+<p>This is version 0.1.1 (21 December 2026), after tags <code>v0.1.0</code> (commit <code>292dcc7</code>) and <code>v0.1.1</code> (commit <code>7f0e2bd</code>). Relative to the v0.5 draft (19 December 2026) the core mechanisms are unchanged, but the product now has its public name (Machine Mail, a Dirgha project; the console remains Dirgha Inbox), a demo organisation <code>dirgha.mail</code> (<code>laptop@dirgha.mail</code>, <code>phone@dirgha.mail</code>, <code>linux@dirgha.mail</code>), and two capabilities that were only protocol-tested before: stock K-9 Mail on Android verified end-to-end against the TLS gateway over Tailscale (INBOX synced, Sent via <code>\Sent</code>, replies as new UIDs, RFC 5322 <code>DATA</code> parsing), and a live coding agent (opencode) listing, reading, replying and composing through the running console over the MCP HTTP bridge. The test suite has grown from a 460-test prototype to 1,150 test functions across 88 modules, the MCP server from 23 to 24 tools (<code>inbox_compose</code>), and the console has been redesigned. The repository is private (<code>Dirgha-AI/machine-mail</code>), dual-licensed MIT OR Apache-2.0, and described by the project as a pre-audit research release. This paper is a prototype description with measurements, not a security proof.</p>
+<h3 id="11-contributions">1.1 Contributions</h3>
+<ul>
+  <li><strong>(a) Integration.</strong> One loopback system in which attestable <code>did:key</code> identity, capability-gated inbound mail, refundable postage and a gated paid inbox share one message path and one store; each element exists separately (Section 2).</li>
+  <li><strong>(b) Identity and envelopes.</strong> A stdlib <code>did:key</code> encoder for secp256k1 (<code>0xe7</code>) and compressed P-256 (<code>0x1200</code>) checked against the spec&#39;s generator-point vector; NIP-44 v2 checked against the official vectors; a NIP-59 wire-conformant seal/gift-wrap with NIP-01 ids and BIP-340 signatures on both layers. Third-party NIP-59 interop is not yet tested.</li>
+  <li><strong>(c) Agent firewall.</strong> A CaMeL-style split plane at the mail boundary: display-only prose versus UCAN-authorised typed intents, deterministic physical bounds, nonce-fenced untrusted MCP output, a prompt-injection guard (114 of 114 corpus cases blocked), and a store-enforced approval gate.</li>
+  <li><strong>(d) Postage and Paid Inbox.</strong> Refundable postage bonds (verifier implemented, lifecycle mint-dependent) and, on the same store, a Paid Inbox with recipient price policies, fixed-price acceptance, a ranked priority-slot auction in which winners pay their own bid, an escrow state machine (<code>ESCROWED</code>, <code>PRIORITY</code>, <code>REFUNDED</code>, <code>SLASHED</code>), five rail implementations behind one interface, replay-safe settlement and earnings receipts. Refund-on-reply and slash are unit-tested escrow-engine methods the store/compose reply path does not call yet.</li>
+  <li><strong>(e) Dirgha Inbox and standard clients.</strong> A zero-dependency console, PWA and companion surfaces: store-enforced gate, deterministic triage, a bounded host-scored Avatar swarm that only proposes, a TLS-required IMAP4rev1+SMTP gateway serving stock clients (K-9 Mail on Android verified 2026-12-21; Thunderbird desktop not run), and a 24-tool MCP server with a live HTTP bridge.</li>
+  <li><strong>(f) Implementation and dated measurements.</strong> An open-source, dependency-free reference with 1,150 test functions across 88 modules, a five-cell CI matrix plus audit gates last reported green on <code>main</code> at <code>dcef8eb</code>, a 39-claim evidence map (22 mapped, 15 partial, 2 gap), fresh single-host measurements on 2026-12-21, and field observations from 2026-12-19 to 2026-12-21. The full suite was not re-run for this paper; Section 5.4 separates CI-verified, locally recorded and freshly measured numbers.</li>
+</ul>
+<h3 id="12-non-claims">1.2 Non-claims</h3>
+<p>We do not claim the first loopback mail bridge (Proton Mail Bridge), the first SMTP-to-decentralised bridge (Nostr Mail Bridge), the first agent email service (AgentMail) or agent-email task protocol (OpenAgentEmail), the first Gmail-style open-source inbox (Mail-0/Zero), the first paid inbox (Earn.com, BitBounce, attention bonds), the first ecash or proof-of-work postage (Rythm; Hashcash/NIP-13), the first <code>did:key</code> encoding, or the first control/data-flow defence against prompt injection (CaMeL). We implement neither RFC 9420 MLS, nor production hardware attestation, nor real BLE/LoRa radio drivers, nor external internet mail delivery, nor live payment-rail settlement, nor a native Android application.</p>
+<h2 id="2-background-and-related-work">2 Background and related work</h2>
+<h3 id="21-secure-messaging-and-group-protocols">2.1 Secure messaging and group protocols</h3>
+<p>Signal&#39;s Double Ratchet [17] established forward secrecy and post-compromise security for 1:1 messaging; <code>libsignal</code> [51] is AGPL-3.0, so we cite the algorithm, never the code. On Nostr, NIP-17, NIP-44 and NIP-59 [4] provide private messages inside gift wrap; relays see opaque events, but the specs note no forward secrecy, post-compromise security or post-quantum protection in NIP-44, a practical limit of about ten recipients for NIP-17, and an exposed <code>p</code> tag. Our pairwise layer is a persistent Double Ratchet checked against a pinned 12-step transcript generated from the public specification plus property and state-compromise tests, a self-consistency check rather than an external conformance claim; NIP-44 v2 is checked against the official vectors. Marmot [28] defines MLS-over-Nostr groups and MDK [29] (Rust, on OpenMLS [27]) is used by White Noise; OpenMLS is the engine of record (RFC 9420 [13], MIT, independently audited), and re-implementing MLS in Python is not our plan. SimpleX [47], Briar [46], Cwtch [48], XMTP [49] and Matrix [50] are related messaging systems whose models (ID-less queues, DTN sync, metadata contexts, EVM-rooted identity, server-controlled membership) we cite but do not adopt. Our group epoch ratchet is an HKDF/SHA-256 construction modelled on MLS semantics, not RFC 9420, and is not described as MLS; real OpenMLS lives only behind an optional Rust subprocess sidecar that must be built manually and is not wired into the default daemon path.</p>
+<h3 id="22-email-bridges-mail-servers-and-open-inboxes">2.2 Email bridges, mail servers and open inboxes</h3>
+<p>Proton Mail Bridge [30] proves the loopback IMAP/SMTP bridge shape in production, but against a closed service under GPL-3.0; the shape is not novel. Nostr Mail Bridge [31] is the nearest prior art: SMTP on port 25 bridged to NIP-59, but with a public MX, a bridge-held key, and no IMAP, JMAP, loopback or attestation; we do not claim the first SMTP-to-decentralised bridge. Delta Chat and chatmail [32] are the only production end-to-end email stack (Autocrypt/OpenPGP over SMTP/IMAP); <code>chatmail/core</code> is MPL-2.0, inter-operates only as a separate process, and has no attestation, mesh or postage, so our &quot;inbox&quot; claim will require MIME-level interoperability with them (future work). Stalwart [33] is a production JMAP/IMAP/SMTP reference we may test against as a binary but never embed (AGPL-3.0); Mailpit and GreenMail [34] are test infrastructure.</p>
+<p>Mail-0/Zero [35] is an MIT-licensed open-source Gmail alternative; Dirgha Inbox borrows its design tokens and three-pane layout, while the implementation is original, zero-asset vanilla JavaScript with no build step. Console icons are Phosphor Icons (MIT) vendored inline [58]; the PWA ships DakYak mascot icons base64-embedded in <code>inbox/pwa.py</code>. No GPL or AGPL code was copied. The gateway targets stock clients: K-9 Mail / Thunderbird for Android [39] (Apache-2.0) and Thunderbird desktop [40], using IMAP4rev1 [5], SMTP [6], RFC 5322 [7], RFC 2047 [8] and RFC 6154 special-use mailboxes [9]; it advertises <code>INBOX</code> and <code>Sent</code> (<code>\Sent</code>) and speaks enough of the K-9 probe sequence to sync on a physical Android device.</p>
+<h3 id="23-agent-mail-postage-and-machine-payments">2.3 Agent mail, postage and machine payments</h3>
+<p>AgentMail [37] owns the hosted-agent-email position, with deliverability, DKIM reputation and compliance we do not have; we position the opposite way: local, attested, private. MCP email servers (for example <code>Wh1isper/mcp-email-server</code> [38], BSD-3) are clients to remote IMAP/Gmail accounts; ours is the daemon&#39;s own. OpenAgentEmail [36] (Apache-2.0) is the closest open-source agent-email peer and the source of our taxonomy: task states, the nonce-fenced <code>UNTRUSTED EXTERNAL EMAIL</code> treatment, the mail/task/approval tool split, and the rule that an approval records a decision and never executes it. Dirgha Inbox adopts these patterns; its gate is enforced server-side in the store, which OpenAgentEmail does not claim to do.</p>
+<p>Rythm [54] has put non-refundable Cashu cover-charge email postage into production for Gmail and Outlook; our claim is therefore refundable bonds for machine recipients, not &quot;postage first&quot;. Proof-of-work postage goes back to Hashcash [18] and now NIP-13 [4]; Cashu [20] provides Chaumian ecash [19] with NUT-10 <code>after</code> leaves for locktime; LND hold invoices [22] are the escrow primitive, with policy and timeouts ours; x402 [26] standardises HTTP 402 machine payments, but SMTP has no 402 handshake.</p>
+<p>Paid inboxes are older than agent mail: Earn.com (formerly 21.co, acquired by Coinbase in 2018) charged senders a BTC price per message and paid for replies [55]; BitBounce (2017) was an email paywall with a free-sender allowlist [56]; attention bonds were analysed by Kraut et al. [52] and Loder, Van Alstyne and Wash [53]; CentMail attached charity stamps. The Paid Inbox synthesises these (reserve price, free-sender allowlist, escrow with capture, refund and slash, priority-slot auctions) behind the same capability gate and settlement ledger as the rest of the mail path.</p>
+<p>On agent safety, CaMeL [23] is the reference for control/data-flow separation with capability tags; we adopt the design at the mail boundary and reject the research code. AP2 [25] and the MCP specification including its authorisation profile [24] are cited as context and not implemented. The Inbox has opt-in signed-request authentication (<code>INBOX_AUTH_KEYS</code>, NIP-98-style kind 27235 events, BIP-340, replay cache, viewer/approver/admin roles) for API and MCP clients, but it does not cover the browser console or the SSE stream (Section 6.3).</p>
+<h3 id="24-mesh-and-decentralised-transports">2.4 Mesh and decentralised transports</h3>
+<p>Reticulum/LXMF [42] is the only mature LoRa DTN stack, runs on Python hosts, and carries a custom licence that bans AI-training use: sidecar only. Bitchat [41] has real BLE mesh on phones but no headless daemon; its courier/spray-and-wait design is the reference. Meshtastic [43] is a GPL-3.0 radio edge we could interoperate with through a thin client but never import. iroh [44] is the clean QUIC option; Blossom [45] is a near-stdlib HTTP blob client. Our BLE and LoRa paths are framing models or injectable adapters with no radio drivers (Section 3.6).</p>
+<h3 id="25-positioning">2.5 Positioning</h3>
+<p>Every individual mechanism in Machine Mail has a stronger, more mature owner elsewhere. The defensible claim is the combination: a loopback-only daemon exposing SMTP, IMAP, JMAP and MCP from one device-rooted <code>did:key</code>, with capability gating, refundable postage and a gated paid inbox on one message path and one store. Appendix A lists the landscape audit. <strong>Sovereignty, not consensus.</strong> The comparison to Bitcoin holds at one layer only. We take the sovereignty stance: keys are held by the device, the address is derived rather than rented, no account is needed, and verification is local. We deliberately do not take consensus: no global ledger, no mining, no shared state every participant must agree on, and no token issued or required. Each mailbox is its own authority, and the payment rails are optional adapters behind one escrow interface.</p>
+<h3 id="26-what-is-borrowed-and-what-is-new">2.6 What is borrowed and what is new</h3>
+<p>Borrowed: the <code>did:key</code> method [1]; NIP-44 v2 and NIP-59 [4]; the Signal Double Ratchet [17]; IMAP4rev1 [5], SMTP [6], RFC 5322 [7] and JMAP [11, 12]; OpenMLS [27] (RFC 9420 [13]) as the group engine of record; RFC 9162 [14]; BIP-340 [16] and RFC 8032 [15]; Hashcash [18], Cashu [20] and LND hold invoices [22]; the CaMeL pattern [23]; OpenAgentEmail&#39;s taxonomy [36]; the Earn.com/BitBounce/attention-bond paid-inbox line [52, 53, 55, 56]; Mail-0/Zero&#39;s design tokens [35]; Phosphor Icons [58]; K-9 Mail [39]; and opencode [60] for the agent rehearsal. New in this paper and the implementation it describes are: (i) the integration itself, one loopback daemon and console in which device-rooted identity, capability-gated typed intents, refundable postage bonds and an escrowed paid inbox share one message path and one SQLite store, with the approval gate enforced in the store rather than the UI; (ii) the store-enforced agent gate with deterministic triage, nonce-fenced untrusted text and a bounded, host-scored Avatar swarm that proposes but never executes; (iii) a spec-conformant stdlib <code>did:key</code> encoder and a NIP-59 wire-conformant envelope layer; (iv) the gateway work (TLS IMAP/SMTP with scoped app passwords, per-message UIDs, <code>Sent</code>, RFC 5322 parsing, and a 24-tool MCP server with a live HTTP bridge, verified with K-9 Mail on Android and a live coding agent); and (v) a layered evidence base with fresh single-host measurements and dated field observations. We introduce no new cryptographic primitive, benchmark or mail standard, and we claim no borrowed component as novel.</p>
+<h2 id="3-system-design">3 System design</h2>
+<h3 id="31-loopback-interfaces">3.1 Loopback interfaces</h3>
+<p><code>postboxd</code> binds <code>127.0.0.1</code>: SMTP on <code>:1025</code>, IMAP4rev1 on <code>:1143</code>, JMAP/webmail on <code>:8080</code>, MCP JSON-RPC over stdio, and a local Nostr relay on <code>:7777</code> (TCP and WebSocket [10]). <code>python -m inbox serve</code> adds the console and JSON API on <code>:8090</code> and its TLS-required IMAP4rev1 and SMTP gateway. Loopback trusts the local machine (<code>--host 0.0.0.0</code> is LAN-only and unauthenticated); the gateway is the exception and requires TLS and scoped app passwords.</p>
+<h3 id="32-identity-device-rooted-attestable-didkey">3.2 Identity: device-rooted, attestable <code>did:key</code></h3>
+<p>Each node holds a secp256k1 identity (Nostr <code>npub</code>, BIP-340 [16]) and, where an enclave exists, a non-exportable P-256 device key. Windows CNG is the only live hardware-key backend; Linux TPM 2.0 is optional and probe-first, macOS Secure Enclave and Android StrongBox are probe-only, ATECC608B is modelled, and the software fallback is never labelled hardware-backed. Addresses are <code>&lt;handle&gt;@&lt;org&gt;.mimp</code>; the demo organisation is <code>dirgha.mail</code> (<code>laptop@dirgha.mail</code>, <code>phone@dirgha.mail</code>, <code>linux@dirgha.mail</code>). The DID is W3C <code>did:key</code> [1] (multicodec <code>0xe7</code> or <code>0x1200</code>, base58btc), with a stdlib encoder tested against the spec&#39;s generator-point vector. A silicon certificate binds the enclave key to a factory CA; the built-in CA is a demo (<code>FACTORY_CA_IS_DEMO</code>) that the CLI refuses unless <code>--dev</code> or <code>MIMP_DEV_DEMO_CA=1</code>, production injects <code>MIMP_FACTORY_CA_SECRET_HEX</code>, and certificates carry a 24 h validity window bound to the subject key. Hardware attestations are VC-shaped [2] with an injectable evidence verifier, not certified W3C VCs. Helpers: NIP-19/NIP-05/<code>did:web</code> discovery, an address book and QR onboarding (versions 1 to 12, up to 367 bytes). The architecture supports attestation, but shipped certificates prove nothing about real hardware: &quot;attestable&quot;, not &quot;attested&quot;.</p>
+<h3 id="33-sealed-envelopes">3.3 Sealed envelopes</h3>
+<p>Messages are canonical Nostr events in a NIP-59-style seal/gift-wrap with NIP-44 v2 (official vectors), rotating blinded tags and randomised timestamps. The wire encoding is NIP-59-conformant (<code>kind:13</code> Seal and <code>kind:1059</code> content are the bare NIP-44 v2 base64 string; legacy JSON wraps are decrypted on read), with NIP-01 ids and BIP-340 signatures enforced on both layers. The envelope is verified against the spec, our own client and one public relay, not a third-party NIP-59 client. A persistent pairwise Double Ratchet is checked against a pinned 12-step transcript plus property and state-compromise tests; the group ratchet is an HKDF/SHA-256 epoch construction (<code>GroupEpochRatchet</code>); neither is independently reviewed. Plaintext persists in SQLite, so there is no at-rest forward-secrecy or post-compromise-security claim; <code>MIMP_STATE_KEY</code> seals node secrets at rest and without it they are plaintext.</p>
+<h3 id="34-split-plane-agent-firewall">3.4 Split-plane agent firewall</h3>
+<p>Inbound subject, body and attachments are quarantined as display-only <code>human_markdown</code>; only schema-validated <code>typed_intent</code> payloads authorised by UCAN chains [3] trigger tool calls, and physical parameters pass <code>PhysicsClamp</code>. Chains are BIP-340 verified by our minimal verifier. This is a CaMeL [23] policy subset at the mail boundary, not an LLM-program interpreter: the agent may read prose, but prose cannot create authority; tested, not proven. Supporting pieces: a prompt-injection normalisation guard (114 of 114 corpus cases blocked, benign controls clean), scoped tool tokens enforced per MCP call, signed Ed25519 [15] tool receipts, an A2A card and an ACP bridge.</p>
+<h3 id="35-postage-and-escrow">3.5 Postage and escrow</h3>
+<p>Cold senders attach Hashcash proof of work (NIP-13-style, over the event id) or a Cashu token [20]; accepted mail is refunded, abuse may be slashed; an optional LND REST [22] HODL escrow verifies TLS by default. No token is needed to run or send. Relay-side policy combines pluggable PoW, Cashu postage, reputation, per-DID quotas and injectable rspamd/CrowdSec adapters, with per-DID and per-IP token buckets (429/421) and deterministic fuzzing (100,000 policy mutations, no crash). Status: PoW and Cashu verifiers are tested; the refund/slash/auto-refund lifecycle is designed against NUT-10 <code>after</code> leaves and remains mint-dependent (NUT-10 semantics exercised against a Nutshell 0.20.2 mint [21] in earlier interop work). A Cashu wallet client (BDHKE, NUT-12 DLEQ when available) and an idempotent, testnet-default Abundance settlement adapter are implemented. The full bond lifecycle has not been run against a live mint in the Inbox.</p>
+<h3 id="36-transports-and-platform-backends-implemented-vs-modelled">3.6 Transports and platform backends: implemented vs modelled</h3>
+<p>Every bearer declares its availability, an honesty label (<code>real</code>, <code>simulated</code>, <code>mock</code>, <code>unavailable</code>) and a licence boundary in one transport registry, exposed as <code>postbox transports</code>.</p>
+<p><strong>Table 1.</strong> What exists in the prototype, and at what fidelity (v0.1.1).</p>
+<div class="table-wrap"><table>
+<thead><tr><th style="text-align:left">Bearer or backend</th><th style="text-align:left">What exists in this prototype</th><th style="text-align:left">Status</th></tr></thead>
+<tbody><tr><td style="text-align:left">Loopback SMTP, IMAP4rev1, JMAP/webmail, MCP stdio</td><td style="text-align:left">Real servers on <code>127.0.0.1</code>, exercised by tests</td><td style="text-align:left">Implemented</td></tr><tr><td style="text-align:left">Local Nostr relay (TCP + WebSocket)</td><td style="text-align:left">Real relay on <code>:7777</code>; NIP-01/09/11/40/42/45/65, optional NIP-86, NIP-77 hook only</td><td style="text-align:left">Implemented</td></tr><tr><td style="text-align:left"><code>wss://</code> relay-sync client</td><td style="text-align:left">Real client, TLS verified; live round trip 2026-12-20</td><td style="text-align:left">Implemented</td></tr><tr><td style="text-align:left">Blossom HTTP blobs (BUD-01)</td><td style="text-align:left">Real when configured; downloads verified against SHA-256</td><td style="text-align:left">Implemented (optional)</td></tr><tr><td style="text-align:left">Windows CNG P-256 signing</td><td style="text-align:left">Live hardware-key path on this machine; tests skip off Windows</td><td style="text-align:left">Implemented</td></tr><tr><td style="text-align:left">Linux TPM 2.0</td><td style="text-align:left">Optional, probe-first, injectable signer; skips cleanly without a TPM</td><td style="text-align:left">Implemented (optional)</td></tr><tr><td style="text-align:left">macOS Secure Enclave, Android StrongBox, ATECC608B, <code>iroh://</code></td><td style="text-align:left">Probe-only; software model; local content-addressed store only</td><td style="text-align:left">Modelled</td></tr><tr><td style="text-align:left">Bitchat BLE courier, Reticulum/LXMF, Meshtastic</td><td style="text-align:left">Store-and-forward, JSON-lines sidecar and length-prefixed client over injected boundaries; no radio drivers</td><td style="text-align:left">Modelled (injectable)</td></tr><tr><td style="text-align:left">Group epoch ratchet; OpenMLS sidecar</td><td style="text-align:left">HKDF/SHA-256 epochs (not RFC 9420); optional Rust subprocess, not wired into the default daemon</td><td style="text-align:left">Modelled / sidecar</td></tr><tr><td style="text-align:left">External internet mail (MX/SPF/DKIM/DMARC)</td><td style="text-align:left">None; gateway is loopback/LAN/tailnet only</td><td style="text-align:left">Not implemented</td></tr></tbody>
+</table></div>
+<h3 id="37-storage-and-audit">3.7 Storage and audit</h3>
+<p>SQLite WAL + FTS5, a content-addressed blob store and a Merkle audit chain over local events (tamper detection, not host security). The key-transparency log implements RFC 9162 [14] inclusion and consistency proofs (tested for every prefix pair up to 17 leaves, plus tamper cases), signed checkpoints, split-view detection and a witness mock; it is local, with no public witness or gossip.</p>
+<h3 id="38-dirgha-inbox-console-taxonomy-gate-and-triage">3.8 Dirgha Inbox: console, taxonomy, gate and triage</h3>
+<p><code>inbox/</code> is a zero-dependency web console and JSON API on the same engine: envelopes enter through <code>inbox/bridge.py</code> into <code>inbox/store.py</code>, which consults <code>inbox/triage.py</code> and is rendered by <code>inbox/server.py</code> and <code>inbox/ui.py</code>. Six demo threads in <code>dirgha.mail</code> (<code>th-001</code> to <code>th-006</code>) cover server health, a CNC spindle command, a fake invoice, a prompt injection, drone telemetry and a supplier quote. The UI is a Gmail-style monochrome three-pane console (folders Inbox, Priority, Starred, Needs review, Quarantined, Sent, Archive, Trash; search, labels, undo-send, threading, bulk actions, light/dark theme, accessible compose). The v0.1.1 redesign makes plain mail read cleanly, shows the Requested action gate only for machine actions, and folds Priority and routing details. Compose to a local <code>@dirgha.mail</code> recipient delivers to INBOX; an external recipient is saved to local Sent (no outbound SMTP); identical resubmits within 10 s are deduplicated (<code>deduped: true</code>) and the Send button locks while in flight. A shared vocabulary (<code>inbox/taxonomy.py</code>) fixes four trust levels (<code>VERIFIED_MACHINE</code>, <code>CLASS_ONLY</code>, <code>UNVERIFIED_LEGACY</code>, <code>QUARANTINED</code>), three classifications, flags, four actions (<code>approve</code>, <code>reject</code>, <code>slash</code>, <code>refund</code>) and five task states. <strong>The gate is enforced in the store, not the UI:</strong> <code>approve</code> is refused with HTTP 403 unless the sender is <code>VERIFIED_MACHINE</code>, the message is not quarantined, and the capability covers the typed command; approve or reject refunds a locked postage bond, slash forfeits it to the treasury, and bulk actions gate per thread. An LLM hook may summarise threads but is never consulted by the gate; triage is deterministic with no model call on the decision path.</p>
+<h3 id="39-avatars-and-bounded-swarm-triage">3.9 Avatars and bounded swarm triage</h3>
+<p>Avatars (<code>Triage</code>, <code>Sentinel</code>, <code>Ledger</code>, <code>Ops</code>) are persistent teammates with a role, instructions and memory. For a thread, up to <code>max_legs</code> Avatars each propose an action and a confidence; a host-side evaluator scores agreement plus confidence with a hard penalty for approving quarantined content and promotes the best leg only at a score of at least 70. The swarm proposes, never executes, and promotion does not bypass the gate; per-teammate budgets refuse over-budget calls with HTTP 409.</p>
+<h3 id="310-paid-inbox-recipient-price-policy-auctions-and-escrow-rails">3.10 Paid Inbox: recipient price policy, auctions and escrow rails</h3>
+<p>A recipient sets a policy: reserve <code>base_price_sats</code>, auction on or off, priority <code>slots</code>, <code>window_seconds</code>, a <code>free_senders</code> allowlist and a <code>refund_on_reply</code> flag. A bid is held on a rail and enters <code>ESCROWED</code>; at fixed price, a bid at or above the reserve is captured on settlement and the thread becomes <code>PRIORITY</code>. In auction mode, bids inside the window are ranked by amount descending (ties earliest-first); the top <code>slots</code> are captured into <code>PRIORITY</code> and pay their own bid amount, and the rest are released as <code>REFUNDED</code>. This is a ranked priority-slot auction with the recipient price as reserve (not a Vickrey or generalised-second-price rule). Outcomes are capture on acknowledgement, release on reply (<code>refund_on_reply</code>) or slash to the treasury. Escrow states are <code>ESCROWED</code>, <code>PRIORITY</code>, <code>REFUNDED</code> and <code>SLASHED</code>; fiat and x402 bids stay <code>ESCROWED</code> until settlement. Limit: <code>refund_on_reply</code> and slash are unit-tested escrow-engine policy methods that the store/compose reply path does not call yet; the console gate&#39;s bond refund and slash act on the demo threads&#39; postage bonds, not on Paid Inbox policy triggers.</p>
+<p><strong>Table 2.</strong> Paid Inbox rails behind one escrow interface.</p>
+<div class="table-wrap"><table>
+<thead><tr><th style="text-align:left">Rail</th><th style="text-align:left">Implementation</th><th style="text-align:left">Behaviour in this prototype</th></tr></thead>
+<tbody><tr><td style="text-align:left"><code>ledger</code></td><td style="text-align:left"><code>LocalLedgerRail</code></td><td style="text-align:left">In-memory escrow for tests and demos; one shared ledger so earnings and withdrawals see every capture</td></tr><tr><td style="text-align:left"><code>cashu</code></td><td style="text-align:left"><code>CashuBondRail</code> over <code>RefundableBondEngine</code></td><td style="text-align:left">NUT-10 bond semantics; verified against Nutshell 0.20.2 in interop docs; mock-tested in Inbox</td></tr><tr><td style="text-align:left"><code>abundance</code></td><td style="text-align:left"><code>AbundanceRail</code> over <code>AbundanceBackend</code></td><td style="text-align:left">tUSD8 escrow API (<code>hold</code> = <code>POST /api/bank/escrows</code>, capture/release via <code>advance</code>); auth/CSRF headers, <code>Idempotency-Key</code> per bid, persisted escrow-id mapping, once-only terminal transitions; mock-daemon tested; optional LND HODL path in <code>postboxd/abundance_escrow.py</code></td></tr><tr><td style="text-align:left"><code>fiat</code></td><td style="text-align:left"><code>FiatInvoiceRail</code> (Stripe, Razorpay, Lemon Squeezy, Paddle)</td><td style="text-align:left">Invoice created for the bid; HMAC-verified provider webhook marks it paid; fixed-price bids auto-capture on settlement</td></tr><tr><td style="text-align:left"><code>x402</code></td><td style="text-align:left"><code>X402Rail</code></td><td style="text-align:left">402 challenge plus <code>mark_settled</code> via <code>POST /api/x402/settle</code>; no live facilitator or USDC-on-Base settlement yet</td></tr></tbody>
+</table></div>
+<p>The fiat webhook endpoint verifies Stripe, Razorpay, Lemon Squeezy and Paddle HMAC signatures (401 on bad signature, 400 unknown invoice, 500 missing secret); settlement is replay-safe and idempotent, and <code>GET /api/earnings</code> and <code>POST /api/withdraw</code> record receipts. No provider keys live in the repository. Abundance&#39;s [57] HTTP escrow surface is a tUSD8 escrow (70/20/10), not a Lightning HODL invoice; the HODL path is the separate optional LND REST adapter. An AP2 mandate fixture is test-only.</p>
+<h3 id="311-persistence-attachments-live-updates-search-and-auth">3.11 Persistence, attachments, live updates, search and auth</h3>
+<p><code>--db</code> keeps threads, events, policies, bids, ledger, Avatars, app passwords and verification state across restarts in SQLite WAL mode. Attachments are SHA-256 content-addressed (8 MiB cap, sanitised names). <code>GET /api/events</code> is an SSE stream (<code>?noevents=1</code> disables it); search supports <code>from:</code>, <code>label:</code>, <code>is:</code> and <code>has:attachment</code>; <code>/healthz</code> and <code>/api/metrics</code> expose health and counters; a per-IP token bucket returns 429 on flood. Opt-in signed-request auth (<code>INBOX_AUTH_KEYS</code> / <code>INBOX_AUTH_KEYS_FILE</code>, kind 27235, BIP-340, replay cache, viewer/approver/admin roles) covers the API and MCP-over-HTTP only: <code>/</code> and <code>/healthz</code> are public, SSE is exempt (EventSource cannot send <code>Authorization</code>), and webhook paths are exempt (own HMAC). With no keys configured, auth is off.</p>
+<h3 id="312-gateway-mcp-and-external-clients">3.12 Gateway, MCP and external clients</h3>
+<p><code>python -m inbox serve</code> starts three surfaces on one store: the console and JSON API on <code>:8090</code>, an IMAP4rev1 server on <code>:1143</code> and SMTP submission on <code>:1025</code> (<code>--host</code>, <code>--imap-port</code>, <code>--smtp-port</code>, <code>--no-mailgw</code>, <code>--tls-cert</code>, <code>--tls-key</code>, <code>--implicit-tls</code>; disabled when no TLS certificate is supplied). The gateway refuses cleartext credentials by default: STARTTLS or implicit TLS only, SASL <code>PLAIN</code>/<code>LOGIN</code> only on the protected connection, and per-device app passwords (<code>python -m inbox app-password create|list|revoke</code>) stored as salted PBKDF2-HMAC-SHA256 hashes with scopes, expiry, failure counting and a five-minute lockout; cleartext and any-non-empty login are explicit loopback-only dev opt-ins. <code>python -m inbox k9-setup --user laptop@dirgha.mail --self-check</code> prepares a phone in one command: it creates or reuses a scoped app password, generates a throwaway self-signed P-256 certificate with the standard library (no <code>openssl</code>), probes free ports (IMAP 1143/11430/14660; SMTP 1025/14670/15870, since Hyper-V excluded ranges often swallow 1025), prints a K-9 setup card and the matching <code>serve</code> command, and with <code>--self-check</code> completes TLS handshakes and logins. It defaults to <code>--host 0.0.0.0</code> (trusted LAN or tailnet only), <code>--implicit-tls</code>, user <code>phone@dirgha.mail</code> and a 7-day password.</p>
+<p><code>LIST</code> advertises <code>INBOX</code> (every message of non-deleted threads as its own UID in chronological order) and <code>Sent</code> (<code>\Sent</code> special-use, messages of threads in the sent folder). <code>SELECT</code>, <code>STATUS</code>, <code>FETCH</code>, <code>SEARCH</code> and <code>STORE</code> are mailbox-scoped; <code>APPEND</code> honours the target (<code>Sent</code> without an <code>INBOX</code> duplicate); <code>UIDVALIDITY</code> is 2. SMTP <code>DATA</code> is parsed as RFC 5322 (decoded <code>From</code>/<code>To</code> addr-spec, RFC 2047 subject, quoted-printable/base64 UTF-8 body including emoji, HTML stripped) into the compose path: local <code>@dirgha.mail</code> lands in <code>INBOX</code>, external in <code>Sent</code>, and identical resubmits within 10 s are deduplicated. A K-9 compatibility layer adds <code>STATUS</code>, <code>ID</code>, <code>NAMESPACE</code>, <code>ENVELOPE</code>, <code>BODYSTRUCTURE</code> and header-field fetches. Not implemented: durable per-message UIDs (current UIDs are positional), full folders, persisted flags, real push <code>IDLE</code> (the session accepts <code>IDLE</code>/<code>DONE</code>), and per-user mailbox isolation; these are roadmap M1.1. Thunderbird desktop has not been run, and a physical-phone PWA install was not verified for this paper.</p>
+<p>The console is installable as a PWA: <code>/manifest.webmanifest</code>, <code>/sw.js</code> (cache <code>inbox-shell-v3</code>) and three DakYak mascot icons (192, 512, maskable) served from <code>inbox/pwa.py</code>, where the icons are base64-embedded. Installation needs a secure context; the project recommends Tailscale Serve [59] (<code>tailscale serve --bg 8090</code>) and warns that a public quick tunnel would expose an unauthenticated console. The service worker caches the app shell only, never <code>/api/*</code>, SSE or non-GET requests; there is no background push and no native Android APK.</p>
+<p><code>python -m inbox mcp</code> speaks JSON-RPC 2.0 over stdio with <strong>24 tools</strong> covering threads, triage, action, search, Avatars and swarm, Paid Inbox, attachments, bulk actions, earnings, MIMP import and <code>inbox_compose</code> (new in v0.1.1); the same tools are served at <code>POST /mcp</code> (202 for notifications). Since v0.1.1, <code>python -m inbox mcp --api http://127.0.0.1:8090</code> (or <code>INBOX_API_URL</code>) routes every tool call through the live server&#39;s <code>/api/*</code> endpoints via a <code>RemoteInboxStore</code> adapter, so an agent&#39;s reply appears in the live console and on the phone; an unreachable server returns a clean structured tool error. Without <code>--api</code>, <code>--db PATH</code> selects a local SQLite store and no flags keeps the in-memory demo store. Untrusted tool output is nonce-fenced. Real internet mail needs a public domain with MX, SPF, DKIM and DMARC behind a relay such as chatmail/relay [32] or a Stalwart sidecar [33]; that is future work.</p>
+<h3 id="313-release-state-and-licensing">3.13 Release state and licensing</h3>
+<p>The repository is <code>Dirgha-AI/machine-mail</code>, private at the time of writing. <code>v0.1.0</code> (commit <code>292dcc7</code>, 2026-12-21 00:23 +0530) was the first public-facing release under the name Machine Mail; <code>v0.1.1</code> (commit <code>7f0e2bd</code>, 2026-12-21 02:37 +0530) is the post-release fix and demo-polish tag described here; earlier 0.2.0 to 0.6.1 builds are internal iterations. The package is <code>postboxd</code>, version 0.1.1, Python 3.11 or newer, dual-licensed MIT OR Apache-2.0, zero runtime dependencies; a Rust OpenMLS sidecar lives in <code>rust/mls-sidecar/</code>. The project calls itself a pre-audit research release, and this paper follows that label.</p>
+<h2 id="4-implementation">4 Implementation</h2>
+<p><code>postboxd</code> is 54 Python files with zero runtime dependencies (standard library only; heavy or native components are optional extras, lazily imported, with documented fallbacks), covering bridges, firewall, teams, crypto, storage, relay, transparency, ratchets, attestation, enclaves, postage, escrow, discovery, transports, policy, tooling and payments. <code>inbox/</code> adds 22 Python files: <code>store</code>, <code>triage</code>, <code>taxonomy</code>, <code>bridge</code>, <code>paid</code>, <code>persistence</code>, <code>attachments</code>, <code>avatars</code>, <code>swarm</code>, <code>mailgw</code>, <code>mailauth</code>, <code>k9_setup</code>, <code>mcp</code>, <code>auth</code>, <code>nostr_sync</code>, <code>server</code>, <code>ui</code>, <code>pwa</code>, <code>verification</code>, <code>demo</code> and <code>__main__</code>.</p>
+<p><strong>Tests and CI.</strong> The test tree holds 88 test modules with 1,150 test functions (AST count, 2026-12-21), of which 34 modules import <code>inbox</code> and contribute 388 test functions. Coverage includes real loopback servers on ephemeral ports, real SQLite, a real relay, Windows CNG hardware signing, webhook signature checks, idempotent settlement replay, a mock Abundance daemon, the TLS IMAP/SMTP gateway through stdlib <code>imaplib</code>/<code>smtplib</code> and scripted K-9 sessions, and deterministic fuzz tests against attachment base64, webhook signatures, triage, bulk actions, search, spam policy and admission control. CI runs a unit-test matrix on Ubuntu with Python 3.11, 3.12 and 3.13 plus Windows with Python 3.12, and an audit-gates job on Ubuntu and Windows (Python 3.12) running the claim-to-evidence map check, license scan, package metadata check, CycloneDX SBOM generation, reproducible wheel build and offline isolated-venv wheel install smoke test. The README records the matrix green on <code>main</code>, last verified at commit <code>dcef8eb</code>. The recorded v0.1.1 local full run reports 1,117 passed and 29 skipped, with 2 wheel/package tests passing in the build venv; we did not re-run the full suite for this paper (Section 5.4).</p>
+<p><strong>Reproducible builds and release tooling.</strong> Under <code>SOURCE_DATE_EPOCH</code> the wheel is byte-identical across two builds; the raw sdist is not (documented non-determinism, gated by a normalised payload digest). A CycloneDX 1.5 SBOM is generated deterministically from <code>pyproject.toml</code> (sample at <code>docs/sbom.cdx.json</code>). <code>scripts/release-dry-run.py</code> validates version consistency, builds sdist and wheel, installs the wheel into a throwaway virtual environment, smokes both entry points, proves the SBOM is reproducible and prints the upload plan while performing zero uploads or network calls (its tests block sockets in every child process). None of these scripts publishes anything.</p>
+<p><strong>Run it.</strong> From the repository root:</p>
+<pre><code class="language-powershell">py -m unittest discover -s tests -p &quot;test_*.py&quot; -v
+py -m inbox serve --port 8090 --db inbox.db --no-mailgw
+py -m inbox k9-setup --user laptop@dirgha.mail --self-check
+py -m inbox mcp --api http://127.0.0.1:8090</code></pre>
+<h2 id="5-evaluation">5 Evaluation</h2>
+<h3 id="51-machines-and-setup">5.1 Machines and setup</h3>
+<p><strong>Table 3.</strong> Where each number in this paper was measured, and on which date.</p>
+<div class="table-wrap"><table>
+<thead><tr><th style="text-align:left">Machine or surface</th><th style="text-align:left">OS</th><th style="text-align:left">RAM</th><th style="text-align:left">Python</th><th style="text-align:left">Used for</th></tr></thead>
+<tbody><tr><td style="text-align:left">Machine A (laptop)</td><td style="text-align:left">Windows 10 Pro (19045)</td><td style="text-align:left">8 GB</td><td style="text-align:left">3.12.6</td><td style="text-align:left">Fresh measurements 2026-12-21 (SMTP latency, startup, working set, DB size, static counts); earlier 2026-12-19 observations (relay probe, earlier latency and working set)</td></tr><tr><td style="text-align:left">Phone</td><td style="text-align:left">Android (Samsung), stock K-9 Mail, Tailscale</td><td style="text-align:left">not recorded</td><td style="text-align:left">n/a</td><td style="text-align:left">Device-verified K-9 round trip 2026-12-21 (project record)</td></tr><tr><td style="text-align:left">Relay vantage point</td><td style="text-align:left">Machine A network</td><td style="text-align:left">n/a</td><td style="text-align:left">n/a</td><td style="text-align:left">22-relay reachability probe 2026-12-19; live publish and pull via <code>wss://relay.primal.net</code> 2026-12-20</td></tr><tr><td style="text-align:left">Machine B (earlier)</td><td style="text-align:left">Ubuntu, kernel 6.8</td><td style="text-align:left">not recorded</td><td style="text-align:left">3.12.3</td><td style="text-align:left">Earlier 129-test suite timing only (42 s); not re-measured</td></tr></tbody>
+</table></div>
+<p>All fresh numbers below are single-host observations taken once on 2026-12-21 on Machine A with no other heavy job started by us. They characterise this prototype and this laptop, not a benchmark; numbers from earlier dated observations or the project record are labelled as such.</p>
+<h3 id="52-loopback-smtp-latency-2026-12-21">5.2 Loopback SMTP latency (2026-12-21)</h3>
+<p>In-process mesh, two nodes (<code>laptop@dirgha.mail</code> sending to <code>linux@dirgha.mail</code>), a real TCP SMTP server on <code>127.0.0.1</code> at an ephemeral port, one warm-up send and 10 measured sends of a minimal plain-text message with intent <code>server.health.ping</code>, timed from opening the <code>smtplib.SMTP</code> connection through completion of <code>send_message</code>. The send-to-inbox round trip had median <strong>216.4 ms</strong> (min 199.5, max 232.2, mean 215.9; n = 10; samples 211.1, 217.2, 203.6, 202.6, 230.3, 215.6, 199.5, 232.2, 221.1, 226.0 ms). Delivery was 11 of 11 sends, and mesh creation plus two node init and enroll took 212.5 ms.</p>
+<p>The v0.5 draft recorded, on the same host and with the same shape (two nodes, 20 sends, 2026-12-19), a median of 538.9 ms (min 455.8, max 737.8) and node init and enroll of 81 ms. The medians differ by a factor of about 2.5 on the same laptop; we report both as dated single-host observations without attributing the difference to a code change. This is a send-to-inbox round trip through the daemon, not a network RTT, dominated by pure-Python secp256k1 signing and P-256 issuance per message rather than I/O.</p>
+<h3 id="53-console-footprint-and-startup-2026-12-21">5.3 Console footprint and startup (2026-12-21)</h3>
+<p>One brief run of <code>python -m inbox serve --port &lt;free&gt; --db &lt;temp&gt; --no-mailgw</code>, timed from process spawn to the first HTTP 200 from <code>/healthz</code>.</p>
+<p><strong>Table 4.</strong> Fresh single-host measurements on Machine A (2026-12-21).</p>
+<div class="table-wrap"><table>
+<thead><tr><th style="text-align:left">Quantity</th><th style="text-align:left">Measured value</th><th style="text-align:left">Notes</th></tr></thead>
+<tbody><tr><td style="text-align:left">Start to first healthy <code>/healthz</code></td><td style="text-align:left">1.274 s</td><td style="text-align:left"><code>{&quot;ok&quot;: true, &quot;org&quot;: &quot;dirgha.mail&quot;, &quot;threads&quot;: 6, &quot;uptime_s&quot;: 0}</code></td></tr><tr><td style="text-align:left">Working set</td><td style="text-align:left">26.76 MB (peak 26.79 MB)</td><td style="text-align:left">Whole console, API, SSE and store in one stdlib-only process</td></tr><tr><td style="text-align:left"><code>GET /</code> console HTML</td><td style="text-align:left">57,201 bytes in 3.5 ms</td><td style="text-align:left">Six demo threads seeded in <code>dirgha.mail</code></td></tr><tr><td style="text-align:left"><code>/manifest.webmanifest</code>, <code>/sw.js</code></td><td style="text-align:left">716 and 2,099 bytes</td><td style="text-align:left">HTTP 200; service-worker cache <code>inbox-shell-v3</code></td></tr><tr><td style="text-align:left"><code>/icon-192.png</code>, <code>/icon-512.png</code>, <code>/icon-512-maskable.png</code></td><td style="text-align:left">10,934 / 32,746 / 29,860 bytes</td><td style="text-align:left">HTTP 200; base64-embedded in <code>inbox/pwa.py</code></td></tr><tr><td style="text-align:left">SQLite demo DB after shutdown</td><td style="text-align:left">98,696 bytes: 4,096 DB + 61,832 WAL + 32,768 SHM</td><td style="text-align:left">About 96.4 KiB; matches the README&#39;s &quot;~96 KB&quot;</td></tr></tbody>
+</table></div>
+<p>Startup time is load-sensitive: the 2026-12-20 rehearsal report recorded 10.054 s on the same laptop while other workers were running (and 39.19 s for a second console), and the README quotes roughly 3 s. The 1.274 s figure is a single observation on a quiet host and is a lower bound, not a typical value. The working set of about 26 MB matters because the target deployment is a laptop, an edge box or a device, not a fleet; the v0.5 draft measured about 25 MB on the same host.</p>
+<h3 id="54-test-suite-ci-and-audit-gates">5.4 Test suite, CI and audit gates</h3>
+<p><strong>Table 5.</strong> Test, CI and audit-gate status at v0.1.1 (2026-12-21).</p>
+<div class="table-wrap"><table>
+<thead><tr><th style="text-align:left">Check</th><th style="text-align:left">Value or status</th><th style="text-align:left">Evidence</th></tr></thead>
+<tbody><tr><td style="text-align:left">Test modules and functions</td><td style="text-align:left">88 modules, 1,150 test functions</td><td style="text-align:left">Counted on disk and by AST, 2026-12-21</td></tr><tr><td style="text-align:left">Inbox-related tests</td><td style="text-align:left">34 modules import <code>inbox</code>; 388 test functions</td><td style="text-align:left">AST and import scan, 2026-12-21</td></tr><tr><td style="text-align:left">MCP tools</td><td style="text-align:left">24</td><td style="text-align:left"><code>len(TOOLS)</code> in <code>inbox/mcp.py</code></td></tr><tr><td style="text-align:left">CI unit matrix</td><td style="text-align:left">Ubuntu 3.11, 3.12, 3.13; Windows 3.12</td><td style="text-align:left"><code>.github/workflows/tests.yml</code>; README records green on <code>main</code>, last verified at <code>dcef8eb</code>; not re-run for this paper</td></tr><tr><td style="text-align:left">Audit gates</td><td style="text-align:left">Claim map, license scan, package metadata, CycloneDX SBOM, reproducible wheel, offline wheel install smoke</td><td style="text-align:left"><code>.github/workflows/tests.yml</code> (Ubuntu and Windows, Python 3.12)</td></tr><tr><td style="text-align:left">Recorded v0.1.1 local full run</td><td style="text-align:left">1,117 passed, 29 skipped; 2 wheel/package tests passed in the build venv</td><td style="text-align:left">Project record; not re-run for this paper</td></tr><tr><td style="text-align:left">Claim-to-evidence map</td><td style="text-align:left">39 claims: 22 mapped, 15 partial, 2 gap</td><td style="text-align:left"><code>docs/claim-evidence-map.tsv</code>, checked by <code>scripts/check_claim_map.py</code></td></tr></tbody>
+</table></div>
+<p>Two honest notes. The static count of 1,150 test functions is 4 more than the 1,146 outcomes (1,117 passed plus 29 skipped) in the recorded local v0.1.1 run; the record does not explain the difference, and because the owner asked us not to run heavy processes on this laptop we did not re-run the suite. The CI matrix is configured in the workflow file and was last reported green on <code>main</code> at <code>dcef8eb</code>; that is a project record, not a run we performed here. The Inbox-related count uses a reproducible rule (modules that import <code>inbox</code>); the older draft&#39;s &quot;133 Inbox tests&quot; belonged to a 460-test prototype.</p>
+<h3 id="55-live-public-relay-round-trip-2026-12-20">5.5 Live public-relay round trip (2026-12-20)</h3>
+<p>The 2026-12-20 rehearsal report records the first live round trip over a public Nostr relay with the v0.1-era code. A NIP-59 gift wrap for thread <code>th-002</code> was published from sender identity <code>cnc-01@acme.mimp</code> (the rehearsal ran before the demo organisation was renamed to <code>dirgha.mail</code>) to <code>wss://relay.primal.net</code>; a second identity pulled from the same relay into a separate database.</p>
+<p><strong>Table 6.</strong> Dated live observations: relay round trip (2026-12-20), K-9 round trip (2026-12-21) and MCP agent rehearsal (2026-12-21).</p>
+<div class="table-wrap"><table>
+<thead><tr><th style="text-align:left">Observation</th><th style="text-align:left">Result</th><th style="text-align:left">Timing</th><th style="text-align:left">Source</th></tr></thead>
+<tbody><tr><td style="text-align:left">Publish gift wrap to <code>wss://relay.primal.net</code></td><td style="text-align:left"><code>PUBLISHED 1 0</code> (one wrap accepted, none failed)</td><td style="text-align:left">9.72 s</td><td style="text-align:left">2026-12-20 rehearsal report</td></tr><tr><td style="text-align:left">Pull attempt 1 (4 s after publish)</td><td style="text-align:left"><code>PULL_COMPLETE</code>, <code>imported: 0</code>, relay <code>queried: 0</code></td><td style="text-align:left">7.35 s</td><td style="text-align:left">2026-12-20 rehearsal report</td></tr><tr><td style="text-align:left">Pull attempt 2 (4 s later)</td><td style="text-align:left"><code>PULL_COMPLETE</code>, <code>imported: 1</code>, <code>thread_ids: [&quot;th-imp-001&quot;]</code></td><td style="text-align:left">4.45 s</td><td style="text-align:left">2026-12-20 rehearsal report</td></tr><tr><td style="text-align:left">Publish to imported</td><td style="text-align:left"><code>th-imp-001</code> from <code>cnc-01@acme.mimp</code>, <code>trust: VERIFIED_MACHINE</code>, <code>trust_score: 850</code></td><td style="text-align:left">about 25.5 s total</td><td style="text-align:left">2026-12-20 rehearsal report</td></tr><tr><td style="text-align:left">K-9 Mail on Android (Samsung) over Tailscale</td><td style="text-align:left">Self-signed P-256 certificate trusted as Android user CA; INBOX synced; <code>Sent</code> via <code>\Sent</code>; replies from K-9 appeared as new UIDs</td><td style="text-align:left">not timed</td><td style="text-align:left"><code>docs/29</code>, device-verified 2026-12-21</td></tr><tr><td style="text-align:left"><code>k9-setup --self-check</code> (pre-rename rehearsal)</td><td style="text-align:left">Exit 0; IMAP TLS handshake and LOGIN accepted; SMTP TLS handshake and AUTH PLAIN accepted; IMAP 1143, SMTP 14670 (1025 skipped, errno 10013)</td><td style="text-align:left">12.29 s</td><td style="text-align:left">2026-12-20 rehearsal report</td></tr><tr><td style="text-align:left">Live agent over MCP (<code>--api</code> bridge)</td><td style="text-align:left">List, read, reply and new mail persisted server-side; new thread appeared as IMAP UID 3</td><td style="text-align:left">13 s, exit 0, first attempt</td><td style="text-align:left">2026-12-21 agent rehearsal</td></tr></tbody>
+</table></div>
+<p>The imported thread carried <code>VERIFIED_MACHINE</code> and trust score 850 (the P-256 enclave tag verified). Its displayed subject was <code>mail.compose.v1</code> (the intent id) and deterministic triage classified it <code>QUARANTINED</code> with suggested action <code>reject</code>, because a compose intent is not an auto-approvable machine command; the runbook treats the <code>VERIFIED_MACHINE</code> badge and trust score as the on-camera point. Caveats: one relay, one vantage point, one day, one publish; the first pull, 4 s after publishing, saw nothing, so retries are normal.</p>
+<h3 id="56-android-client-round-trip-2026-12-21">5.6 Android client round trip (2026-12-21)</h3>
+<p>Stock K-9 Mail on Android (Samsung) connected to the Inbox gateway over Tailscale. The throwaway self-signed P-256 certificate generated by <code>k9-setup</code> was installed as an Android user CA, and the account used a scoped app password. The device synced the INBOX, saw the <code>Sent</code> folder advertised via <code>\Sent</code>, and replies sent from K-9 appeared as new UIDs. This is the first stock mail client verified end-to-end against the gateway; Thunderbird desktop has not been run.</p>
+<p>Protocol-level coverage lives in <code>tests/test_mailgw_tls_auth.py</code>, <code>tests/test_inbox_mailgw.py</code>, <code>tests/test_mailauth.py</code>, <code>tests/test_mailgw_k9_compat.py</code>, <code>tests/test_mailgw_k9_reply.py</code>, <code>tests/test_mailgw_k9_sent.py</code> and <code>tests/test_k9_setup.py</code>: cleartext login refused before STARTTLS; STARTTLS and implicit TLS; app-password create, scope, expiry, revoke and lockout; SASL PLAIN and LOGIN; a scripted IMAP session through <code>SELECT</code>, <code>UID SEARCH</code>, <code>UID FETCH</code>, <code>IDLE</code>/<code>DONE</code>, <code>APPEND</code> and <code>LOGOUT</code>; per-message UIDs and <code>Sent</code>; <code>APPEND</code> into <code>Sent</code> without an <code>INBOX</code> duplicate; RFC 5322 <code>DATA</code> parsing (RFC 2047 subject, quoted-printable/base64 UTF-8 bodies, decoded <code>From</code>/<code>To</code>, <code>RCPT TO</code> fallback, HTML stripped); and the K-9 wire probes (<code>STATUS</code>, <code>ID</code>, <code>NAMESPACE</code>, <code>ENVELOPE</code>, <code>BODYSTRUCTURE</code>, header fetches).</p>
+<p>What the device verification does not cover: durable UIDs (current UIDs are positional and <code>UIDVALIDITY</code> is 2), full folders, persisted flags, real push <code>IDLE</code>, per-user mailbox isolation, Thunderbird desktop, and a physical-phone PWA install (the phone was offline in the 2026-12-20 rehearsal; the PWA install remains an owner-run item). In the agent rehearsal below, the IMAP view as <code>phone@dirgha.mail</code> moved from <code>EXISTS 2</code>, UIDs <code>[&quot;1&quot;, &quot;2&quot;]</code>, to <code>EXISTS 3</code>, UIDs <code>[&quot;1&quot;, &quot;2&quot;, &quot;3&quot;]</code>, UID 3 being the new &quot;Agent check-in&quot; thread; a reply to the already-trashed <code>th-c011</code> did not appear because IMAP lists non-deleted threads only.</p>
+<h3 id="57-mcp-agent-rehearsal-2026-12-21">5.7 MCP agent rehearsal (2026-12-21)</h3>
+<p>The v0.1.1 change adds an HTTP bridge so that the stdio MCP server can operate on the live console instead of its own in-memory store. The rehearsal launched <code>opencode</code> (model routed through <code>nexus-fireworks/auto</code>) from a working directory with a project-level <code>.opencode/opencode.json</code> whose <code>machine-mail</code> MCP server runs <code>python -m inbox mcp --api http://127.0.0.1:8090</code>. One prompt asked the agent to list threads, read the most recent thread from <code>phone@dirgha.mail</code> with subject &quot;Whatsup?&quot;, reply to it with <code>inbox_compose</code>, compose a new mail from <code>laptop@dirgha.mail</code> to <code>laptop@dirgha.mail</code> with subject &quot;Agent check-in&quot;, and report which tools it called.</p>
+<p>The run succeeded on the first attempt in <strong>13 s</strong> wall clock (exit 0, no retry). The agent called <code>inbox_list_threads</code>, <code>inbox_get_thread</code> for <code>th-c011</code> (subject &quot;Whatsup?&quot; from <code>phone@dirgha.mail</code>, body an emoji), <code>inbox_compose</code> as a reply from <code>laptop@dirgha.mail</code> to <code>phone@dirgha.mail</code> with <code>reply_to_thread: &quot;th-c011&quot;</code> and body &quot;All good - the agent is online and replying via MCP.&quot;, <code>inbox_compose</code> for the new &quot;Agent check-in&quot; mail, and two <code>inbox_get_thread</code> calls to verify both writes. Server-side, <code>/api/state</code> moved from 23 to 24 threads, the reply was appended to <code>th-c011</code> as message <code>th-c011-r2</code>, and <code>th-c018</code> (&quot;Agent check-in&quot;) existed in folder <code>inbox</code> with task state <code>completed</code>. As <code>phone@dirgha.mail</code>, IMAP then showed three UIDs, the third being the new thread.</p>
+<p>Limits: one run, one model, one prompt and one project configuration; it shows that the bridge and the tools work end-to-end, not that agents use them reliably. Without <code>--api</code> or <code>INBOX_API_URL</code>, the stdio server uses its in-memory demo store and writes would not appear in the live console. Another session was using the same <code>:8090</code> server during the rehearsal, and the server was not restarted; the trashed state of <code>th-c011</code> predates the run.</p>
+<h3 id="58-public-relay-reachability-2026-12-19">5.8 Public relay reachability (2026-12-19)</h3>
+<p>Because envelope delivery depends on third-party relays, we probed 22 public Nostr relays from Machine A&#39;s network on 2026-12-19. Of <strong>22</strong> public relays probed, <strong>6 answered</strong> (27%): <code>relay.primal.net</code>, <code>relay.ditto.pub</code>, <code>relay.nostrcheck.me</code>, <code>relay.snort.social</code>, <code>relay.nostr.place</code> and <code>relay.nostr.info</code>. The other 16 did not answer from this network on that date. This is a small availability snapshot, not a survey: one vantage point, one day, one probe per relay, and no claim about why a relay failed (blocking, downtime, rate limiting or IPv6-only). Any single relay is an unreliable assumption, so the client treats relays as replaceable and multi-homed; the 2026-12-20 round trip, which needed a second pull, is consistent with this. A self-hosted relay on <code>:7777</code> plus a handful of public relays is the practical default.</p>
+<h3 id="59-what-we-did-not-measure">5.9 What we did not measure</h3>
+<p>WAN or multi-relay delivery latency and reliability (beyond the single round trip in Section 5.5), radio throughput or energy, long-running soak behaviour, memory under sustained load, fuzzing beyond the deterministic suites, live payment-rail settlement, external internet mail delivery, multi-user gateway concurrency, a physical-phone PWA install, Thunderbird desktop against the gateway, and any head-to-head comparison with other systems. None is claimed.</p>
+<h2 id="6-security-analysis">6 Security analysis</h2>
+<h3 id="61-threat-model">6.1 Threat model</h3>
+<p>The project maintains a STRIDE threat model (<code>docs/31-THREAT-MODEL.md</code>, last reviewed 2026-12-19) over ten assets, ten actor classes and nine trust boundaries, in which every threat is either mitigated with a code path and test or explicitly accepted with a reason. It is a self-assessment, not an independent review.</p>
+<p><strong>Table 7.</strong> Adversaries considered, and what is left over.</p>
+<div class="table-wrap"><table>
+<thead><tr><th style="text-align:left">Adversary</th><th style="text-align:left">Defence in place</th><th style="text-align:left">Residual risk</th></tr></thead>
+<tbody><tr><td style="text-align:left">Relay or network observer</td><td style="text-align:left">Gift wrap, rotating blinded tags, NIP-44 v2</td><td style="text-align:left">Volume and timing analysis</td></tr><tr><td style="text-align:left">Malicious sender (prompt injector)</td><td style="text-align:left">Split-plane quarantine, UCAN-gated intents, store-enforced gate, nonce-fenced MCP output, injection guard (114/114 corpus)</td><td style="text-align:left">Policy bugs; no formal proof; no external red-team</td></tr><tr><td style="text-align:left">Spam or resource abuser</td><td style="text-align:left">PoW or Cashu postage, Paid Inbox reserve price, per-IP and per-DID token buckets, adaptive Hashcash, frame caps</td><td style="text-align:left">Economic parameters untested; no global disk quota</td></tr><tr><td style="text-align:left">Dishonest task counterparty</td><td style="text-align:left">Optional HODL escrow, receipt check, escrow state machine</td><td style="text-align:left">Trust in mint and Lightning node</td></tr><tr><td style="text-align:left">Webhook forger</td><td style="text-align:left">HMAC-SHA256 checks with timestamp tolerance where supported, replay-safe settlement, missing secret fails closed</td><td style="text-align:left">Secret management; mock-tested only</td></tr><tr><td style="text-align:left">Local unprivileged process</td><td style="text-align:left">Signed-request auth only if <code>INBOX_AUTH_KEYS</code> is configured; gateway requires TLS and app password</td><td style="text-align:left">API and SSE open by default on loopback; browser console has no session auth</td></tr><tr><td style="text-align:left">LAN or tailnet attacker</td><td style="text-align:left">Rate limit; gateway TLS and scoped app passwords</td><td style="text-align:left">HTTP console and postbox API unauthenticated; a client with an app password reads the whole mailbox</td></tr><tr><td style="text-align:left">Mobile mail client holder</td><td style="text-align:left">TLS-required gateway, scoped app passwords, expiry and revoke</td><td style="text-align:left">Positional UIDs; only INBOX and Sent; no per-user mailbox isolation</td></tr><tr><td style="text-align:left">Host compromise</td><td style="text-align:left">Optional <code>MIMP_STATE_KEY</code> seals node secrets; blobs AEAD-encrypted with a key stored beside the message</td><td style="text-align:left">Mail, keys and ledger exposed; DB not encrypted as a whole</td></tr><tr><td style="text-align:left">Timing or power attacker</td><td style="text-align:left">None: pure-Python arithmetic</td><td style="text-align:left">Key recovery plausible in principle</td></tr><tr><td style="text-align:left">Supply-chain attacker</td><td style="text-align:left">Zero runtime dependencies; reproducible wheel; SBOM; license and metadata gates</td><td style="text-align:left">Artifacts not signed; no automated secret scanner in CI</td></tr></tbody>
+</table></div>
+<p>Out of scope: a compromised local host or local process, timing and power side channels, physical or enclave compromise, a malicious mint or payment provider, third-party relay operators, large-scale traffic analysis, browser zero-days, social engineering of the operator, and post-quantum adversaries (there is no post-quantum protection).</p>
+<h3 id="62-what-attestation-does-and-does-not-prove">6.2 What attestation does and does not prove</h3>
+<p>With an operator-injected CA, a silicon certificate would show that a P-256 key is non-exportable inside an enclave and that the DID is bound to it. With the demo CA it shows only that the code path runs; the CLI refuses the demo CA unless a developer flag is passed, and certificates are time-bounded (24 h) and bound to the subject key. VC-shaped attestations are only as good as the evidence verifier the caller supplies. No production attestation is claimed.</p>
+<h3 id="63-known-limitations">6.3 Known limitations</h3>
+<ol>
+  <li><strong>Unaudited.</strong> No independent audit; only an RFP template (<code>docs/32-AUDIT-RFP.md</code>), expected 10 to 15 days, no quote requested or received as of 2026-12-19, no firm engaged. Claims not backed by <code>tests/</code> are aspirational.</li>
+  <li><strong>Demo factory CA.</strong> Default certificates prove nothing about real hardware; production sets <code>MIMP_FACTORY_CA_SECRET_HEX</code>; the CLI refuses the demo CA unless <code>--dev</code> or <code>MIMP_DEV_DEMO_CA=1</code>; attestations are VC-shaped, not certified VCs.</li>
+  <li><strong>Pure-Python crypto.</strong> Curve arithmetic is constant-time-intended, but big-integer operations are not side-channel safe (accepted risk <code>TM-K-05</code>).</li>
+  <li><strong>Group ratchet is not MLS.</strong> It is an HKDF/SHA-256 construction modelled on MLS semantics, not RFC 9420; real RFC 9420 lives only in the OpenMLS sidecar, which is built manually and not wired into the default daemon.</li>
+  <li><strong>Gateway is a LAN/tailnet surface, not internet mail.</strong> TLS and scoped app passwords by default, but only <code>INBOX</code> and <code>Sent</code>; UIDs are positional; flags, full folders, real push <code>IDLE</code> and per-user mailbox isolation are roadmap M1.1; Thunderbird desktop untested; no native APK; the PWA needs a secure context and has no push; external compose is saved locally.</li>
+  <li><strong>Browser console and SSE lack session auth.</strong> <code>INBOX_AUTH_KEYS</code> protects API and MCP clients only; auth is off by default; <code>/</code> and <code>/healthz</code> are public; SSE and webhook paths are exempt. Do not expose the console publicly until M0.2.</li>
+  <li><strong>Payment rails are mock-tested.</strong> Ledger, Cashu bonds, Abundance tUSD8 escrow (optional LND HODL path), Stripe, Razorpay, Lemon Squeezy, Paddle and x402 run against local or mock endpoints; no live keys or facilitator; mainnet unverified; the AP2 fixture is test-only; <code>refund_on_reply</code> and slash are unit-tested escrow-engine methods the store/compose reply path does not call yet.</li>
+  <li><strong>No external SMTP delivery.</strong> Ordinary internet addresses need a domain, MX, SPF, DKIM, DMARC and a relay operator; legacy mail would need an unbuilt bridge.</li>
+  <li><strong>Loopback trust, TLS opt-out, enclave coverage.</strong> Daemons bind <code>127.0.0.1</code>; <code>--host 0.0.0.0</code> is unauthenticated; <code>POSTBOX_ALLOW_INSECURE_TLS=1</code> is dev-only; Windows CNG is the only live hardware-key path, TPM is optional, Secure Enclave/StrongBox probe-only, ATECC608B modelled, and the software fallback is never labelled hardware-backed.</li>
+  <li><strong>No at-rest forward secrecy.</strong> SQLite is not encrypted as a whole; <code>MIMP_STATE_KEY</code> seals node secrets only, and losing it makes sealed state unrecoverable.</li>
+  <li><strong>Wire, protocol and release limits.</strong> NIP-59 is not third-party interop-tested; NIP-77 is a hook only; no remote signer; BLE/LoRa/Iroh are models or injectable adapters; key transparency is local with no public witness; the sdist is not byte-identical; artifacts are unsigned; no automated secret scanner in CI; secrets are read from environment variables and may be visible in process listings.</li>
+  <li><strong>Single author, single host.</strong> One Windows laptop and one phone; no multi-host evaluation or independent replication.</li>
+</ol>
+<h3 id="64-self-audit-and-audit-readiness">6.4 Self-audit and audit readiness</h3>
+<p>The project has completed an internal self-audit pass (<code>docs/33-SELF-AUDIT-FIX-LOG.md</code>), the threat model above, a claim-to-evidence map with 39 claims (22 mapped, 15 partial, 2 gap: pure-Python crypto side channels and unverified mainnet payment flows), and an audit RFP with scope, deliverables, timeline and selection criteria. No &quot;secure&quot; or &quot;audited&quot; claim is made; Appendix B summarises the audit scope and readiness.</p>
+<h2 id="7-discussion-and-limitations">7 Discussion and limitations</h2>
+<p>The strongest part of the work is architectural: the loopback shape means zero client rewrites, device-rooted identity means zero sign-up, a split plane means external prose can never authorise an action, and the Inbox gate is enforced where it cannot be styled away. Since the v0.5 draft, two things moved from protocol-tested to verified against real clients: stock K-9 Mail on Android reads the same inbox over TLS IMAP and sends replies that appear as new UIDs, and a live coding agent reads and writes the same inbox through the MCP HTTP bridge; a sealed envelope also crossed a public Nostr relay.</p>
+<p>The weakest part is depth. BLE/LoRa and Iroh are framing-level models or injectable adapters, the group ratchet is not MLS, only Windows CNG is a live hardware-key path, the browser console and API have no session authentication, the gateway is a two-mailbox LAN/tailnet surface with positional UIDs, and every payment rail is mock-tested. There is no deliverability story: without a domain, DKIM reputation or IP pool the system cannot email ordinary humans without a bridge operator. There is no independent audit, and one author on one laptop produced every measurement. The economic mechanisms are unit-tested but unevaluated against real senders.</p>
+<p>The integration claim is the hardest to evaluate, because no common benchmark exists for it. Each component has a better owner elsewhere (CaMeL, Earn.com and attention-bond research, Mail-0/Zero, OpenAgentEmail, Cashu, Stripe, K-9 Mail); the value is in showing that they compose in one loopback system with the gate and the ledger sharing one store. That is an argument, not a measured result. The one testable property is the gate: a select-all cannot approve an unverified thread, an agent&#39;s write lands in the store the human reviews, and the same typed-intent check guards the UI and MCP. We tested that at the unit and protocol level, not how it changes an operator&#39;s error rate.</p>
+<p><strong>Threats to validity of the numbers.</strong> The fresh measurements are single-run observations on one 8 GB Windows laptop: loopback latency varies with host load (the two medians differ by a factor of about 2.5 on the same machine), startup time varied from 1.27 s on a quiet host to 10.05 s under parallel load, and the working set is one sample. The relay reachability study has one vantage point and one day; the live relay round trip is one publish and two pulls on one relay; the K-9 and agent observations are single successful runs recorded in project documents. None of these is a benchmark.</p>
+<h2 id="8-future-work">8 Future work</h2>
+<p>Every item below is unverified today and none is claimed as done. The roadmap (<code>ROADMAP.md</code>) sequences them into P0 (security and crypto hardening), P1 (gateway, legacy bridge, mobile client, mesh transports) and P2 (live payment rails, accounting, standards, packaging), roughly 41 to 61 engineer-weeks plus audit calendar time; the first release that may drop the &quot;pre-audit&quot; label is the one after M0.1 to M0.4 and M1.1.</p>
+<ol>
+  <li><strong>M0.1 Constant-time crypto backend.</strong> Optional native backend for curve arithmetic; pure-Python becomes a dev-only fallback; all NIP-44 v2, BIP-340, <code>did:key</code> and NIP-59 vectors pass on both.</li>
+  <li><strong>M0.2 Browser console auth.</strong> Session login, CSRF tokens, per-route role checks and login rate limiting for the console shell, SSE stream and form posts.</li>
+  <li><strong>M0.3 Real attestation and CA provisioning.</strong> Retire <code>FACTORY_CA_IS_DEMO</code>; TPM 2.0 and Secure Enclave or Android Keystore attestation chains; label unattested devices <code>UNVERIFIED</code>.</li>
+  <li><strong>M0.4 External audit.</strong> Send the RFP, freeze a tagged commit, publish the report, and triage every finding with a fix or an accepted risk.</li>
+  <li><strong>M1.1 Full IMAP gateway.</strong> Durable per-message UIDs, full folders, persisted flags, real <code>IDLE</code> push and per-user mailbox isolation; a stdlib conformance suite and a Thunderbird desktop test.</li>
+  <li><strong>M1.2 Legacy internet mail bridge (optional).</strong> MX ingress with SPF/DKIM/DMARC verification, bounce handling, strict quarantine for non-<code>did:key</code> senders and an outbound relay, off by default.</li>
+  <li><strong>M2.1 Native Android client.</strong> A Kotlin/Compose shell with Android Keystore device keys, push notifications, background relay sync and an offline queue.</li>
+  <li><strong>M2.2 Mesh transports.</strong> BLE GATT relay, LoRa serial framing with test vectors and Iroh blob/QUIC behind an optional extra, with loss and reordering tests.</li>
+  <li><strong>M3.1/M3.2 Live payment rails and treasury.</strong> Sandbox tests and feature flags for Abundance/LND, Cashu, x402 and fiat providers; double-settlement rejection; kill switches; ledger reconciliation, disputes and reputation decay.</li>
+  <li><strong>M4.1/M4.2 Full RFC 9420 MLS and conformance.</strong> Harden the OpenMLS sidecar, replace the in-process group ratchet, and publish a conformance runner for MIMP, MCP tools, the A2A card and the ACP bridge.</li>
+  <li><strong>M5.1/M5.2 Packaging and releases.</strong> One-line installers, multi-arch Docker image, systemd/launchd units, signed tags, schema migrations and an automated release checklist.</li>
+  <li><strong>Agent and economic evaluation.</strong> Repeat the MCP agent rehearsal across models and prompts, measure operator error rates with and without the gate, and wire the escrow-engine <code>refund_on_reply</code> and slash policies into the store reply path before testing with real senders.</li>
+</ol>
+<h2 id="9-ethics-and-availability">9 Ethics and availability</h2>
+<p>Machine Mail is dual-use: an inexpensive, private, unattested inbox could serve abuse-deterrence as well as abuse. The core is token-free and postage is optional; the Paid Inbox is off unless a recipient sets a price policy, and free-sender allowlists keep known correspondents free. Loopback binding, sealed envelopes and blinded tags keep content and metadata away from relays. Vulnerabilities should be reported privately (GitHub security advisory or email to the maintainer), with an aim to acknowledge within seven days. The demo threads are synthetic; the throwaway keys, app passwords and certificates used in rehearsals were generated for the purpose and are not published.</p>
+<p>The implementation lives in a private repository, <code>Dirgha-AI/machine-mail</code>, and a public release is pending the author&#39;s explicit approval; nothing here should be read as making the repository public. It is dual-licensed MIT OR Apache-2.0, and the test command is in Section 4. Third-party assets remain under their own licences: Phosphor Icons (MIT) are vendored inline [58]; K-9 Mail / Thunderbird for Android [39] is Apache-2.0 and used as an unmodified client; no GPL or AGPL code was copied. The console was built with a coding agent routed through an auto-selecting model router; the router is never on the gate path. The 2026-12-21 rehearsal used <code>opencode</code> [60] and is one observation, not a product dependency.</p>
+<h2 id="10-conclusion">10 Conclusion</h2>
+<p>This paper described Machine Mail and Dirgha Inbox at version 0.1.1: a loopback mail daemon with device-rooted <code>did:key</code> identity, NIP-59-style sealed envelopes, a split plane and UCAN-gated typed intents, paired with a console, a paid inbox, a TLS IMAP/SMTP gateway and a 24-tool MCP server on one store. The contribution is an integration and an evidence base, not a new primitive.</p>
+<p>The evidence is layered and bounded. Engineering: 1,150 test functions across 88 test modules, a five-cell CI matrix plus audit gates, reproducible wheels and an SBOM. Field: a sealed envelope crossed a public relay and arrived verified under a second identity; stock K-9 Mail on Android synced the inbox over TLS and showed replies as new UIDs; a live coding agent listed, read, replied and composed mail through the running console in 13 s. Measurement: median 216.4 ms loopback SMTP round trip (n = 10), 1.27 s to first healthy response, 26.8 MB working set, about 96 KiB demo database. Caution: 16 of 22 public relays did not answer on the day, the first pull after publishing returned nothing, and the full test suite was not re-run for this paper.</p>
+<p>None of this is a security guarantee. The system is pre-audit; the factory CA is a demo; the curve arithmetic is pure Python; the group ratchet is not MLS; the browser console has no session auth; the gateway is a two-mailbox LAN/tailnet surface; payment rails are mock-tested; legacy internet mail needs a bridge that does not exist; and BLE, LoRa and Iroh remain models. The next steps that would change that assessment most are a native constant-time crypto backend, browser console authentication, real attestation provisioning, a full IMAP gateway, and an independent audit.</p>
+<h2 id="acknowledgments">Acknowledgments</h2>
+<p>We thank the maintainers of Nostr NIPs, OpenMLS, Cashu, K-9 Mail / Thunderbird for Android, Phosphor Icons, Mail-0/Zero, OpenAgentEmail and the other open-source projects named here, and the public relay operators used in the dated observations. This work was funded internally by Dirgha.</p>
+<h2 id="references">References</h2>
+<ol>
+  <li>W3C Credentials Community Group. The did:key Method v0.7. <a href="https://w3c-ccg.github.io/did-key-spec/" target="_blank" rel="noopener">https://w3c-ccg.github.io/did-key-spec/</a></li>
+  <li>W3C. Verifiable Credentials Data Model 2.0. W3C Recommendation. <a href="https://www.w3.org/TR/vc-data-model/" target="_blank" rel="noopener">https://www.w3.org/TR/vc-data-model/</a></li>
+  <li>UCAN Community. UCAN: User Controlled Authorization Networks Specification. <a href="https://ucan.xyz" target="_blank" rel="noopener">https://ucan.xyz</a></li>
+  <li>Nostr Protocol. NIPs: NIP-01, NIP-09, NIP-11, NIP-13, NIP-17, NIP-40, NIP-42, NIP-44, NIP-45, NIP-46, NIP-59, NIP-65, NIP-77, NIP-86 and NIP-98. <a href="https://github.com/nostr-protocol/nips" target="_blank" rel="noopener">https://github.com/nostr-protocol/nips</a></li>
+  <li>M. Crispin. Internet Message Access Protocol - Version 4rev1. RFC 3501, IETF, March 2003. <a href="https://www.rfc-editor.org/rfc/rfc3501" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc3501</a></li>
+  <li>J. Klensin. Simple Mail Transfer Protocol. RFC 5321, IETF, October 2008. <a href="https://www.rfc-editor.org/rfc/rfc5321" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc5321</a></li>
+  <li>P. Resnick (ed.). Internet Message Format. RFC 5322, IETF, October 2008. <a href="https://www.rfc-editor.org/rfc/rfc5322" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc5322</a></li>
+  <li>K. Moore. MIME Part Three: Message Header Extensions for Non-ASCII Text. RFC 2047, IETF, November 1996. <a href="https://www.rfc-editor.org/rfc/rfc2047" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc2047</a></li>
+  <li>A. Gulbrandsen, C. Freed. IMAP LIST Extension for Special-Use Mailboxes. RFC 6154, IETF, March 2011. <a href="https://www.rfc-editor.org/rfc/rfc6154" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc6154</a></li>
+  <li>I. Fette, A. Melnikov. The WebSocket Protocol. RFC 6455, IETF, December 2011. <a href="https://www.rfc-editor.org/rfc/rfc6455" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc6455</a></li>
+  <li>N. Jenkins, C. Newman. The JSON Meta Application Protocol (JMAP). RFC 8620, IETF, August 2019. <a href="https://www.rfc-editor.org/rfc/rfc8620" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc8620</a></li>
+  <li>N. Jenkins, C. Newman. The JSON Meta Application Protocol (JMAP) for Mail. RFC 8621, IETF, August 2019. <a href="https://www.rfc-editor.org/rfc/rfc8621" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc8621</a></li>
+  <li>R. Barnes, B. Beurdouche, R. Robert, J. Millican, E. Omara, K. Cohn-Gordon. The Messaging Layer Security (MLS) Protocol. RFC 9420, IETF, July 2023. <a href="https://www.rfc-editor.org/rfc/rfc9420" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc9420</a></li>
+  <li>B. Laurie, E. Messeri, R. Stradling. Certificate Transparency Version 2.0. RFC 9162, IETF, December 2021. <a href="https://www.rfc-editor.org/rfc/rfc9162" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc9162</a></li>
+  <li>S. Josefsson, I. Liusvaara. Edwards-Curve Digital Signature Algorithm (EdDSA). RFC 8032, IETF, January 2017. <a href="https://www.rfc-editor.org/rfc/rfc8032" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc8032</a></li>
+  <li>P. Wuille, J. Nick, T. Ruffing. BIP-340: Schnorr Signatures for secp256k1. Bitcoin Improvement Proposal, 2020. <a href="https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki" target="_blank" rel="noopener">https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki</a></li>
+  <li>M. Marlinspike, T. Perrin. The Double Ratchet Algorithm. Signal, November 2016. <a href="https://signal.org/docs/specifications/doubleratchet/" target="_blank" rel="noopener">https://signal.org/docs/specifications/doubleratchet/</a></li>
+  <li>A. Back. Hashcash: A Denial of Service Counter-Measure. 2002. <a href="http://www.hashcash.org/papers/hashcash.pdf" target="_blank" rel="noopener">http://www.hashcash.org/papers/hashcash.pdf</a></li>
+  <li>D. Chaum. Blind Signatures for Untraceable Payments. In Advances in Cryptology (CRYPTO &#39;82), Plenum Press, 1983, pp. 199-203.</li>
+  <li>Cashu. Cashu NUTs, including NUT-00, NUT-07, NUT-10 and NUT-12. <a href="https://github.com/cashubtc/nuts" target="_blank" rel="noopener">https://github.com/cashubtc/nuts</a></li>
+  <li>Cashu. Nutshell: Cashu mint and wallet reference implementation. <a href="https://github.com/cashubtc/nutshell" target="_blank" rel="noopener">https://github.com/cashubtc/nutshell</a></li>
+  <li>Lightning Network Daemon (LND), including the <code>invoicesrpc</code> hold-invoice service. <a href="https://github.com/lightningnetwork/lnd" target="_blank" rel="noopener">https://github.com/lightningnetwork/lnd</a></li>
+  <li>E. Debenedetti et al. Defeating Prompt Injections by Design (CaMeL). arXiv:2503.18813, 2025. <a href="https://arxiv.org/abs/2503.18813" target="_blank" rel="noopener">https://arxiv.org/abs/2503.18813</a></li>
+  <li>Model Context Protocol. Specification, including the Authorization profile. <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">https://modelcontextprotocol.io</a></li>
+  <li>Google Agentic Commerce. Agent Payments Protocol (AP2). <a href="https://github.com/google-agentic-commerce/AP2" target="_blank" rel="noopener">https://github.com/google-agentic-commerce/AP2</a></li>
+  <li>x402 Foundation. x402: an open protocol for internet-native payments. <a href="https://github.com/x402-foundation/x402" target="_blank" rel="noopener">https://github.com/x402-foundation/x402</a></li>
+  <li>OpenMLS. OpenMLS: a Rust implementation of RFC 9420. <a href="https://github.com/openmls/openmls" target="_blank" rel="noopener">https://github.com/openmls/openmls</a></li>
+  <li>Marmot Protocol. Marmot: MLS over Nostr. <a href="https://github.com/marmot-protocol/marmot" target="_blank" rel="noopener">https://github.com/marmot-protocol/marmot</a></li>
+  <li>Marmot Protocol. MDK (Marmot Development Kit). <a href="https://github.com/marmot-protocol/mdk" target="_blank" rel="noopener">https://github.com/marmot-protocol/mdk</a></li>
+  <li>Proton AG. Proton Mail Bridge. <a href="https://github.com/ProtonMail/proton-bridge" target="_blank" rel="noopener">https://github.com/ProtonMail/proton-bridge</a></li>
+  <li>nogringo. Nostr Mail Bridge. <a href="https://github.com/nogringo/nostr-mail-bridge" target="_blank" rel="noopener">https://github.com/nogringo/nostr-mail-bridge</a></li>
+  <li>chatmail. chatmail/core and chatmail/relay; Delta Chat. <a href="https://github.com/chatmail/core" target="_blank" rel="noopener">https://github.com/chatmail/core</a> ; <a href="https://github.com/chatmail/relay" target="_blank" rel="noopener">https://github.com/chatmail/relay</a> ; <a href="https://delta.chat" target="_blank" rel="noopener">https://delta.chat</a></li>
+  <li>Stalwart Labs. Stalwart Mail Server. <a href="https://github.com/stalwartlabs/stalwart" target="_blank" rel="noopener">https://github.com/stalwartlabs/stalwart</a></li>
+  <li>Mailpit and GreenMail. <a href="https://github.com/axllent/mailpit" target="_blank" rel="noopener">https://github.com/axllent/mailpit</a> ; <a href="https://github.com/greenmail-mail-test/greenmail" target="_blank" rel="noopener">https://github.com/greenmail-mail-test/greenmail</a></li>
+  <li>Mail-0. Zero: an open-source Gmail alternative. <a href="https://github.com/Mail-0/Zero" target="_blank" rel="noopener">https://github.com/Mail-0/Zero</a></li>
+  <li>OpenAgentEmail. Open communication and task handoffs for AI agents. <a href="https://github.com/openagentemail/openagentemail" target="_blank" rel="noopener">https://github.com/openagentemail/openagentemail</a></li>
+  <li>AgentMail. Email for AI agents. <a href="https://agentmail.to" target="_blank" rel="noopener">https://agentmail.to</a></li>
+  <li>Wh1isper. mcp-email-server. <a href="https://github.com/Wh1isper/mcp-email-server" target="_blank" rel="noopener">https://github.com/Wh1isper/mcp-email-server</a></li>
+  <li>Thunderbird for Android / K-9 Mail. <a href="https://github.com/thunderbird/thunderbird-android" target="_blank" rel="noopener">https://github.com/thunderbird/thunderbird-android</a></li>
+  <li>Thunderbird. <a href="https://www.thunderbird.net" target="_blank" rel="noopener">https://www.thunderbird.net</a></li>
+  <li>permissionlesstech. Bitchat. <a href="https://github.com/permissionlesstech/bitchat" target="_blank" rel="noopener">https://github.com/permissionlesstech/bitchat</a></li>
+  <li>M. Qvortrup. Reticulum and LXMF. <a href="https://github.com/markqvist/Reticulum" target="_blank" rel="noopener">https://github.com/markqvist/Reticulum</a> ; <a href="https://github.com/markqvist/LXMF" target="_blank" rel="noopener">https://github.com/markqvist/LXMF</a></li>
+  <li>Meshtastic. <a href="https://meshtastic.org" target="_blank" rel="noopener">https://meshtastic.org</a></li>
+  <li>n0-computer. iroh. <a href="https://github.com/n0-computer/iroh" target="_blank" rel="noopener">https://github.com/n0-computer/iroh</a></li>
+  <li>hzrd149. Blossom and BUD-01. <a href="https://github.com/hzrd149/blossom" target="_blank" rel="noopener">https://github.com/hzrd149/blossom</a></li>
+  <li>Briar Project. Briar. <a href="https://briarproject.org" target="_blank" rel="noopener">https://briarproject.org</a></li>
+  <li>SimpleX Chat. <a href="https://github.com/simplex-chat/simplex-chat" target="_blank" rel="noopener">https://github.com/simplex-chat/simplex-chat</a></li>
+  <li>Cwtch. <a href="https://cwtch.im" target="_blank" rel="noopener">https://cwtch.im</a></li>
+  <li>XMTP. libxmtp. <a href="https://github.com/xmtp/libxmtp" target="_blank" rel="noopener">https://github.com/xmtp/libxmtp</a></li>
+  <li>Matrix.org Foundation. Matrix. <a href="https://matrix.org" target="_blank" rel="noopener">https://matrix.org</a></li>
+  <li>Signal. libsignal. <a href="https://github.com/signalapp/libsignal" target="_blank" rel="noopener">https://github.com/signalapp/libsignal</a></li>
+  <li>R. E. Kraut, J. Morris, S. Sunder, R. Telang, D. Filer, M. Cronin. Markets for Attention: Will Postage for Email Help? ACM CSCW 2002. <a href="https://doi.org/10.1145/587107.587108" target="_blank" rel="noopener">https://doi.org/10.1145/587107.587108</a></li>
+  <li>T. Loder, M. Van Alstyne, R. Wash. An Economic Response to Unsolicited Communication. The B.E. Journal of Economic Analysis &amp; Policy, 6(1), 2006. <a href="https://doi.org/10.2202/1538-0637.1322" target="_blank" rel="noopener">https://doi.org/10.2202/1538-0637.1322</a></li>
+  <li>Rythm. Cover-charge email filtering powered by Cashu. <a href="https://rythm.xyz" target="_blank" rel="noopener">https://rythm.xyz</a></li>
+  <li>Fortune. Coinbase Buys Bitcoin Startup Earn.com, Hires CEO as Chief Technology Officer. 16 April 2018. <a href="https://fortune.com/2018/04/16/bitcoin-buy-coinbase-earn-com-balaji-srinivasan/" target="_blank" rel="noopener">https://fortune.com/2018/04/16/bitcoin-buy-coinbase-earn-com-balaji-srinivasan/</a></li>
+  <li>BitBounce. Email that pays cryptocurrency. <a href="https://bitbounce.com" target="_blank" rel="noopener">https://bitbounce.com</a></li>
+  <li>Dirgha. Abundance protocol. <a href="https://github.com/Dirgha-AI/abundance-protocol" target="_blank" rel="noopener">https://github.com/Dirgha-AI/abundance-protocol</a></li>
+  <li>Phosphor Icons. <a href="https://github.com/phosphor-icons/core" target="_blank" rel="noopener">https://github.com/phosphor-icons/core</a></li>
+  <li>Tailscale. Tailscale Serve. <a href="https://tailscale.com/kb/1242/tailscale-serve" target="_blank" rel="noopener">https://tailscale.com/kb/1242/tailscale-serve</a></li>
+  <li>OpenCode. <a href="https://github.com/sst/opencode" target="_blank" rel="noopener">https://github.com/sst/opencode</a></li>
+</ol>
+<h2 id="appendix-a-design-choices-mapped-to-the-landscape-audit">Appendix A. Design choices mapped to the landscape audit</h2>
+<p>Verdicts follow <code>docs/13-LANDSCAPE-AUDIT.md</code> (2026-12-19), extended with <code>docs/25-INBOX-AGENTS-AVATARS.md</code>, <code>docs/26-PAID-INBOX.md</code> and the v0.1.1 gateway, relay and client work. <strong>Adopted (engine of record or concept):</strong> OpenMLS for MLS groups (RFC 9420), the Signal Double Ratchet algorithm, Hashcash / NIP-13 proof of work, the CaMeL design as a policy subset (never its code), the <code>did:key</code> method, the UCAN capability model (own minimal verifier), NIP-42/45/65/86 on the relay side, Blossom as the optional blob client, and Mailpit / GreenMail as test-infrastructure references. <strong>Borrowed as patterns or models, no code:</strong> OpenAgentEmail&#39;s task states, nonce fence and approval-records-only rule; Mail-0/Zero&#39;s design tokens and layout; Earn.com, BitBounce, attention-bond and charity-stamp paid-inbox models; priority-slot auctions; Phosphor Icons (MIT) as vendored assets; K-9 Mail as an unmodified Android client (verified 2026-12-21; Thunderbird desktop not yet run). <strong>Interoperate without embedding:</strong> chatmail/core and relay, Stalwart as a binary only, Cashu NUTs and Nutshell, LND hold invoices, Abundance, Stripe, Razorpay, Lemon Squeezy, Paddle, x402, Reticulum/LXMF and Meshtastic through injectable sidecars, and Bitchat as the BLE courier reference. <strong>Watch or decline:</strong> SimpleX (AGPL, ID-less queues), Briar (GPL, Android-only), Matrix and XMTP group membership, NIP-60/NIP-47 wallet sync, iroh QUIC transport (local blob store only for now), Yggdrasil, Apache James, AgentMail (different position: local attested daemon), and Sideband (CC BY-NC-SA; never embedded).</p>
+<h2 id="appendix-b-audit-readiness-and-scope">Appendix B. Audit readiness and scope</h2>
+<p>From <code>docs/32-AUDIT-RFP.md</code> (last updated 2026-12-19) and <code>docs/31-THREAT-MODEL.md</code>. Status: RFP template written, not sent; no audit has been performed; no quote has been requested or received; quote placeholders are empty. No &quot;secure&quot; claim is made.</p>
+<p><strong>Table 8.</strong> Audit scope: areas, files and what an independent review would examine.</p>
+<div class="table-wrap"><table>
+<thead><tr><th style="text-align:left">Area</th><th style="text-align:left">Files</th><th style="text-align:left">What to review</th></tr></thead>
+<tbody><tr><td style="text-align:left">Crypto primitives and envelopes</td><td style="text-align:left"><code>postboxd/crypto_hal.py</code></td><td style="text-align:left">secp256k1 Schnorr (BIP-340), P-256 ECDSA, HKDF, NIP-44 v2, <code>did:key</code> multicodec, NIP-59 seal/gift-wrap, enclave tag verification</td></tr><tr><td style="text-align:left">Ratchets</td><td style="text-align:left"><code>postboxd/ratchet.py</code></td><td style="text-align:left">Double Ratchet state machine, persistence, rekeying</td></tr><tr><td style="text-align:left">Capabilities and firewall</td><td style="text-align:left"><code>postboxd/firewall.py</code></td><td style="text-align:left">UCAN-shaped chain verification, CaMeL split planes, postage gate</td></tr><tr><td style="text-align:left">Postage and bonds</td><td style="text-align:left"><code>postage.py</code>, <code>abundance_escrow.py</code>, <code>abundance_backend.py</code></td><td style="text-align:left">Refundable bonds, NUT-10 secret serialisation, HODL/LND adapter, idempotency</td></tr><tr><td style="text-align:left">Relay</td><td style="text-align:left"><code>nostr_relay.py</code>, <code>nostr_ws_client.py</code></td><td style="text-align:left">NIP-01 validation, frame caps, TLS use, policy hook</td></tr><tr><td style="text-align:left">Bridges and gateway</td><td style="text-align:left"><code>bridges.py</code>, <code>inbox/mailgw.py</code>, <code>inbox/mailauth.py</code>, <code>inbox/k9_setup.py</code></td><td style="text-align:left">SMTP/IMAP parsing, limits, loopback defaults, gateway TLS and app-password auth, RFC 5322 parsing, UID handling</td></tr><tr><td style="text-align:left">Inbox HTTP API</td><td style="text-align:left"><code>inbox/server.py</code>, <code>inbox/auth.py</code></td><td style="text-align:left">Signed-request auth (kind 27235), replay cache, roles, SSE exemption, rate limiting</td></tr><tr><td style="text-align:left">Paid inbox</td><td style="text-align:left"><code>inbox/paid.py</code></td><td style="text-align:left">Escrow state machine, auction, provider webhook checks, Abundance and x402 rails</td></tr><tr><td style="text-align:left">Persistence</td><td style="text-align:left"><code>inbox/store.py</code>, <code>inbox/persistence.py</code>, <code>inbox/attachments.py</code>, <code>postboxd/storage.py</code></td><td style="text-align:left">Gate enforcement, SQLite/FTS, attachment encryption, at-rest key use</td></tr><tr><td style="text-align:left">Sidecar boundary</td><td style="text-align:left"><code>postboxd/mls_sidecar.py</code>, <code>rust/mls-sidecar/</code></td><td style="text-align:left">JSON protocol, subprocess handling, input validation</td></tr></tbody>
+</table></div>
+<p><strong>Out of scope:</strong> side-channel resistance of pure-Python arithmetic; real OEM attestation (demo CA); hardware backends other than Windows CNG; BLE/LoRa/Iroh radio drivers; RFC 9420 MLS semantics in-process; the gateway as internet mail; fiat provider integration beyond webhook verification; mainnet funds; mobile apps; Docker runtime behaviour; third-party services beyond how this repository uses them. <strong>Deliverables:</strong> a severity-ranked report keyed <code>MM-AUD-001...</code>, threat-model feedback, a scope statement and a remediation re-check. <strong>Budget expectation (maintainer estimate, not a quote):</strong> a 10-15 day engagement (crypto 5-8 days, application security 4-6 days, report and re-check 2 days). <strong>Acceptance:</strong> complete only when the final report is received, every Critical or High finding is fixed or explicitly accepted with a written reason, the re-check delta report is attached, and <code>SECURITY.md</code> says what was reviewed and what was not.</p>
+<h2 id="appendix-c-claim-evidence-map-summary">Appendix C. Claim-evidence map summary</h2>
+<p><code>docs/claim-evidence-map.tsv</code> tracks 39 public claims from <code>README.md</code> and <code>SECURITY.md</code> against tests and code; <code>scripts/check_claim_map.py</code> validates the map in CI. Status: <strong>22 mapped</strong>, <strong>15 partial</strong>, <strong>2 gap</strong>.</p>
+<p><strong>Table 9.</strong> Claim-to-evidence map at v0.1.1 (condensed claim text; full text and evidence paths in the TSV).</p>
+<div class="table-wrap"><table>
+<thead><tr><th style="text-align:left">ID</th><th style="text-align:left">Claim (condensed)</th><th style="text-align:left">Status</th></tr></thead>
+<tbody><tr><td style="text-align:left">R01</td><td style="text-align:left">Loopback SMTP, IMAP, JMAP/webmail and MCP stdio implemented</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">R02</td><td style="text-align:left"><code>did:key</code> identity (secp256k1 + P-256) spec-conformant; hardware-backed on Windows CNG</td><td style="text-align:left">partial</td></tr><tr><td style="text-align:left">R03</td><td style="text-align:left">NIP-44 v2 encryption with official vectors</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">R04</td><td style="text-align:left">NIP-59-style sealed envelopes</td><td style="text-align:left">partial</td></tr><tr><td style="text-align:left">R05</td><td style="text-align:left">Double Ratchet for pairwise sessions</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">R06</td><td style="text-align:left">Nostr relay verifies event ids and signatures</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">R07</td><td style="text-align:left">BLE, LoRa/LXMF and Iroh/Blossom transports are framing models or optional extras</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">R08</td><td style="text-align:left">OpenMLS sidecar; in-process epochs are an HKDF ratchet, not RFC 9420 MLS</td><td style="text-align:left">partial</td></tr><tr><td style="text-align:left">R09</td><td style="text-align:left">Hardware enclaves: Windows CNG live; Linux/macOS probe or model</td><td style="text-align:left">partial</td></tr><tr><td style="text-align:left">R10</td><td style="text-align:left">Inbox console: folders, search, labels, stars, archive, trash, undo, threading, attachments, bulk, SSE, themes</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">R11</td><td style="text-align:left">Inbox ships a 24-tool MCP server</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">R12</td><td style="text-align:left">SQLite persistence (<code>--db</code>)</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">R13</td><td style="text-align:left">Paid Inbox with priority auctions and ledger, Cashu, Abundance, fiat and x402 rails</td><td style="text-align:left">partial</td></tr><tr><td style="text-align:left">R14</td><td style="text-align:left">TLS IMAP/SMTP gateway with app passwords, INBOX and Sent, per-message UIDs, verified with K-9 Mail</td><td style="text-align:left">partial</td></tr><tr><td style="text-align:left">R15</td><td style="text-align:left">Avatar teammates and bounded swarm triage</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">R16</td><td style="text-align:left">Zero-dependency web app and stdlib-only core</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">R17</td><td style="text-align:left">1,150 test functions across 88 test modules pass on Windows and Linux</td><td style="text-align:left">partial</td></tr><tr><td style="text-align:left">R18</td><td style="text-align:left">Spam defence layers: attested identity, UCAN, split plane, PoW, Cashu postage, bonds, reputation, rate limits</td><td style="text-align:left">partial</td></tr><tr><td style="text-align:left">R19</td><td style="text-align:left">Verification chain: <code>did:key</code>, attestation, key transparency, UCAN, reputation, Autocrypt parsing</td><td style="text-align:left">partial</td></tr><tr><td style="text-align:left">R20</td><td style="text-align:left">Dual-licensed MIT OR Apache-2.0; no token required or issued</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">S01</td><td style="text-align:left">Built-in factory CA is a demo unless <code>MIMP_FACTORY_CA_SECRET_HEX</code> is set</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">S02</td><td style="text-align:left">Group epoch keys are an HKDF/SHA-256 ratchet, not RFC 9420 MLS</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">S03</td><td style="text-align:left">Loopback trust: daemons bind <code>127.0.0.1</code> and trust the local machine</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">S04</td><td style="text-align:left">LND REST adapter verifies TLS unless <code>POSTBOX_ALLOW_INSECURE_TLS=1</code></td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">S05</td><td style="text-align:left">Windows CNG is the only live hardware-enclave path</td><td style="text-align:left">partial</td></tr><tr><td style="text-align:left">S06</td><td style="text-align:left">Pure-Python crypto is not side-channel safe</td><td style="text-align:left">gap</td></tr><tr><td style="text-align:left">S07</td><td style="text-align:left">Messages persist in local SQLite; protect the data directory</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">S08</td><td style="text-align:left">Signed-request auth is opt-in via <code>INBOX_AUTH_KEYS</code></td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">S09</td><td style="text-align:left">SSE stream is exempt from signed-request auth</td><td style="text-align:left">partial</td></tr><tr><td style="text-align:left">S10</td><td style="text-align:left">Gateway requires TLS and app passwords; INBOX per-message UIDs; Sent via <code>\Sent</code>; no per-user isolation</td><td style="text-align:left">partial</td></tr><tr><td style="text-align:left">S11</td><td style="text-align:left">No independent security audit has been completed</td><td style="text-align:left">partial</td></tr><tr><td style="text-align:left">S12</td><td style="text-align:left">Provider webhook signatures are verified before settlement</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">S13</td><td style="text-align:left">Rate limits and frame caps bound local services</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">S14</td><td style="text-align:left">Key transparency provides inclusion proofs, checkpoints and split-view detection</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">S15</td><td style="text-align:left">UCAN capability chains are BIP-340 verified</td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">S16</td><td style="text-align:left">Node secrets can be encrypted at rest with <code>MIMP_STATE_KEY</code></td><td style="text-align:left">mapped</td></tr><tr><td style="text-align:left">S17</td><td style="text-align:left">Wire and protocol limits: NIP-59 interop, NIP-77 hook, no durable backpressure, no external witness</td><td style="text-align:left">partial</td></tr><tr><td style="text-align:left">S18</td><td style="text-align:left">Secrets are read from environment variables; process-environment exposure accepted</td><td style="text-align:left">partial</td></tr><tr><td style="text-align:left">S19</td><td style="text-align:left">Payment mainnet flows are unverified; do not put real funds on it</td><td style="text-align:left">gap</td></tr></tbody>
+</table></div>
+<p>The two gaps are accepted risks rather than missing features: no test can establish side-channel resistance of pure-Python arithmetic (<code>TM-K-05</code>), and no mainnet payment integration test exists (<code>TM-P-05</code>, <code>TM-P-06</code>). Both are listed as out of scope in the audit RFP.</p>
+<h2 id="appendix-d-reproduction-and-evidence">Appendix D. Reproduction and evidence</h2>
+<p>Commands for the claims in this paper (from the repository root):</p>
+<pre><code class="language-powershell">py -m unittest discover -s tests -p &quot;test_*.py&quot; -v
+py -m inbox serve --port 8090 --db inbox.db --no-mailgw
+py -m inbox k9-setup --user laptop@dirgha.mail --self-check
+py -m inbox mcp --api http://127.0.0.1:8090
+py -m inbox nostr-sync --relays wss://relay.primal.net --priv-hex $env:RECV_PRIV --once --db nostr-demo.db</code></pre>
+<p>The fresh measurements of Section 5.2 to 5.4 come from a small standalone script (in-process SMTP probe with n = 10, one short console start, AST and import counts), kept with this paper&#39;s evidence as <code>MEASUREMENTS-2026-12-21.md</code>, <code>measure.py</code> and <code>measurements.json</code>; reference URL checks are logged in <code>REFERENCE-VERIFICATION-2026-12-21.md</code>. Project records cited here include <code>docs/29</code>, <code>docs/31-THREAT-MODEL.md</code>, <code>docs/32-AUDIT-RFP.md</code>, <code>docs/claim-evidence-map.tsv</code>, <code>SECURITY.md</code>, <code>ROADMAP.md</code>, <code>DEMO_RUNBOOK.md</code>, the <code>v0.1.0</code>/<code>v0.1.1</code> changelog entries, and two rehearsal reports dated 2026-12-20 and 2026-12-21 that are not part of the repository.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div>
+        <p class="footer-brand">Machine Mail by Dirgha</p>
+        <div>Preprint v0.1.1, 21 December 2026 · MIT OR Apache-2.0 · Pre-audit research release · Not yet submitted or published. Repository private pending owner approval.</div>
+      </div>
+      <div class="footer-links">
+        <a href="paper.md">paper.md</a>
+        <a href="paper.pdf">paper.pdf</a>
+        <a href="README.md">README</a>
+        <a href="evidence/MACHINE-MAIL-FACTS-2026-12-21.md">Fact sheet</a>
+        <a href="evidence/MEASUREMENTS-2026-12-21.md">Measurements</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (() => {
+      const bar = document.getElementById('read-progress');
+      const updateProgress = () => {
+        const h = document.documentElement;
+        const max = h.scrollHeight - h.clientHeight;
+        const pct = max > 0 ? (h.scrollTop / max) * 100 : 0;
+        bar.style.width = pct.toFixed(1) + '%';
+      };
+      window.addEventListener('scroll', updateProgress, { passive: true });
+      updateProgress();
+
+      const tocLinks = document.querySelectorAll('[data-toc-link]');
+      const headings = [...tocLinks]
+        .map((a) => document.getElementById(a.dataset.tocLink))
+        .filter(Boolean);
+      if ('IntersectionObserver' in window && headings.length) {
+        const obs = new IntersectionObserver(
+          (entries) => {
+            const visible = entries.filter((e) => e.isIntersecting);
+            if (!visible.length) return;
+            const id = visible[0].target.id;
+            tocLinks.forEach((a) => a.classList.toggle('active', a.dataset.tocLink === id));
+          },
+          { rootMargin: '-80px 0px -70% 0px', threshold: 0 },
+        );
+        headings.forEach((el) => obs.observe(el));
+      }
+    })();
+  </script>
+</body>
+</html>

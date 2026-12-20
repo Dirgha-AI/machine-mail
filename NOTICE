@@ -1,0 +1,18 @@
+Machine Mail (postboxd / Dirgha Inbox)
+Copyright 2026 Salik Shah
+
+Licensed under the Apache License, Version 2.0 or the MIT licence, at your
+option (dual licence "MIT OR Apache-2.0"). See LICENSE-MIT and LICENSE-APACHE.
+
+Third-party notices:
+
+- Phosphor Icons (https://phosphoricons.com) - MIT licence. Icon path data is
+  vendored inline in inbox/ui.py for the web console; no external font or CDN
+  is used.
+- DakYak mascot and PWA icons - original artwork owned by this project
+  (assets/dakyak.svg, rendered into inbox/pwa.py).
+
+No third-party code is bundled in the runtime: the core is Python 3.11+
+standard library only (dependencies = []). Optional extras (cryptography,
+PGPy, iroh, pyserial) are installed separately by the user and are never
+shipped with the package.

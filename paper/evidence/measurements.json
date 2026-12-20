@@ -1,0 +1,96 @@
+{
+  "python": "3.12.6",
+  "platform": "win32",
+  "static": {
+    "test_modules": 88,
+    "test_functions": 1150,
+    "test_modules_importing_inbox": 34,
+    "test_functions_in_inbox_importing_modules": 388,
+    "mcp_tools": 24,
+    "mcp_tool_names": [
+      "inbox_list_threads",
+      "inbox_get_thread",
+      "inbox_triage_thread",
+      "inbox_act",
+      "inbox_search",
+      "inbox_stats",
+      "inbox_taxonomy",
+      "inbox_list_avatars",
+      "inbox_assign_avatar",
+      "inbox_run_swarm",
+      "inbox_get_price_policy",
+      "inbox_set_price_policy",
+      "inbox_place_bid",
+      "inbox_close_auction",
+      "inbox_list_bids",
+      "inbox_attach",
+      "inbox_get_attachment",
+      "inbox_bulk_action",
+      "inbox_earnings",
+      "inbox_withdraw",
+      "inbox_set_avatar_budget",
+      "inbox_avatar_spend",
+      "inbox_import_rumor",
+      "inbox_compose"
+    ],
+    "pyproject_version": "0.1.1"
+  },
+  "smtp": {
+    "n": 10,
+    "median_ms": 216.4,
+    "min_ms": 199.5,
+    "max_ms": 232.2,
+    "mean_ms": 215.9,
+    "samples_ms": [
+      211.1,
+      217.2,
+      203.6,
+      202.6,
+      230.3,
+      215.6,
+      199.5,
+      232.2,
+      221.1,
+      226.0
+    ],
+    "node_init_enroll_ms": 212.5,
+    "delivered_to_inbox": 11,
+    "sender": "laptop@dirgha.mail",
+    "receiver": "linux@dirgha.mail"
+  },
+  "_db_after_stop": {
+    "db": 4096,
+    "-wal": 61832,
+    "-shm": 32768
+  },
+  "inbox": {
+    "startup_to_first_healthz_s": 1.274,
+    "get_root_ms": 3.5,
+    "get_root_bytes": 57201,
+    "threads_in_state": 6,
+    "org": "dirgha.mail",
+    "/manifest.webmanifest_bytes": 716,
+    "/manifest.webmanifest_status": 200,
+    "/sw.js_bytes": 2099,
+    "/sw.js_status": 200,
+    "/icon-192.png_bytes": 10934,
+    "/icon-192.png_status": 200,
+    "/icon-512.png_bytes": 32746,
+    "/icon-512.png_status": 200,
+    "/icon-512-maskable.png_bytes": 29860,
+    "/icon-512-maskable.png_status": 200,
+    "working_set_mb": 26.76,
+    "peak_working_set_mb": 26.79,
+    "db_files_while_running": {
+      "db": 4096,
+      "-wal": 61832,
+      "-shm": 32768
+    },
+    "healthz": {
+      "ok": true,
+      "org": "dirgha.mail",
+      "threads": 6,
+      "uptime_s": 0
+    }
+  }
+}
