@@ -433,6 +433,7 @@ class InboxStore:
                 n = len(thread["messages"]) + 1
                 msg = {
                     "id": f"{thread['id']}-r{n}", "from": from_addr or f"laptop@{self.org}",
+                    "to": to_addr,
                     "from_did": "did:key:zQ3shOperator", "trust": VERIFIED_MACHINE, "trust_score": 900,
                     "intent": "mail.reply.v1", "human_markdown": body or "",
                     "typed_intent": {"command": "mail.reply.v1", "args": {"to": to_addr, "in_reply_to": thread["messages"][-1]["id"]}},

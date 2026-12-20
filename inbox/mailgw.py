@@ -24,14 +24,16 @@ from __future__ import annotations
 
 import base64
 import email
+import email.parser
 import email.policy
+import html as html_lib
 import re
 import socketserver
 import ssl
 import threading
 import time
 from dataclasses import dataclass
-from email.utils import formatdate, getaddresses
+from email.utils import formatdate, getaddresses, parseaddr
 from typing import Any, Callable, Protocol
 
 from .store import InboxStore
@@ -198,15 +200,88 @@ def _parse_plain(payload: bytes) -> tuple[str, str] | None:
         return None
 
 
+def _addr_spec(msg: email.message.Message, name: str) -> str:
+    """Decoded addr-spec (``user@host``) from a header such as ``From``/``To``."""
+    value = msg.get(name)
+    if value is None:
+        return ""
+    _display, addr = parseaddr(str(value))
+    return (addr or "").strip()
+
+
+def _strip_html(text: str) -> str:
+    """Minimal tag strip for HTML-only bodies (stdlib ``html`` unescape)."""
+    text = re.sub(r"(?is)<(script|style)\b[^>]*>.*?</\1>", " ", text)
+    text = re.sub(r"(?s)<[^>]+>", " ", text)
+    text = html_lib.unescape(text)
+    return re.sub(r"[ \t]+", " ", text).strip()
+
+
+def _extract_body(parsed: email.message.Message) -> str:
+    """Decoded text body: charset + quoted-printable/base64 handled by stdlib."""
+    try:
+        part = parsed.get_body(preferencelist=("plain", "html"))
+    except Exception:  # noqa: BLE001 - malformed MIME falls back to raw payload
+        part = None
+    if part is not None:
+        try:
+            content = part.get_content()
+        except Exception:  # noqa: BLE001 - unknown charset / bad CTE
+            payload = part.get_payload(decode=True) or b""
+            charset = part.get_content_charset() or "utf-8"
+            try:
+                content = payload.decode(charset, errors="replace")
+            except LookupError:
+                content = payload.decode("utf-8", errors="replace")
+        if isinstance(content, bytes):
+            charset = part.get_content_charset() or "utf-8"
+            try:
+                content = content.decode(charset, errors="replace")
+            except LookupError:
+                content = content.decode("utf-8", errors="replace")
+        if (part.get_content_subtype() or "").lower() == "html":
+            content = _strip_html(content)
+        return content or ""
+    payload = parsed.get_payload(decode=True) if hasattr(parsed, "get_payload") else None
+    if isinstance(payload, bytes):
+        charset = parsed.get_content_charset() or "utf-8"
+        try:
+            return payload.decode(charset, errors="replace")
+        except LookupError:
+            return payload.decode("utf-8", errors="replace")
+    raw = parsed.get_payload() if hasattr(parsed, "get_payload") else ""
+    return raw if isinstance(raw, str) else ""
+
+
 def _message_parts(raw: bytes) -> tuple[str, str, str, str]:
-    """Parse a RFC 5322 message into (from, to, subject, plain text)."""
-    parsed = email.message_from_bytes(raw, policy=email.policy.default)
-    sender = str(parsed.get("From", "")) or "laptop@dirgha.mail"
-    to_addr = str(parsed.get("To", "")) or "laptop@dirgha.mail"
-    subject = str(parsed.get("Subject", "(no subject)"))
-    body = parsed.get_body(preferencelist=("plain",)) if hasattr(parsed, "get_body") else None
-    text = body.get_content() if body is not None else str(parsed.get_payload())
-    return sender, to_addr, subject, text or ""
+    """Parse an RFC 5322 message into (from addr-spec, to addr-spec, subject, text).
+
+    Only the message itself is parsed here (never SMTP envelope lines). Missing
+    From/To headers yield empty strings; callers apply their own fallbacks.
+    """
+    parsed = email.parser.BytesParser(policy=email.policy.default).parsebytes(raw)
+    sender = _addr_spec(parsed, "From")
+    to_addr = _addr_spec(parsed, "To")
+    subject_header = parsed.get("Subject")
+    subject = _unfold(str(subject_header)) if subject_header is not None else ""
+    if not subject:
+        subject = "(no subject)"
+    return sender, to_addr, subject, _extract_body(parsed)
+
+
+def _smtp_path(argument: str) -> str:
+    """Extract the bare address from an SMTP MAIL FROM / RCPT TO argument.
+
+    Strips ESMTP parameters (``BODY=8BITMIME``, ``SMTPUTF8``, ``SIZE=...``)
+    and angle brackets: ``<a@b> BODY=8BITMIME`` -> ``a@b``.
+    """
+    text = (argument or "").strip()
+    if text.startswith("<"):
+        end = text.find(">")
+        if end != -1:
+            return text[1:end].strip()
+    token = text.split(None, 1)[0] if text else ""
+    return token.strip("<>")
 
 
 # ---------------------------------------------------------------------------
@@ -230,25 +305,31 @@ def _canonical_mailbox(name: str | None) -> str | None:
 
 
 def _imap_list(store: InboxStore, mailbox: str = "INBOX") -> list[dict[str, Any]]:
-    """Messages exposed for a mailbox: the latest message of each
-    non-deleted thread. INBOX shows every thread that is not a sent copy;
-    the Sent mailbox (RFC 6154 ``\\Sent``) shows threads in folder "sent"."""
+    """Every message exposed for a mailbox, one IMAP entry per message.
+
+    INBOX shows every message of non-deleted threads that are not sent copies;
+    the Sent mailbox (RFC 6154 ``\\Sent``) shows messages of threads in folder
+    "sent". Entries are flattened in deterministic chronological order
+    (message timestamp, then stable tie-breakers), so a reply appended to an
+    existing thread lands at the end with a new UID instead of being hidden
+    behind the thread's old UID."""
     canonical = _canonical_mailbox(mailbox)
-    out: list[dict[str, Any]] = []
     if canonical is None:
-        return out
-    for t in store.threads:
+        return []
+    rows: list[tuple[tuple[int, int, int], dict[str, Any]]] = []
+    for ti, t in enumerate(store.threads):
         if t.get("deleted"):
             continue
         is_sent = str(t.get("folder") or "inbox").lower() == "sent"
         if (canonical == "Sent") != is_sent:
             continue
-        msgs = t.get("messages") or []
-        if not msgs:
-            continue
-        m = msgs[-1]
-        out.append({"thread": t, "msg": m, "starred": bool(t.get("starred"))})
-    return out
+        for mi, m in enumerate(t.get("messages") or []):
+            entry = {"thread": t, "msg": m, "starred": bool(t.get("starred"))}
+            # New threads are inserted at index 0; -ti puts older equal-time
+            # threads first, and mi keeps in-thread message order.
+            rows.append(((_entry_timestamp(entry), -ti, mi), entry))
+    rows.sort(key=lambda item: item[0])
+    return [entry for _key, entry in rows]
 
 
 def _entry_timestamp(entry: dict[str, Any]) -> int:
@@ -272,9 +353,11 @@ def _imap_internaldate(entry: dict[str, Any]) -> str:
 
 def _rfc822(entry: dict[str, Any]) -> bytes:
     t, m = entry["thread"], entry["msg"]
+    from_addr = m.get("from") or t.get("from") or "unknown@dirgha.mail"
+    to_addr = m.get("to") or t.get("to") or "laptop@dirgha.mail"
     headers = [
-        f"From: {m.get('from', 'unknown@dirgha.mail')}",
-        f"To: {m.get('to') or 'laptop@dirgha.mail'}",
+        f"From: {from_addr}",
+        f"To: {to_addr}",
         f"Subject: {t.get('subject', '')}",
         f"Date: {formatdate(_entry_timestamp(entry), usegmt=True)}",
         f"Message-ID: <{m.get('id', 'msg')}@dirgha.mail>",
@@ -869,6 +952,8 @@ class _IMAPHandler(_MailHandler):
         folder = "sent" if mailbox == "Sent" else "inbox"
         try:
             sender, to_addr, subject, text = _message_parts(data)
+            sender = sender or f"laptop@{store.org}"
+            to_addr = to_addr or f"laptop@{store.org}"
             code, payload = store.compose(sender, to_addr, subject, text, folder=folder)
             if code != 200:
                 self._no(tag, f"APPEND failed: {payload.get('error', 'rejected')}")
@@ -996,12 +1081,12 @@ class _SMTPHandler(_MailHandler):
                         self.wfile.write(b"530 5.7.0 Authentication required\r\n")
                         self.wfile.flush()
                         continue
-                    mail_from = line.split(":", 1)[1].strip().strip("<>")
+                    mail_from = _smtp_path(line.split(":", 1)[1])
                     rcpt_to = []
                     self.wfile.write(b"250 OK\r\n")
                     self.wfile.flush()
                 elif upper.startswith("RCPT TO:"):
-                    rcpt_to.append(line.split(":", 1)[1].strip().strip("<>"))
+                    rcpt_to.append(_smtp_path(line.split(":", 1)[1]))
                     self.wfile.write(b"250 OK\r\n")
                     self.wfile.flush()
                 elif upper == "DATA":
@@ -1151,10 +1236,13 @@ class _SMTPHandler(_MailHandler):
         raw_msg = b"".join(data_lines)
         try:
             sender, to_addr, subject, text = _message_parts(raw_msg)
-            if rcpt_to:
-                to_addr = rcpt_to[0]
-            if mail_from:
-                sender = mail_from
+            # Header values win; the SMTP envelope is only a fallback when
+            # the RFC 5322 message omits From/To. Envelope lines are never
+            # parsed as message headers.
+            if not sender:
+                sender = mail_from or f"laptop@{store.org}"
+            if not to_addr:
+                to_addr = (rcpt_to[0] if rcpt_to else "") or f"laptop@{store.org}"
             store.compose(sender, to_addr, subject, text)
             self.wfile.write(b"250 2.0.0 OK queued in Inbox\r\n")
         except Exception as exc:  # noqa: BLE001 - malformed message is a client error

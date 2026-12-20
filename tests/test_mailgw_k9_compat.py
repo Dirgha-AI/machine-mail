@@ -353,6 +353,7 @@ class TestK9Fetch(_GatewayCase):
     def test_non_ascii_subject_round_trips(self) -> None:
         subject = "Caf\u00e9 \u2014 r\u00e9sum\u00e9 \u2705"
         body = "na\u00efve fa\u00e7ade"
+        newest = max(int(t.get("created_at") or 0) for t in self.store.threads)
         self.store.threads.append(
             {
                 "id": "th-uni",
@@ -360,13 +361,13 @@ class TestK9Fetch(_GatewayCase):
                 "from": "caf\u00e9@dirgha.mail",
                 "trust": "VERIFIED_MACHINE",
                 "trust_score": 900,
-                "created_at": 1766300000,
+                "created_at": newest + 1,
                 "messages": [
                     {
                         "id": "m-uni",
                         "from": "caf\u00e9@dirgha.mail",
                         "human_markdown": body,
-                        "created_at": 1766300000,
+                        "created_at": newest + 1,
                     }
                 ],
             }

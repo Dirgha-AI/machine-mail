@@ -275,7 +275,7 @@ class TestSMTPAuth(_TLSCase):
             client.login("laptop@dirgha.mail", self.secret)
             msg = email.message.EmailMessage()
             msg["From"] = "ops@dirgha.mail"
-            msg["To"] = "laptop@dirgha.mail"
+            msg["To"] = "someone@example.org"
             msg["Subject"] = "SMTP over TLS"
             msg.set_content("hello")
             client.send_message(msg)
