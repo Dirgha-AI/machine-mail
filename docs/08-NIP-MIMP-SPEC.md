@@ -37,8 +37,22 @@ Legacy SMTP/IMAP requires ICANN domain names, DNS MX records, static IP reputati
 | `22242` | `NIP42_AUTH` | Ephemeral (auth frame) | Relay connection (`AUTH`) | Client-to-relay authentication event; never stored. |
 
 Standard relay kind ranges also apply: `0`, `3`, and `10000-19999` are replaceable; `20000-29999` are ephemeral and not stored; `30000-39999` are addressable by `d` tag. `kind: 1059` gift wraps and other regular kinds are stored by id. NIP-40 `["expiration", "<unix>"]` tags are enforced on ingest and query; see `docs/31-NOSTR-RELAY.md`.
+| `14` | `NIP17_CHAT_RUMOR` | Unsigned Rumor | Wrapped in `NIP-59` (`13`->`1059`) | Standard NIP-17 private direct-message chat (plain-text `content`; `p`, `e`, `subject` tags). |
+| `15` | `NIP17_FILE_RUMOR` | Unsigned Rumor | Wrapped in `NIP-59` (`13`->`1059`) | Standard NIP-17 encrypted file message (`file-type`, `encryption-algorithm`, `decryption-key`, `decryption-nonce`, `x`, `ox`, `size` tags). |
+| `13` | `NIP59_SEAL` | Signed Event | Wrapped in `NIP-59` (`1059`) | Sender-signed seal; `tags` MUST be empty; `content` is a bare NIP-44 v2 ciphertext string. |
+| `1059` | `NIP59_GIFT_WRAP` | Signed Event | Public Relay | Ephemeral-key gift wrap; `content` is a bare NIP-44 v2 ciphertext string. |
+| `21059` | `NIP59_EPHEMERAL_GIFT_WRAP` | Ephemeral Event | Public Relay (not stored) | Ephemeral gift wrap variant accepted by the wire helpers. |
+| `10050` | `NIP17_DM_RELAYS` | Replaceable | Public Relay | NIP-17 preferred DM relay list. |
 
-> **Important Security Rule:** Events of `kind: 1401`, `1402`, and `1403` **MUST NEVER** be published to public relays as plaintext top-level events. Like `NIP-17` (`kind: 14`), they are unsigned *rumors* (with `id` computed as the canonical `NIP-01` SHA-256 hash) that are encrypted inside a `NIP-59` Seal (`kind: 13`) + Gift Wrap (`kind: 1059`), or inside a group epoch message ciphertext (RFC 9420 MLS `PrivateMessage` is roadmap).
+> **Important Security Rule:** Events of `kind: 1401`, `1402`, and `1403` **MUST NEVER** be published to public relays as plaintext top-level events. Like `NIP-17` (`kind: 14`/`15`), they are unsigned *rumors* (with `id` computed as the canonical `NIP-01` SHA-256 hash) that are encrypted inside a `NIP-59` Seal (`kind: 13`) + Gift Wrap (`kind: 1059`), or inside a group epoch message ciphertext (RFC 9420 MLS `PrivateMessage` is roadmap). The local relay rejects bare `kind: 13`, `14`, `15`, `1401`, `1402`, and `1403` events with a `blocked:` reason.
+
+### NIP-59 Wire Format (Normative)
+
+Following NIP-59, the `content` field of both the `kind: 13` Seal and the `kind: 1059` Gift Wrap MUST be the **bare NIP-44 v2 ciphertext string** (base64), i.e. `nip44_encrypt(conversation_key, JSON(event))`. It MUST NOT be a JSON envelope such as `{"v":"2","payload":"..."}`. Readers MAY detect and decrypt the legacy Machine Mail JSON-envelope form for backward compatibility, but all new wraps emit the bare string. Seal `tags` MUST be empty, the Seal `pubkey` MUST equal the rumor `pubkey` (NIP-17 impersonation rule), and all layers MUST have canonical NIP-01 ids and valid BIP-340 signatures. `created_at` on Seal and Gift Wrap is randomized into the past (up to two days) so outer timestamps do not leak the rumor time.
+
+### NIP-17 Private Direct Messages
+
+`postboxd/nip17.py` implements NIP-17 kind `14` (chat) and kind `15` (file) rumors inside the same NIP-59 flow. Each rumor is wrapped separately for every recipient, plus an optional sender copy. Room membership is the `pubkey` + `p` tag set; replies use the `e` tag (parent rumor id) and an optional `subject` tag. Outer wrap tags contain only the recipient `p` tag (no participant, subject, or rumor-kind leak). The Inbox bridge imports kind `14`/`15` rumors as `nip17.chat.v1` / `nip17.file.v1` messages and appends `e`-tagged replies to the parent thread.
 
 ---
 

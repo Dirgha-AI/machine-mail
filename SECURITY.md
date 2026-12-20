@@ -26,6 +26,9 @@ within 7 days.
 3. **Loopback trust.** SMTP/IMAP/JMAP/webmail daemons bind `127.0.0.1` by
    default and assume the local machine is trusted. Binding non-loopback
    (`postbox serve --host 0.0.0.0`) exposes an unauthenticated local API.
+   The Inbox IMAP/SMTP gateway is the exception: it requires TLS before
+   accepting credentials and authenticates with scoped app passwords, unless
+   `--allow-cleartext-mailgw` is passed explicitly (loopback dev only).
 4. **TLS opt-out.** The LND REST adapter verifies TLS by default.
    `POSTBOX_ALLOW_INSECURE_TLS=1` disables verification for local dev only.
 5. **Enclave coverage.** Windows CNG (via `bcrypt.dll`) is the only live

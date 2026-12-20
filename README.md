@@ -60,8 +60,9 @@ light/dark theme), **SQLite persistence** (`--db inbox.db`), a **22-tool MCP
 server** (`python -m inbox mcp`) for agents, **Avatar teammates + bounded swarm
 triage**, a **Paid Inbox** (Earn.com-style priority access with auctions and
 ledger/Cashu/Abundance/Stripe/Razorpay/Lemon Squeezy/Paddle/x402 rails) and an
-**IMAP4rev1 + SMTP gateway** (ports 1143/1025) so K-9 Mail / Thunderbird can
-connect over the LAN.
+**IMAP4rev1 + SMTP gateway** (ports 1143/1025, STARTTLS + per-device app
+passwords) so K-9 Mail / Thunderbird can connect over the LAN, and an
+installable PWA for the console.
 Guides: [`docs/24-INBOX.md`](docs/24-INBOX.md) ·
 [`docs/25-INBOX-AGENTS-AVATARS.md`](docs/25-INBOX-AGENTS-AVATARS.md) ·
 [`docs/26-PAID-INBOX.md`](docs/26-PAID-INBOX.md) ·

@@ -1,21 +1,23 @@
 """
-Abundance Protocol (`Dirgha-AI/abundance-protocol`) Lightning HODL Escrow & Compute Bridge
-==========================================================================================
-Integrates `@dirgha/abundance-protocol` (`https://github.com/Dirgha-AI/abundance-protocol`)
-directly into `postboxd` / MIMP so machines, servers, and AI agents can rent compute and
-settle tasks peer-to-peer over Bitcoin Lightning HODL Invoices without any altcoin middleman:
+Abundance Protocol (`Dirgha-AI/abundance-protocol`) Escrow & Compute Bridge
+==========================================================================
+Integrates the Abundance daemon (`https://github.com/Dirgha-AI/abundance`) into
+`postboxd` / MIMP. Two distinct rails live here and are labelled separately:
 
-1. HODL Invoice Escrow (`create_hodl_job`):
-   - Locks `amount_sats` in a Lightning HODL Invoice keyed by `payment_hash = SHA256(preimage)`.
-   - Dispatches a hardware-signed `kind: 1401` MIMP email (`intent="abundance.compute.job.v1"`)
-     to `#work-queue@<org>.mimp` (Anycast worker queue) or a direct worker node.
-2. Commit-Reveal Verification & Hardware `kind: 1402` Receipt (`settle_hodl_job`):
-   - The claiming worker node executes the compute/agent job, computes `output_hash`, and signs
-     a `kind: 1402` Execution Receipt with both its Hardware Enclave (`NIST P-256` ECDSA) and
-     its Nostr key (`BIP-340` `secp256k1` Schnorr).
-   - Verifies commit-reveal consensus (`SHA256(task_id : worker : output_hash)`) + hardware
-     signatures, reveals the HODL `preimage` (`SHA256(preimage) == payment_hash`), and settles
-     the canonical Abundance Protocol **70% Worker / 20% Protocol / 10% Treasury** split in sats.
+1. **tUSD8 escrow (daemon HTTP API)**: `POST /api/bank/escrows` locks a
+   policy-gated 70/20/10 tUSD8 compute escrow. This is *not* a Lightning HODL
+   invoice. The daemon client sends auth/CSRF headers and persists the escrow
+   id; see `postboxd.abundance_backend.AbundanceBackend`.
+2. **Lightning HODL invoices (optional, direct LND REST)**: when
+   `LND_REST_URL` is configured, `LNDRestHodlAdapter` creates a real HODL
+   invoice via `/v2/invoices/hodl`. No synthetic `lnbc…` invoice is fabricated
+   when no LND backend is configured.
+
+`AbundanceEscrowEngine` (`create_hodl_job` / `settle_hodl_job`) keeps its
+legacy method names for API compatibility: it dispatches a hardware-signed
+`kind: 1401` MIMP compute job, verifies the worker's `kind: 1402` commit-reveal
+receipt (P-256 + BIP-340), and settles the 70% Worker / 20% Protocol / 10%
+Treasury split.
 """
 
 from __future__ import annotations
@@ -27,11 +29,21 @@ import os
 import secrets
 import ssl
 import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
 
+from .abundance_backend import (
+    ABUNDANCE_ESCROW_ACTIONS,
+    DEFAULT_WORKER_ADDRESS as ABUNDANCE_DEFAULT_WORKER_ADDRESS,
+    AbundanceBackend,
+    AbundanceConnectionError,
+    AbundanceError,
+    AbundanceEscrowRejected,
+    AbundanceHttpError,
+    AbundanceIdempotencyConflict,
+    AbundanceTimeoutError,
+    AbundanceUnavailableError,
+)
 from .crypto_hal import curve_sign, curve_verify, sha256_hex
 from .teams import ServerlessOrgMesh
 
@@ -80,39 +92,39 @@ class LNDRestHodlAdapter:
         return self._post_json("/v2/invoices/settle", {"preimage": preimage_b64})
 
 
-class BuckyDaemonHttpClient:
+class BuckyDaemonHttpClient(AbundanceBackend):
     """
-    Live HTTP client for the `Dirgha-AI/abundance` daemon (`https://github.com/Dirgha-AI/abundance`,
-    Apache-2.0, started with `abundance serve`; HTTP API on `:3000` or `$PORT`):
-      - `POST /api/tasks`      : Dispatch a HODL-escrowed compute/agent task to the mesh
+    Live HTTP client for the `Dirgha-AI/abundance` daemon (`abundance serve`,
+    HTTP API on `:3000` or `$PORT`):
+      - `POST /api/tasks`      : Dispatch a compute/agent task to the mesh
       - `GET  /api/nodes`      : Discover staked GPU/CPU peers and capabilities
       - `POST /api/governance` : Submit or vote on governance proposals
       - `GET  /api/health`     : Verify daemon liveness
-      - `/api/bank/*`          : Budgeted wallets, spending caps, escrows, x402 settlement
-    Configured via `ABUNDANCE_URL` (legacy: `BUCKY_DAEMON_URL`), default `http://127.0.0.1:3000`.
-    Prefer routing HODL escrow through the Abundance daemon: it enforces per-transaction and
-    daily caps plus dual-signature approval that a direct LND REST call bypasses.
+      - `/api/bank/*`          : Budgeted wallets, caps, tUSD8 escrows, x402
+
+    Configured via `ABUNDANCE_URL` (legacy: `BUCKY_DAEMON_URL`), default
+    `http://127.0.0.1:3000`. Auth comes from constructor args or
+    `ABUNDANCE_API_KEY` / `ABUNDANCE_BEARER_TOKEN` / `ABUNDANCE_CSRF_TOKEN`.
     """
 
-    def __init__(self, daemon_url: str | None = None, timeout: float = 4.0) -> None:
-        resolved = daemon_url or os.environ.get("ABUNDANCE_URL") or os.environ.get("BUCKY_DAEMON_URL") or "http://127.0.0.1:3000"
-        self.daemon_url = resolved.rstrip("/")
-        self.timeout = timeout
-
-    def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-        data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        req = urllib.request.Request(
-            f"{self.daemon_url}{path}",
-            data=data,
-            headers={"Content-Type": "application/json"},
-            method=method,
+    def __init__(
+        self,
+        daemon_url: str | None = None,
+        timeout: float = 4.0,
+        *,
+        api_key: str | None = None,
+        bearer_token: str | None = None,
+        csrf_token: str | None = None,
+        verify_tls: bool = True,
+    ) -> None:
+        super().__init__(
+            daemon_url=daemon_url,
+            timeout=timeout,
+            api_key=api_key,
+            bearer_token=bearer_token,
+            csrf_token=csrf_token,
+            verify_tls=verify_tls,
         )
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-            raw = resp.read().decode("utf-8")
-            return json.loads(raw) if raw.strip() else {}
-
-    def health(self) -> dict[str, Any]:
-        return self._request("GET", "/api/health")
 
     def list_nodes(self) -> dict[str, Any]:
         return self._request("GET", "/api/nodes")
@@ -124,102 +136,53 @@ class BuckyDaemonHttpClient:
         return self._request("POST", "/api/governance", proposal_payload)
 
 
-class AbundanceHttpError(RuntimeError):
-    """Non-2xx response from the Abundance daemon; the HTTP error body is surfaced verbatim."""
-
-    def __init__(self, method: str, path: str, status: int, body: str = "", url: str = "") -> None:
-        self.method = method
-        self.path = path
-        self.status = status
-        self.body = body
-        self.url = url
-        detail = f"Abundance daemon {method} {path} failed: HTTP {status}"
-        if body.strip():
-            detail += f": {body.strip()}"
-        super().__init__(detail)
-
-
-class AbundanceConnectionError(RuntimeError):
-    """Transport-level failure talking to the Abundance daemon."""
-
-
-class AbundanceEscrowRejected(RuntimeError):
-    """The daemon answered 2xx but declined to create the escrow (`created: false`)."""
-
-    def __init__(self, reason: str, response: dict[str, Any] | None = None) -> None:
-        self.reason = reason
-        self.response = response or {}
-        super().__init__(f"Abundance escrow rejected: {reason}")
-
-
-# Worker address default mirrors `src/routes/bank.ts` (`workerAddress || '0x4B20...'`).
-ABUNDANCE_DEFAULT_WORKER_ADDRESS = "0x4B20993Bc481177ec7E8f571ceCaE8A9e22C02db"
-# Actions accepted by `BankEngine.advanceEscrow` (`src/bank/engine.ts:1664`).
-ABUNDANCE_ESCROW_ACTIONS = ("execute", "verify", "settle", "dispute", "refund")
-
-
 class AbundanceHodlClient(BuckyDaemonHttpClient):
     """
-    HTTP client for the real Abundance daemon (`abundance serve`, default `http://127.0.0.1:3000`)
-    HODL-escrow lifecycle. Every endpoint below was read from the Abundance TypeScript sources:
+    HTTP client for the Abundance daemon's **tUSD8 70/20/10 escrow** API
+    (`abundance serve`, default `http://127.0.0.1:3000`).
 
-      - `GET  /api/health`                   -> `src/daemon/app.ts:159`
-      - `POST /api/bank/escrows`             -> `src/routes/bank.ts:1200` (engine `src/bank/engine.ts:1444`)
-      - `GET  /api/bank/state`               -> `src/routes/bank.ts:542`  (snapshot `src/bank/engine.ts:546`)
-      - `POST /api/bank/escrows/:id/advance` -> `src/routes/bank.ts:1227` (engine `src/bank/engine.ts:1664`)
+    The legacy class name is kept for API compatibility; this is not a
+    Lightning HODL invoice client. The Lightning HODL module in Abundance is a
+    library with no daemon HTTP route. Endpoints:
 
-    Escrow status values come from `EscrowStatus` in `src/bank/types.ts:92`
-    (`locked | executing | verifying | settled | disputed | refunded`).
+      - `GET  /api/health`                   liveness probe
+      - `GET  /api/bank/state`               authenticated treasury snapshot
+      - `POST /api/bank/escrows`             create tUSD8 escrow (policy-gated)
+      - `POST /api/bank/escrows/:id/advance` `execute | verify | settle | dispute | refund`
 
-    Note: the Lightning HODL module (`src/payments/hodl/*`) is a library with no HTTP route;
-    the daemon's HTTP escrow surface is the tUSD8 70/20/10 compute escrow above. A Lightning
-    preimage is still verified locally here (SHA256(preimage) == payment_hash) before the
-    settlement advance is sent, but the daemon itself settles by escrow id rather than preimage.
+    Auth headers are sent when configured (`api_key` -> `x-api-key`,
+    `bearer_token` -> `Authorization: Bearer`, `csrf_token` -> `X-CSRF-Token`
+    plus the `XSRF-TOKEN` double-submit cookie on state-changing requests), or
+    resolved from `ABUNDANCE_API_KEY` / `ABUNDANCE_BEARER_TOKEN` /
+    `ABUNDANCE_CSRF_TOKEN`.
+
+    Escrow status values come from `EscrowStatus` (`locked | executing |
+    verifying | settled | disputed | refunded`). A Lightning preimage, if
+    supplied, is verified locally (`SHA256(preimage) == payment_hash`) before
+    the settlement advance is sent, but the daemon settles by escrow id and
+    never sees the preimage.
     """
 
-    def __init__(self, daemon_url: str | None = None, timeout: float = 4.0, verify_tls: bool = True) -> None:
-        super().__init__(daemon_url=daemon_url, timeout=timeout)
-        # TLS verification is ON by default; same explicit local-dev opt-out as the LND adapter.
-        if os.environ.get("POSTBOX_ALLOW_INSECURE_TLS") == "1":
-            verify_tls = False
-        self.verify_tls = verify_tls
-
-    def _ssl_context(self) -> ssl.SSLContext | None:
-        if not self.daemon_url.startswith("https://"):
-            return None
-        return ssl.create_default_context() if self.verify_tls else ssl._create_unverified_context()
-
-    def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-        data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        url = f"{self.daemon_url}{path}"
-        req = urllib.request.Request(
-            url,
-            data=data,
-            headers={"Content-Type": "application/json"},
-            method=method,
+    def __init__(
+        self,
+        daemon_url: str | None = None,
+        timeout: float = 4.0,
+        verify_tls: bool = True,
+        *,
+        api_key: str | None = None,
+        bearer_token: str | None = None,
+        csrf_token: str | None = None,
+    ) -> None:
+        super().__init__(
+            daemon_url=daemon_url,
+            timeout=timeout,
+            api_key=api_key,
+            bearer_token=bearer_token,
+            csrf_token=csrf_token,
+            verify_tls=verify_tls,
         )
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout, context=self._ssl_context()) as resp:
-                raw = resp.read().decode("utf-8")
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", "replace")
-            raise AbundanceHttpError(method, path, exc.code, body, url=url) from exc
-        except urllib.error.URLError as exc:
-            raise AbundanceConnectionError(f"Abundance daemon {method} {url} failed: {exc.reason}") from exc
-        if not raw.strip():
-            return {}
-        try:
-            return json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(
-                f"Abundance daemon {method} {path} returned a non-JSON body: {raw[:200]!r}"
-            ) from exc
 
-    def health(self) -> dict[str, Any]:
-        """`GET /api/health` (`src/daemon/app.ts:159`)."""
-        return self._request("GET", "/api/health")
-
-    def create_hodl_escrow(
+    def create_tusd8_escrow(
         self,
         description: str,
         amount_tusd8: float,
@@ -230,42 +193,34 @@ class AbundanceHodlClient(BuckyDaemonHttpClient):
         settlement_mode: str | None = None,
         on_chain_tx_hash: str | None = None,
         session_key_id: str | None = None,
+        *,
+        idempotency_key: str | None = None,
+        mandate: dict[str, Any] | None = None,
+        mandate_signature: str | None = None,
     ) -> dict[str, Any]:
-        """
-        `POST /api/bank/escrows` (`src/routes/bank.ts:1200`): locks funds in the 70/20/10 escrow.
-        Returns the daemon document `{created, escrow, transaction}` (201 on success, 403 when
-        policy or RBAC rejects it - the 403 body is raised as `AbundanceHttpError`).
-        """
-        payload: dict[str, Any] = {
-            "entityId": entity_id,
-            "payerAgentId": payer_agent_id,
-            "workerName": worker_name,
-            "workerAddress": worker_address,
-            "description": description,
-            "amountTusd8": float(amount_tusd8),
-        }
-        if settlement_mode:
-            payload["settlementMode"] = settlement_mode
-        if on_chain_tx_hash:
-            payload["txHash"] = on_chain_tx_hash
-        if session_key_id:
-            payload["sessionKeyId"] = session_key_id
-        body = self._request("POST", "/api/bank/escrows", payload)
-        if body.get("created") is False:
-            raise AbundanceEscrowRejected(str(body.get("reason", "escrow rejected")), body)
-        return body
+        """`POST /api/bank/escrows`: lock funds in the tUSD8 70/20/10 escrow."""
+        return super().create_tusd8_escrow(
+            description=description,
+            amount_tusd8=amount_tusd8,
+            entity_id=entity_id,
+            payer_agent_id=payer_agent_id,
+            worker_name=worker_name,
+            worker_address=worker_address,
+            settlement_mode=settlement_mode,
+            on_chain_tx_hash=on_chain_tx_hash,
+            session_key_id=session_key_id,
+            idempotency_key=idempotency_key,
+            mandate=mandate,
+            mandate_signature=mandate_signature,
+        )
 
-    def get_hodl_escrow(self, escrow_id: str) -> dict[str, Any]:
-        """Find one escrow in `GET /api/bank/state` (`src/routes/bank.ts:542`)."""
-        snapshot = self._request("GET", "/api/bank/state")
-        for escrow in snapshot.get("escrows") or []:
-            if escrow.get("id") == escrow_id:
-                return escrow
-        raise KeyError(f"Escrow {escrow_id} not found in /api/bank/state")
+    def get_tusd8_escrow(self, escrow_id: str) -> dict[str, Any]:
+        """Find one tUSD8 escrow in `GET /api/bank/state`."""
+        return self.get_escrow(escrow_id)
 
     @staticmethod
     def normalize_escrow_status(status: str) -> str:
-        """Map `EscrowStatus` (`src/bank/types.ts:92`) onto the HODL lifecycle phases."""
+        """Map `EscrowStatus` onto escrow lifecycle phases (not Lightning HODL)."""
         if status in ("locked", "executing", "verifying"):
             return "HELD"
         if status == "settled":
@@ -276,8 +231,8 @@ class AbundanceHodlClient(BuckyDaemonHttpClient):
             return "DISPUTED"
         return "UNKNOWN"
 
-    def get_hodl_status(self, escrow_id: str) -> dict[str, Any]:
-        escrow = self.get_hodl_escrow(escrow_id)
+    def get_tusd8_status(self, escrow_id: str) -> dict[str, Any]:
+        escrow = self.get_tusd8_escrow(escrow_id)
         raw_status = str(escrow.get("status", "unknown"))
         return {
             "escrow_id": escrow_id,
@@ -286,53 +241,78 @@ class AbundanceHodlClient(BuckyDaemonHttpClient):
             "escrow": escrow,
         }
 
-    def advance_hodl_escrow(
+    def advance_tusd8_escrow(
         self,
         escrow_id: str,
         action: str,
         on_chain_tx_hash: str | None = None,
+        *,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """
-        `POST /api/bank/escrows/:id/advance` (`src/routes/bank.ts:1227`) with one of
-        `execute | verify | settle | dispute | refund`. Returns the updated escrow.
-        """
-        if action not in ABUNDANCE_ESCROW_ACTIONS:
-            raise ValueError(
-                f"Unknown escrow action {action!r}; expected one of {ABUNDANCE_ESCROW_ACTIONS}"
-            )
-        payload: dict[str, Any] = {"action": action}
-        if on_chain_tx_hash:
-            payload["txHash"] = on_chain_tx_hash
-        body = self._request("POST", f"/api/bank/escrows/{escrow_id}/advance", payload)
-        return body.get("escrow", body)
+        """`POST /api/bank/escrows/:id/advance` with a validated action."""
+        return AbundanceBackend.advance_tusd8_escrow(
+            self, escrow_id, action, on_chain_tx_hash, idempotency_key=idempotency_key
+        )
 
     @staticmethod
     def payment_hash_for_preimage(preimage_hex: str) -> str:
         return hashlib.sha256(bytes.fromhex(preimage_hex)).hexdigest()
 
-    def settle_hodl_escrow(
+    def settle_tusd8_escrow(
         self,
         escrow_id: str,
         preimage: str | None = None,
         payment_hash: str | None = None,
         on_chain_tx_hash: str | None = None,
+        *,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """
-        Verify the HODL preimage locally (`SHA256(preimage) == payment_hash`) and then settle
-        via the `advance` route with `action=settle`. The escrow must be in `verifying` state
-        (`src/bank/engine.ts:1719`); the daemon's 400 message is surfaced otherwise.
+        """Settle a tUSD8 escrow by escrow id (`action=settle`).
+
+        If a preimage/payment_hash pair is supplied it is checked locally for
+        Lightning HODL compatibility; the daemon settles by escrow id only.
+        The escrow must be in `verifying` state; the daemon's 400 message is
+        surfaced otherwise.
         """
         if preimage is not None:
             if payment_hash is None:
                 raise ValueError("payment_hash is required to verify a HODL preimage")
             if self.payment_hash_for_preimage(preimage) != payment_hash:
                 raise ValueError("HODL preimage hash mismatch")
-        return self.advance_hodl_escrow(escrow_id, "settle", on_chain_tx_hash)
+        return self.advance_tusd8_escrow(
+            escrow_id, "settle", on_chain_tx_hash, idempotency_key=idempotency_key
+        )
 
-    def cancel_hodl_escrow(self, escrow_id: str, on_chain_tx_hash: str | None = None) -> dict[str, Any]:
-        """Cancel/refund the escrow (`action=refund`; allowed from `locked` or `disputed`)."""
-        return self.advance_hodl_escrow(escrow_id, "refund", on_chain_tx_hash)
+    def cancel_tusd8_escrow(
+        self, escrow_id: str, on_chain_tx_hash: str | None = None
+    ) -> dict[str, Any]:
+        """Cancel/refund a tUSD8 escrow (`action=refund`; allowed from `locked` or `disputed`)."""
+        return self.advance_tusd8_escrow(escrow_id, "refund", on_chain_tx_hash)
 
+    # ---- legacy aliases (API compatibility; these are tUSD8 escrows) -----
+    def create_hodl_escrow(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        """Deprecated alias for `create_tusd8_escrow`."""
+        return self.create_tusd8_escrow(*args, **kwargs)
+
+    def get_hodl_escrow(self, escrow_id: str) -> dict[str, Any]:
+        """Deprecated alias for `get_tusd8_escrow`."""
+        return self.get_tusd8_escrow(escrow_id)
+
+    def get_hodl_status(self, escrow_id: str) -> dict[str, Any]:
+        """Deprecated alias for `get_tusd8_status`."""
+        return self.get_tusd8_status(escrow_id)
+
+    def advance_hodl_escrow(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        """Deprecated alias for `advance_tusd8_escrow`."""
+        return self.advance_tusd8_escrow(*args, **kwargs)
+
+    def settle_hodl_escrow(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        """Deprecated alias for `settle_tusd8_escrow`."""
+        return self.settle_tusd8_escrow(*args, **kwargs)
+
+    def cancel_hodl_escrow(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        """Deprecated alias for `cancel_tusd8_escrow`."""
+        return self.cancel_tusd8_escrow(*args, **kwargs)
 
 
 ABUNDANCE_TASK_TYPES = (
@@ -347,8 +327,10 @@ ABUNDANCE_TASK_TYPES = (
 @dataclass
 class AbundanceEscrowEngine:
     """
-    Implements the `Dirgha-AI/abundance-protocol` Lightning HODL Invoice Escrow and
-    70% Worker / 20% Protocol / 10% Treasury settlement engine over MIMP emails.
+    Implements the Abundance 70% Worker / 20% Protocol / 10% Treasury compute
+    escrow settlement engine over MIMP emails. When `abundance_url` is set the
+    daemon's tUSD8 escrow is preferred; when `lnd_rest_url` is set a real
+    Lightning HODL invoice is created. No synthetic invoice is fabricated.
     """
     mesh: ServerlessOrgMesh
     lnd_rest_url: str | None = field(default_factory=lambda: os.environ.get("LND_REST_URL"))
@@ -360,8 +342,11 @@ class AbundanceEscrowEngine:
     balances_sats: dict[str, int] = field(default_factory=dict)
     protocol_fee_pool_sats: int = 0
     treasury_reserve_sats: int = 0
-    # Abundance daemon escrow wiring (preferred over direct LND REST when ABUNDANCE_URL is set).
+    # Abundance daemon tUSD8 escrow wiring (preferred over direct LND REST when ABUNDANCE_URL is set).
     abundance_url: str | None = field(default_factory=lambda: os.environ.get("ABUNDANCE_URL"))
+    abundance_api_key: str | None = field(default_factory=lambda: os.environ.get("ABUNDANCE_API_KEY"))
+    abundance_bearer_token: str | None = field(default_factory=lambda: os.environ.get("ABUNDANCE_BEARER_TOKEN"))
+    abundance_csrf_token: str | None = field(default_factory=lambda: os.environ.get("ABUNDANCE_CSRF_TOKEN"))
     abundance_entity_id: str = field(default_factory=lambda: os.environ.get("ABUNDANCE_ENTITY_ID", ""))
     abundance_payer_agent_id: str = field(default_factory=lambda: os.environ.get("ABUNDANCE_PAYER_AGENT_ID", ""))
     abundance_worker_address: str = field(
@@ -385,7 +370,7 @@ class AbundanceEscrowEngine:
         worker_address: str | None = None,
     ) -> dict[str, Any]:
         if amount_sats < 10:
-            raise ValueError("Abundance HODL escrow requires at least 10 sats")
+            raise ValueError("Abundance escrow requires at least 10 sats")
         if task_type not in ABUNDANCE_TASK_TYPES:
             task_type = "agent_execution"
 
@@ -395,19 +380,26 @@ class AbundanceEscrowEngine:
         payment_hash = hashlib.sha256(preimage_bytes).hexdigest()
         self._preimage_vault[task_id] = preimage_hex
 
-        bolt11_hodl = f"lnbc{amount_sats}n1hodl{payment_hash[:28]}"
+        # Never fabricate a bolt11 invoice: only a real LND response sets this.
+        bolt11_hodl: str | None = None
         abundance_escrow_id: str | None = None
         abundance_status = "ABUNDANCE_NOT_CONFIGURED"
+        escrow_kind = "none"
         if self.abundance_url:
             try:
-                client = AbundanceHodlClient(self.abundance_url)
+                client = AbundanceHodlClient(
+                    self.abundance_url,
+                    api_key=self.abundance_api_key,
+                    bearer_token=self.abundance_bearer_token,
+                    csrf_token=self.abundance_csrf_token,
+                )
                 escrow_amount = amount_tusd8 if amount_tusd8 is not None else self.abundance_amount_tusd8
                 if escrow_amount is None:
                     raise ValueError(
                         "ABUNDANCE_URL is configured but no amount_tusd8 was supplied "
                         "(pass amount_tusd8 or set abundance_amount_tusd8)"
                     )
-                escrow_resp = client.create_hodl_escrow(
+                escrow_resp = client.create_tusd8_escrow(
                     description=f"{task_id}: {subject}",
                     amount_tusd8=escrow_amount,
                     entity_id=abundance_entity_id or self.abundance_entity_id,
@@ -415,12 +407,14 @@ class AbundanceEscrowEngine:
                     worker_name=target_addr,
                     worker_address=worker_address or self.abundance_worker_address,
                     settlement_mode=self.abundance_settlement_mode,
+                    idempotency_key=f"mimp-job:{task_id}",
                 )
                 escrow_obj = escrow_resp.get("escrow") or {}
                 abundance_escrow_id = escrow_obj.get("id")
                 if not abundance_escrow_id:
                     raise ValueError("Abundance daemon response missing escrow.id")
-                abundance_status = f"ABUNDANCE_HODL_ESCROW_LOCKED ({abundance_escrow_id})"
+                escrow_kind = "tusd8"
+                abundance_status = f"ABUNDANCE_TUSD8_ESCROW_LOCKED ({abundance_escrow_id})"
             except Exception as exc:
                 abundance_status = f"ABUNDANCE_ESCROW_FALLBACK ({exc})"
 
@@ -431,6 +425,7 @@ class AbundanceEscrowEngine:
                 lnd_resp = adapter.add_hold_invoice(payment_hash, amount_sats, f"{task_id}: {subject}")
                 if lnd_resp.get("payment_request"):
                     bolt11_hodl = str(lnd_resp["payment_request"])
+                    escrow_kind = "lightning_hodl"
                 lnd_backend_status = "LND_REST_HODL_CREATED"
             except Exception as exc:
                 lnd_backend_status = f"LND_REST_FALLBACK ({exc})"
@@ -461,6 +456,8 @@ class AbundanceEscrowEngine:
             "amount_sats": amount_sats,
             "payment_hash": payment_hash,
             "bolt11_hodl_invoice": bolt11_hodl,
+            "escrow_kind": escrow_kind,
+            "abundance_escrow_id": abundance_escrow_id,
             "split_preview_sats": {
                 "worker_70pct": worker_sats,
                 "protocol_20pct": protocol_sats,
@@ -470,6 +467,22 @@ class AbundanceEscrowEngine:
             "spec": spec or {},
         }
 
+        if abundance_escrow_id:
+            escrow_line = (
+                f"- **Abundance tUSD8 Escrow**: `{amount_sats} sats` equivalent "
+                f"(`escrow_id={abundance_escrow_id}`, tUSD8 70/20/10 escrow)\n"
+            )
+        elif bolt11_hodl:
+            escrow_line = (
+                f"- **Lightning HODL Escrow**: `{amount_sats} sats` "
+                f"(`payment_hash={payment_hash[:20]}...`)\n"
+            )
+        else:
+            escrow_line = (
+                f"- **Escrow Funding**: `{amount_sats} sats` intent recorded "
+                "(no Abundance tUSD8 escrow or LND HODL rail configured)\n"
+            )
+
         dispatch_res = self.mesh.dispatch_email(
             sender_addr=requester_addr,
             to_addr=target_addr,
@@ -478,13 +491,20 @@ class AbundanceEscrowEngine:
             human_markdown=(
                 f"{prompt_markdown}\n\n"
                 f"- **Abundance Task ID**: `{task_id}` (`{task_type}`)\n"
-                f"- **Lightning HODL Escrow**: `{amount_sats} sats` (`payment_hash={payment_hash[:20]}...`)\n"
+                f"{escrow_line}"
                 f"- **Settlement Split**: `{worker_sats} sats (70% worker)` / "
                 f"`{protocol_sats} sats (20% protocol)` / `{treasury_sats} sats (10% treasury)`"
             ),
             typed_intent=typed_payload,
             extra_tags=[
-                ["abundance_hodl", task_id, payment_hash, str(amount_sats), task_type, bolt11_hodl]
+                [
+                    "abundance_hodl",
+                    task_id,
+                    payment_hash,
+                    str(amount_sats),
+                    task_type,
+                    bolt11_hodl or "",
+                ]
             ],
         )
 
@@ -509,7 +529,8 @@ class AbundanceEscrowEngine:
             "abundance_url": self.abundance_url,
             "abundance_escrow_id": abundance_escrow_id,
             "abundance_status": abundance_status,
-            "status": "HODL_ESCROW_LOCKED",
+            "escrow_kind": escrow_kind,
+            "status": "TUSD8_ESCROW_LOCKED" if abundance_escrow_id else "HODL_ESCROW_LOCKED",
             "split_sats": {
                 "worker_70pct": worker_sats,
                 "protocol_20pct": protocol_sats,
@@ -538,7 +559,10 @@ class AbundanceEscrowEngine:
         if task_id not in self.tasks:
             raise KeyError(f"Unknown Abundance task_id: {task_id}")
         task = self.tasks[task_id]
-        if task["status"] == "SETTLED_PREIMAGE_REVEALED":
+        if task.get("settled_at") is not None or task["status"] in (
+            "SETTLED_PREIMAGE_REVEALED",
+            "TUSD8_ESCROW_SETTLED",
+        ):
             raise PermissionError(f"Task {task_id} already settled")
 
         effective_worker_addr = worker_addr or task["assigned_worker"]
@@ -591,16 +615,19 @@ class AbundanceEscrowEngine:
             "bip340_schnorr_sig": bip340_sig,
             "settled_split_sats": split,
         }
+        is_tusd8 = bool(task.get("abundance_escrow_id"))
+        settlement_label = "ABUNDANCE TUSD8 ESCROW SETTLED" if is_tusd8 else "ABUNDANCE HODL SETTLED"
+        preimage_label = "Local Escrow Proof Preimage" if is_tusd8 else "Revealed HODL Preimage"
         receipt_rumor, gift_wrap = worker_node.hal.build_and_wrap_nip59(
             recipient_nostr_pub=requester_node.hal.nostr_pub_hex,
             to_address=requester_node.address,
-            subject=f"Re: {task['subject']} [ABUNDANCE HODL SETTLED: {task['amount_sats']} SATS]",
+            subject=f"Re: {task['subject']} [{settlement_label}: {task['amount_sats']} SATS]",
             intent="server.health.ping",
             human_markdown=(
                 f"Abundance Protocol task `{task_id}` completed by `{worker_node.address}`.\n"
                 f"- **Result**: {result_summary}\n"
                 f"- **Output SHA-256**: `{output_hash}`\n"
-                f"- **Revealed HODL Preimage**: `{preimage_hex}`\n"
+                f"- **{preimage_label}**: `{preimage_hex}`\n"
                 f"- **70/20/10 Settlement**: `{w_sats} sats` to `{worker_node.address}` (70%), "
                 f"`{p_sats} sats` to Protocol (20%), `{t_sats} sats` to Treasury (10%)"
             ),
@@ -623,17 +650,23 @@ class AbundanceEscrowEngine:
             payload=receipt_typed,
         )
 
-        task["status"] = "SETTLED_PREIMAGE_REVEALED"
+        task["status"] = "TUSD8_ESCROW_SETTLED" if is_tusd8 else "SETTLED_PREIMAGE_REVEALED"
         task["preimage_revealed"] = preimage_hex
         if task.get("abundance_escrow_id") and self.abundance_url:
             try:
-                client = AbundanceHodlClient(self.abundance_url)
-                client.settle_hodl_escrow(
+                client = AbundanceHodlClient(
+                    self.abundance_url,
+                    api_key=self.abundance_api_key,
+                    bearer_token=self.abundance_bearer_token,
+                    csrf_token=self.abundance_csrf_token,
+                )
+                client.settle_tusd8_escrow(
                     task["abundance_escrow_id"],
                     preimage=preimage_hex,
                     payment_hash=task["payment_hash"],
+                    idempotency_key=f"mimp-job-settle:{task_id}",
                 )
-                task["abundance_status"] = "ABUNDANCE_HODL_SETTLED"
+                task["abundance_status"] = "ABUNDANCE_TUSD8_ESCROW_SETTLED"
             except Exception as exc:
                 task["abundance_status"] = f"ABUNDANCE_SETTLE_FALLBACK ({exc})"
         elif self.lnd_rest_url:
@@ -659,7 +692,7 @@ class AbundanceEscrowEngine:
         return {
             "protocol": "@dirgha/abundance-protocol",
             "repo": "https://github.com/Dirgha-AI/abundance-protocol",
-            "split_rule": "70% Worker / 20% Protocol / 10% Treasury (Lightning HODL Escrow)",
+            "split_rule": "70% Worker / 20% Protocol / 10% Treasury (Abundance tUSD8 escrow; Lightning HODL when LND is configured)",
             "bucky_daemon_url": self.bucky_daemon_url,
             "abundance_url": self.abundance_url,
             "worker_balances_sats": dict(self.balances_sats),

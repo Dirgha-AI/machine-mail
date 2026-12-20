@@ -68,21 +68,46 @@ def legacy_event_json(ev: dict[str, Any]) -> str:
     )
 
 
+_HEX_LOWER = frozenset("0123456789abcdef")
+
+#: NIP-17/NIP-59/NIP-MIMP inner rumor kinds that must only travel inside kind 1059.
+PLAINTEXT_BLOCKED_KINDS = frozenset({13, 14, 15, 1401, 1402, 1403})
+
+
+def _is_lower_hex(value: Any, length: int) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == length
+        and all(ch in _HEX_LOWER for ch in value)
+    )
+
+
 def validate_event_shape(ev: Any) -> str | None:
     """Returns an error reason for a malformed event, or None if the shape is valid."""
     if not isinstance(ev, dict):
         return "invalid: event must be a JSON object"
     ev_id, pubkey, sig = ev.get("id"), ev.get("pubkey"), ev.get("sig")
-    if not (isinstance(ev_id, str) and len(ev_id) == 64):
-        return "invalid: id must be 64 hex characters"
-    if not (isinstance(pubkey, str) and len(pubkey) == 64):
-        return "invalid: pubkey must be 64 hex characters"
-    if not (isinstance(sig, str) and len(sig) == 128):
-        return "invalid: sig must be 128 hex characters"
-    if not isinstance(ev.get("kind"), int) or not isinstance(ev.get("created_at"), int):
+    if not _is_lower_hex(ev_id, 64):
+        return "invalid: id must be 64 lowercase hex characters"
+    if not _is_lower_hex(pubkey, 64):
+        return "invalid: pubkey must be 64 lowercase hex characters"
+    if not _is_lower_hex(sig, 128):
+        return "invalid: sig must be 128 lowercase hex characters"
+    kind, created_at = ev.get("kind"), ev.get("created_at")
+    if (
+        not isinstance(kind, int)
+        or isinstance(kind, bool)
+        or not isinstance(created_at, int)
+        or isinstance(created_at, bool)
+    ):
         return "invalid: kind and created_at must be integers"
+    if kind < 0 or created_at < 0:
+        return "invalid: kind and created_at must be non-negative"
     if not isinstance(ev.get("content"), str) or not isinstance(ev.get("tags"), list):
         return "invalid: content must be a string and tags a list"
+    for tag in ev["tags"]:
+        if not isinstance(tag, list) or not all(isinstance(item, str) for item in tag):
+            return "invalid: each tag must be a list of strings"
     return None
 
 
@@ -1152,6 +1177,10 @@ class LocalNostrRelayServer:
         if not isinstance(ev, dict):
             return False, validate_event_shape(ev) or "invalid: event must be a JSON object"
         kind = ev.get("kind", -1)
+        if isinstance(kind, int) and kind == 13:
+            return False, "blocked: NIP-59 Seal must be wrapped in kind:1059"
+        if isinstance(kind, int) and kind in (14, 15):
+            return False, "blocked: NIP-17 inner rumors must be wrapped in kind:1059"
         if isinstance(kind, int) and kind in (1401, 1402, 1403):
             return False, "blocked: NIP-MIMP inner rumors must be wrapped in kind:1059 or a group epoch message"
         if isinstance(kind, int) and kind == AUTH_KIND:

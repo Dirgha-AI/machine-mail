@@ -62,10 +62,56 @@ class TestRelayValidation(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("blocked", reason)
 
+    def test_nip17_and_nip59_inner_events_must_be_wrapped(self) -> None:
+        for kind in (13, 14, 15):
+            with self.subTest(kind=kind):
+                ev = self._event(kind=kind)
+                ok, reason = self.client.publish_event(ev)
+                self.assertFalse(ok)
+                self.assertIn("blocked", reason)
+                self.assertIn("1059", reason)
+
     def test_malformed_event_rejected(self) -> None:
         ok, reason = self.client.publish_event({"id": "x", "kind": 1059})
         self.assertFalse(ok)
         self.assertIn("invalid", reason)
+
+    def test_non_hex_and_malformed_tags_rejected(self) -> None:
+        bad_hex = self._event()
+        bad_hex["id"] = "z" * 64
+        bad_hex["sig"] = curve_sign(self.hal._nostr_priv, compute_event_id(bad_hex), "secp256k1")
+        ok, reason = self.client.publish_event(bad_hex)
+        self.assertFalse(ok)
+        self.assertIn("invalid", reason)
+
+        bad_tag = self._event()
+        bad_tag["tags"] = [["p", 123]]
+        bad_tag["id"] = compute_event_id(bad_tag)
+        bad_tag["sig"] = curve_sign(self.hal._nostr_priv, bad_tag["id"], "secp256k1")
+        ok, reason = self.client.publish_event(bad_tag)
+        self.assertFalse(ok)
+        self.assertIn("tag", reason)
+
+        negative = self._event()
+        negative["created_at"] = -1
+        negative["id"] = compute_event_id(negative)
+        negative["sig"] = curve_sign(self.hal._nostr_priv, negative["id"], "secp256k1")
+        ok, reason = self.client.publish_event(negative)
+        self.assertFalse(ok)
+        self.assertIn("invalid", reason)
+
+    def test_standard_nip59_gift_wrap_fixture_accepted(self) -> None:
+        import json
+        from pathlib import Path
+
+        fixture = json.loads(
+            (Path(__file__).resolve().parent / "fixtures" / "nip59_nip17_interop.json").read_text()
+        )
+        wrap = fixture["nip59_official_example"]["gift_wrap"]
+        ok, reason = self.client.publish_event(wrap)
+        self.assertTrue(ok, reason)
+        stored = self.client.query("s-nip59", {"kinds": [1059]})
+        self.assertEqual([e["id"] for e in stored], [wrap["id"]])
 
     def test_oversized_tcp_frame_is_dropped_without_crash(self) -> None:
         with socket.create_connection((self.host, self.port), timeout=5) as sock:

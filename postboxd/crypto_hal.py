@@ -658,6 +658,263 @@ def aead_decrypt_key(key_bytes: bytes, env: dict[str, str], aad: bytes = b"") ->
 
 
 # ---------------------------------------------------------------------------
+# 4c. NIP-59 wire-format content helpers (bare NIP-44 v2 payload strings)
+# ---------------------------------------------------------------------------
+
+#: NIP-59 / NIP-17 event kinds used by the wire layer.
+NIP59_KIND_SEAL = 13
+NIP59_KIND_GIFT_WRAP = 1059
+NIP59_KIND_EPHEMERAL_GIFT_WRAP = 21059
+NIP17_KIND_CHAT = 14
+NIP17_KIND_FILE = 15
+
+#: NIP-59 randomized timestamp window (two days into the past).
+NIP59_FUZZ_SECONDS = 2 * 86_400
+
+
+def encrypt_nip59_content(conv_key: bytes, plaintext: str | bytes) -> str:
+    """Encrypt a NIP-59 inner payload as a bare NIP-44 v2 base64 string."""
+    return nip44_encrypt(conv_key, plaintext)
+
+
+def decrypt_nip59_content(conv_key: bytes, content: Any) -> bytes:
+    """Decrypt a NIP-59 Seal/Gift-Wrap ``content`` field.
+
+    Standard NIP-59 content is the bare NIP-44 v2 base64 ciphertext string.
+    Older Machine Mail wraps stored a JSON envelope
+    ``{"v": "2", "payload": "<nip44>"}`` (or the pre-NIP-44
+    ``{"nonce", "ct", "mac"}`` form); those remain decryptable on read.
+    """
+    if isinstance(content, dict):
+        if "payload" in content or {"nonce", "ct", "mac"} <= set(content):
+            return aead_decrypt_key(conv_key, content)
+        raise ValueError("invalid NIP-59 content envelope")
+    if not isinstance(content, str):
+        raise ValueError("NIP-59 content must be a NIP-44 base64 string")
+    stripped = content.strip()
+    if stripped.startswith("{"):
+        try:
+            env = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            raise ValueError("invalid legacy NIP-59 JSON envelope") from exc
+        if isinstance(env, dict) and ("payload" in env or {"nonce", "ct", "mac"} <= set(env)):
+            return aead_decrypt_key(conv_key, env)
+        raise ValueError("invalid legacy NIP-59 JSON envelope")
+    return nip44_decrypt(conv_key, content)
+
+
+def _nip59_timestamp(base_ts: int, explicit: int | None) -> int:
+    if explicit is not None:
+        return int(explicit)
+    return int(base_ts) - (1 + secrets.randbelow(NIP59_FUZZ_SECONDS))
+
+
+def build_nip59_seal(
+    rumor: dict[str, Any],
+    sender_priv_hex: str,
+    recipient_pub_hex: str,
+    *,
+    now: int | None = None,
+    created_at: int | None = None,
+    nonce: bytes | None = None,
+    ratchet: DoubleRatchetSession | None = None,
+) -> dict[str, Any]:
+    """Build a signed kind-13 NIP-59 Seal with bare NIP-44 content.
+
+    ``content`` is ``nip44_encrypt(conv(sender, recipient), JSON(rumor))``.
+    The opt-in Double Ratchet extension keeps its own JSON content object
+    (the ratchet header is required to derive the one-time key).
+    """
+    sender_pub = schnorr_derive_pubkey(sender_priv_hex)
+    plaintext = json.dumps(rumor, separators=(",", ":"), ensure_ascii=False)
+    if ratchet is None:
+        conv = nip44_conv_key(sender_priv_hex, recipient_pub_hex)
+        if nonce is None:
+            content = encrypt_nip59_content(conv, plaintext)
+        else:
+            content = nip44_encrypt_with_nonce(conv, plaintext, nonce)
+    else:
+        content = json.dumps(
+            ratchet.encrypt_content(plaintext.encode("utf-8")),
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+    base_ts = int(now) if now is not None else int(rumor.get("created_at") or time.time())
+    seal_ts = _nip59_timestamp(base_ts, created_at)
+    seal: dict[str, Any] = {
+        "pubkey": sender_pub,
+        "created_at": seal_ts,
+        "kind": NIP59_KIND_SEAL,
+        "tags": [],
+        "content": content,
+    }
+    seal["id"] = compute_event_id(seal)
+    seal["sig"] = schnorr_sign(sender_priv_hex, seal["id"])
+    return {
+        "id": seal["id"],
+        "pubkey": seal["pubkey"],
+        "created_at": seal["created_at"],
+        "kind": seal["kind"],
+        "tags": seal["tags"],
+        "content": seal["content"],
+        "sig": seal["sig"],
+    }
+
+
+def build_nip59_gift_wrap(
+    seal: dict[str, Any],
+    recipient_pub_hex: str,
+    *,
+    wrap_priv_hex: str | None = None,
+    now: int | None = None,
+    created_at: int | None = None,
+    nonce: bytes | None = None,
+    ratchet: DoubleRatchetSession | None = None,
+    tags: list[list[str]] | None = None,
+    extra_tags: list[list[str]] | None = None,
+    kind: int = NIP59_KIND_GIFT_WRAP,
+) -> dict[str, Any]:
+    """Build an ephemeral-signed kind-1059 NIP-59 Gift Wrap with bare NIP-44 content."""
+    if kind not in (NIP59_KIND_GIFT_WRAP, NIP59_KIND_EPHEMERAL_GIFT_WRAP):
+        raise ValueError("NIP-59 gift wrap kind must be 1059 or 21059")
+    eph_priv = wrap_priv_hex or secrets.token_hex(32)
+    eph_pub = schnorr_derive_pubkey(eph_priv)
+    plaintext = json.dumps(seal, separators=(",", ":"), ensure_ascii=False)
+    if ratchet is None:
+        conv = nip44_conv_key(eph_priv, recipient_pub_hex)
+        if nonce is None:
+            content = encrypt_nip59_content(conv, plaintext)
+        else:
+            content = nip44_encrypt_with_nonce(conv, plaintext, nonce)
+    else:
+        content = json.dumps(
+            ratchet.encrypt_content(plaintext.encode("utf-8")),
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+    base_ts = int(now) if now is not None else int(seal.get("created_at") or time.time())
+    wrap_ts = _nip59_timestamp(base_ts, created_at)
+    wrap_tags = [list(t) for t in (tags if tags is not None else [["p", recipient_pub_hex]])]
+    if extra_tags:
+        wrap_tags.extend(list(t) for t in extra_tags)
+    wrap: dict[str, Any] = {
+        "pubkey": eph_pub,
+        "created_at": wrap_ts,
+        "kind": kind,
+        "tags": wrap_tags,
+        "content": content,
+    }
+    wrap["id"] = compute_event_id(wrap)
+    wrap["sig"] = schnorr_sign(eph_priv, wrap["id"])
+    return {
+        "id": wrap["id"],
+        "pubkey": wrap["pubkey"],
+        "created_at": wrap["created_at"],
+        "kind": wrap["kind"],
+        "tags": wrap["tags"],
+        "content": wrap["content"],
+        "sig": wrap["sig"],
+    }
+
+
+def _decode_ratchet_content(raw: Any) -> dict[str, Any]:
+    obj = json.loads(raw) if isinstance(raw, str) else raw
+    if not isinstance(obj, dict):
+        raise ValueError("ratchet content must be a JSON object")
+    return obj
+
+
+def unwrap_nip59_layers(
+    gift_wrap: dict[str, Any],
+    recipient_priv_hex: str,
+    *,
+    ratchet: DoubleRatchetSession | None = None,
+    require_p256_kinds: tuple[int, ...] = (1401, 1402, 1403),
+    allowed_rumor_kinds: tuple[int, ...] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Verify and unwrap kind 1059/21059 -> kind 13 -> unsigned rumor.
+
+    Returns ``(rumor, seal)``. Enforces canonical NIP-01 ids and BIP-340
+    signatures on both signed layers, empty Seal tags, and the NIP-17 rule
+    that the Seal signer equals the rumor ``pubkey``. P-256 hardware tags are
+    verified when present; they are required for the given MIMP rumor kinds.
+    """
+    if not isinstance(gift_wrap, dict):
+        raise ValueError("gift wrap must be an object")
+    if gift_wrap.get("kind") not in (NIP59_KIND_GIFT_WRAP, NIP59_KIND_EPHEMERAL_GIFT_WRAP):
+        raise ValueError("Expected kind:1059 Gift Wrap")
+    if gift_wrap.get("id") != compute_event_id(gift_wrap):
+        raise ValueError("Invalid outer Gift Wrap event id")
+    eph_pub = gift_wrap.get("pubkey", "")
+    if not isinstance(eph_pub, str) or not curve_verify(
+        eph_pub, gift_wrap["id"], gift_wrap.get("sig", ""), "secp256k1"
+    ):
+        raise ValueError("Invalid outer Gift Wrap BIP-340 Schnorr signature")
+
+    if ratchet is None:
+        conv_wrap = nip44_conv_key(recipient_priv_hex, eph_pub)
+        seal_bytes = decrypt_nip59_content(conv_wrap, gift_wrap.get("content"))
+    else:
+        seal_bytes = ratchet.decrypt_content(_decode_ratchet_content(gift_wrap.get("content")))
+    try:
+        seal = json.loads(seal_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("Gift Wrap does not contain a JSON Seal") from exc
+    if not isinstance(seal, dict):
+        raise ValueError("Gift Wrap does not contain a JSON Seal")
+
+    if seal.get("kind") != NIP59_KIND_SEAL:
+        raise ValueError("Expected kind:13 Seal")
+    if seal.get("tags") != []:
+        raise ValueError("NIP-59 Seal tags must be empty")
+    if seal.get("id") != compute_event_id(seal):
+        raise ValueError("Invalid middle Seal event id")
+    sender_nostr_pub = seal.get("pubkey", "")
+    if not isinstance(sender_nostr_pub, str) or not curve_verify(
+        sender_nostr_pub, seal["id"], seal.get("sig", ""), "secp256k1"
+    ):
+        raise ValueError("Invalid middle Seal BIP-340 Schnorr signature")
+
+    if ratchet is None:
+        conv_seal = nip44_conv_key(recipient_priv_hex, sender_nostr_pub)
+        rumor_bytes = decrypt_nip59_content(conv_seal, seal.get("content"))
+    else:
+        rumor_bytes = ratchet.decrypt_content(_decode_ratchet_content(seal.get("content")))
+    try:
+        rumor = json.loads(rumor_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("Seal does not contain a JSON rumor") from exc
+    if not isinstance(rumor, dict):
+        raise ValueError("Seal does not contain a JSON rumor")
+    if rumor.get("pubkey") != sender_nostr_pub:
+        raise ValueError("Rumor pubkey does not match Seal signer")
+    if allowed_rumor_kinds is not None and rumor.get("kind") not in allowed_rumor_kinds:
+        raise ValueError(f"Unexpected rumor kind: {rumor.get('kind')!r}")
+
+    tags = rumor.get("tags") or []
+    p256_tags = [
+        t for t in tags
+        if isinstance(t, list) and len(t) >= 1 and t[0] == "p256_sig"
+    ]
+    if p256_tags:
+        base_tags = [t for t in tags if not (isinstance(t, list) and len(t) >= 1 and t[0] == "p256_sig")]
+        expected_rumor_id = compute_event_id({**rumor, "tags": base_tags})
+        if rumor.get("id") != expected_rumor_id:
+            raise ValueError("Rumor id does not match its content")
+        if len(p256_tags) != 1 or not HardwareEnclaveHAL.verify_enclave_tag(
+            str(rumor["id"]), p256_tags[0]
+        ):
+            raise ValueError("Missing or invalid P-256 hardware enclave signature on rumor")
+    else:
+        if rumor.get("kind") in require_p256_kinds:
+            raise ValueError("Missing or invalid P-256 hardware enclave signature on rumor")
+        if rumor.get("id") != compute_event_id(rumor):
+            raise ValueError("Rumor id does not match its content")
+
+    return rumor, seal
+
+
+# ---------------------------------------------------------------------------
 # 5. Hardware Enclave HAL & NIP-59 3-Layer Gift Wrap
 # ---------------------------------------------------------------------------
 
@@ -772,11 +1029,20 @@ class HardwareEnclaveHAL:
         pad_bucket_bytes: int = 0,
         anonymous_silicon_proof: bool = False,
         ratchet: DoubleRatchetSession | None = None,
+        created_at: int | None = None,
+        seal_created_at: int | None = None,
+        wrap_created_at: int | None = None,
+        seal_nonce: bytes | None = None,
+        wrap_nonce: bytes | None = None,
+        ephemeral_priv: str | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """
         Builds a NIP-MIMP rumor (kind 1401/1402/1403), signs its ID with the P-256 hardware enclave,
         and wraps it in a NIP-59 Seal (kind 13) + Ephemeral Gift Wrap (kind 1059) using real
         secp256k1 ECDH (`nip44_conv_key`) and BIP-340 Schnorr signatures.
+
+        Wire conformance: both Seal and Gift-Wrap ``content`` fields are the bare NIP-44 v2
+        base64 ciphertext string (per NIP-59), not a JSON envelope.
 
         Opt-In Zero-Trust Privacy Modes:
           - `blinded_queue_tag`: Replaces the recipient's static `["p", recipient_pub]` outer tag with
@@ -788,12 +1054,11 @@ class HardwareEnclaveHAL:
             hardware enclave class (`ZK-BLINDED:TPM2.0`) without exposing the machine's factory serial.
           - `ratchet`: Optional `DoubleRatchetSession`. When given, the seal and wrap contents are
             encrypted with the ratchet's next message keys (the ratchet header rides in the content
-            dict next to the NIP-44 payload) instead of the static NIP-44 conversation keys. The
-            outer NIP-59 event shape (1059 -> 13 -> rumor) is unchanged; both sides must hold the
-            same ratchet session.
+            dict next to the NIP-44 payload) instead of the static NIP-44 conversation keys. This is
+            an opt-in non-standard extension; both sides must hold the same ratchet session.
         Returns (inner_rumor, outer_gift_wrap).
         """
-        created_at = int(time.time())
+        rumor_ts = int(time.time()) if created_at is None else int(created_at)
         payload_obj: dict[str, Any] = {
             "human_markdown": human_markdown,
             "typed_intent": typed_intent,
@@ -819,103 +1084,139 @@ class HardwareEnclaveHAL:
 
         # Compute canonical rumor ID prior to appending p256_sig
         rumor_id = compute_event_id(
-            {"pubkey": self.nostr_pub_hex, "created_at": created_at, "kind": kind, "tags": tags, "content": content_str}
+            {"pubkey": self.nostr_pub_hex, "created_at": rumor_ts, "kind": kind, "tags": tags, "content": content_str}
         )
         tags.append(self.sign_rumor_with_enclave(rumor_id, anonymous_class_proof=anonymous_silicon_proof))
 
         rumor = {
             "id": rumor_id,
             "pubkey": self.nostr_pub_hex,
-            "created_at": created_at,
+            "created_at": rumor_ts,
             "kind": kind,
             "tags": tags,
             "content": content_str,
         }
 
-        # Middle Seal (kind: 13) encrypted via real ECDH(sender_priv, recipient_pub),
-        # or with the ratchet's next message key when a Double Ratchet session is supplied.
-        if ratchet is None:
-            conv_seal = nip44_conv_key(self._nostr_priv, recipient_nostr_pub)
-            seal_ct = json.dumps(aead_encrypt_key(conv_seal, json.dumps(rumor)))
-        else:
-            seal_ct = json.dumps(ratchet.encrypt_content(json.dumps(rumor).encode("utf-8")))
-        seal_ts = created_at - secrets.randbelow(3600)
-        seal_id = compute_event_id(
-            {"pubkey": self.nostr_pub_hex, "created_at": seal_ts, "kind": 13, "tags": [], "content": seal_ct}
+        # Middle Seal (kind: 13) encrypted via real ECDH(sender_priv, recipient_pub).
+        seal = build_nip59_seal(
+            rumor,
+            self._nostr_priv,
+            recipient_nostr_pub,
+            now=rumor_ts,
+            created_at=seal_created_at,
+            nonce=seal_nonce,
+            ratchet=ratchet,
         )
-        seal = {
-            "id": seal_id,
-            "pubkey": self.nostr_pub_hex,
-            "created_at": seal_ts,
-            "kind": 13,
-            "tags": [],
-            "content": seal_ct,
-            "sig": curve_sign(self._nostr_priv, seal_id, "secp256k1"),
-        }
 
-        # Outer Gift Wrap (kind: 1059) with one-time ephemeral key + real ECDH(eph_priv, recipient_pub)
-        eph_priv = secrets.token_hex(32)
-        eph_pub = derive_pub(eph_priv, "secp256k1")
-        if ratchet is None:
-            conv_wrap = nip44_conv_key(eph_priv, recipient_nostr_pub)
-            wrap_ct = json.dumps(aead_encrypt_key(conv_wrap, json.dumps(seal)))
-        else:
-            wrap_ct = json.dumps(ratchet.encrypt_content(json.dumps(seal).encode("utf-8")))
-        wrap_ts = created_at - secrets.randbelow(86400)
+        # Outer Gift Wrap (kind: 1059) with one-time ephemeral key + ECDH(eph_priv, recipient_pub).
         wrap_tags = [["q", blinded_queue_tag]] if blinded_queue_tag else [["p", recipient_nostr_pub]]
-        wrap_id = compute_event_id(
-            {"pubkey": eph_pub, "created_at": wrap_ts, "kind": 1059, "tags": wrap_tags, "content": wrap_ct}
+        gift_wrap = build_nip59_gift_wrap(
+            seal,
+            recipient_nostr_pub,
+            wrap_priv_hex=ephemeral_priv,
+            now=rumor_ts,
+            created_at=wrap_created_at,
+            nonce=wrap_nonce,
+            ratchet=ratchet,
+            tags=wrap_tags,
         )
-        gift_wrap = {
-            "id": wrap_id,
-            "pubkey": eph_pub,
-            "created_at": wrap_ts,
-            "kind": 1059,
-            "tags": wrap_tags,
-            "content": wrap_ct,
-            "sig": curve_sign(eph_priv, wrap_id, "secp256k1"),
-        }
         return rumor, gift_wrap
 
     def unwrap_nip59(
-        self, gift_wrap: dict[str, Any], ratchet: DoubleRatchetSession | None = None
+        self,
+        gift_wrap: dict[str, Any],
+        ratchet: DoubleRatchetSession | None = None,
+        *,
+        require_p256_kinds: tuple[int, ...] = (1401, 1402, 1403),
+        allowed_rumor_kinds: tuple[int, ...] | None = None,
     ) -> dict[str, Any]:
-        """Unwraps kind:1059 -> kind:13 -> kind:1401/1402/1403 using real secp256k1 ECDH & BIP-340.
+        """Unwraps kind:1059 -> kind:13 -> unsigned rumor using secp256k1 ECDH & BIP-340.
 
-        When a `DoubleRatchetSession` is supplied, the seal and wrap contents are
-        decrypted with its message keys instead of the static NIP-44 conversation
-        keys; the outer NIP-59 event shape is unchanged.
+        Accepts standard bare-NIP-44 content, legacy JSON-envelope wraps (read-only
+        compatibility), and the opt-in Double Ratchet content extension.
         """
-        if gift_wrap.get("kind") != 1059:
-            raise ValueError("Expected kind:1059 Gift Wrap")
-        eph_pub = gift_wrap["pubkey"]
-        if not curve_verify(eph_pub, gift_wrap["id"], gift_wrap["sig"], "secp256k1"):
-            raise ValueError("Invalid outer Gift Wrap BIP-340 Schnorr signature")
-
-        if ratchet is None:
-            conv_wrap = nip44_conv_key(self._nostr_priv, eph_pub)
-            seal_bytes = aead_decrypt_key(conv_wrap, json.loads(gift_wrap["content"]))
-        else:
-            seal_bytes = ratchet.decrypt_content(json.loads(gift_wrap["content"]))
-        seal = json.loads(seal_bytes.decode("utf-8"))
-
-        sender_nostr_pub = seal["pubkey"]
-        if not curve_verify(sender_nostr_pub, seal["id"], seal["sig"], "secp256k1"):
-            raise ValueError("Invalid middle Seal BIP-340 Schnorr signature")
-
-        if ratchet is None:
-            conv_seal = nip44_conv_key(self._nostr_priv, sender_nostr_pub)
-            rumor_bytes = aead_decrypt_key(conv_seal, json.loads(seal["content"]))
-        else:
-            rumor_bytes = ratchet.decrypt_content(json.loads(seal["content"]))
-        rumor = json.loads(rumor_bytes.decode("utf-8"))
-
-        # Verify P-256 hardware enclave ECDSA signature
-        p256_tags = [t for t in rumor["tags"] if t[0] == "p256_sig"]
-        if not p256_tags or not self.verify_enclave_tag(rumor["id"], p256_tags[0]):
-            raise ValueError("Missing or invalid P-256 hardware enclave signature on rumor")
-
+        rumor, _seal = unwrap_nip59_layers(
+            gift_wrap,
+            self._nostr_priv,
+            ratchet=ratchet,
+            require_p256_kinds=require_p256_kinds,
+            allowed_rumor_kinds=allowed_rumor_kinds,
+        )
         return rumor
+
+    # ---- NIP-17 convenience wrappers --------------------------------------
+
+    def build_nip17_chat_wrap(
+        self,
+        recipient_nostr_pub: str,
+        content: str,
+        *,
+        subject: str = "",
+        reply_to: str = "",
+        created_at: int | None = None,
+        extra_tags: list[list[str]] | None = None,
+        **wrap_kwargs: Any,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Build a kind-14 NIP-17 chat rumor and its NIP-59 gift wrap."""
+        from .nip17 import build_chat_rumor, wrap_rumor
+
+        rumor = build_chat_rumor(
+            self.nostr_pub_hex,
+            [recipient_nostr_pub],
+            content,
+            created_at=created_at,
+            reply_to=reply_to,
+            subject=subject,
+            extra_tags=extra_tags,
+        )
+        wrap = wrap_rumor(rumor, self._nostr_priv, recipient_nostr_pub, **wrap_kwargs)
+        return rumor, wrap
+
+    def build_nip17_file_wrap(
+        self,
+        recipient_nostr_pub: str,
+        url: str,
+        *,
+        file_type: str,
+        decryption_key: str,
+        decryption_nonce: str,
+        sha256: str,
+        encryption_algorithm: str = "aes-gcm",
+        original_sha256: str = "",
+        size: int | None = None,
+        subject: str = "",
+        reply_to: str = "",
+        created_at: int | None = None,
+        extra_tags: list[list[str]] | None = None,
+        **wrap_kwargs: Any,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Build a kind-15 NIP-17 file rumor and its NIP-59 gift wrap."""
+        from .nip17 import build_file_rumor, wrap_rumor
+
+        rumor = build_file_rumor(
+            self.nostr_pub_hex,
+            [recipient_nostr_pub],
+            url,
+            file_type=file_type,
+            decryption_key=decryption_key,
+            decryption_nonce=decryption_nonce,
+            sha256=sha256,
+            encryption_algorithm=encryption_algorithm,
+            original_sha256=original_sha256,
+            size=size,
+            created_at=created_at,
+            reply_to=reply_to,
+            subject=subject,
+            extra_tags=extra_tags,
+        )
+        wrap = wrap_rumor(rumor, self._nostr_priv, recipient_nostr_pub, **wrap_kwargs)
+        return rumor, wrap
+
+    def unwrap_nip17(self, gift_wrap: dict[str, Any]) -> dict[str, Any]:
+        """Unwrap and validate a NIP-17 kind-14/15 rumor from a kind-1059 wrap."""
+        from .nip17 import unwrap_rumor
+
+        return unwrap_rumor(self._nostr_priv, gift_wrap)
 
 
 @dataclass

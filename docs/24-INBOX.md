@@ -58,7 +58,7 @@ postboxd (engine)  --MIMP envelopes-->  inbox/bridge.py  -->  inbox/store.py
 - **Ops surface**: `GET /healthz`, `GET /api/metrics`.
 - **MCP over HTTP**: `POST /mcp` (JSON-RPC request/response; 202 for notifications) alongside the stdio server — 23 tools.
 - **MIMP import**: `POST /api/import` and MCP `inbox_import_rumor` bring a postboxd NIP-59 rumor into Inbox as a thread.
-- **Gateway hardening**: 60 s idle timeout on IMAP/SMTP handlers; garbage/oversized lines do not break the session.
+- **Gateway hardening**: STARTTLS/implicit TLS, app-password auth (scoped, expiring, revocable, hashed at rest) with failure lockout; 60 s idle timeout on IMAP/SMTP handlers; garbage/oversized lines do not break the session.
 - **Demo URLs**: `?thread=th-004`, `?folder=quarantined` (any folder name), `?noevents=1`.
 - **Fuzz tests**: deterministic random inputs against attachment base64, webhook signatures, triage, bulk/search.
 

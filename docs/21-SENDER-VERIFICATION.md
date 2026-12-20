@@ -21,7 +21,15 @@ Each hop is independently verifiable offline; nothing requires trusting Dirgha.
 - did:key with real W3C multicodec encoding (secp256k1 `zQ3sh…`, P-256 `zDn…`)
 - hardware P-256 signing (Windows CNG live; Linux/macOS modelled)
 - Merkle key-transparency directory in `reputation_ledger.py`
-- Autocrypt/OpenPGP header and packet parsing (`email_interop.py`)
+- RFC 9162 key-transparency log (`keytransparency.py`): inclusion + consistency
+  proofs, signed checkpoints, split-view detection, witness cosignature mock and
+  JSONL public-mirror export/import with tamper detection
+- Autocrypt/OpenPGP header and packet parsing (`email_interop.py`) plus the
+  Autocrypt fingerprint ↔ key-transparency cross-check (`verification.py`)
+- Minimal Verifiable Credentials checks with `did:key` issuers and BIP-340 proofs
+  (`verifiable_credentials.py`)
+- Inbox verification UX: word+icon badges and a key-change quarantine split view
+  with explicit keep/accept decisions (`inbox/verification.py`; see `31`)
 - UCAN capability chains with BIP-340 verification (`firewall.py`)
 
 ## 3. Components to integrate (verified repos)
@@ -77,9 +85,9 @@ built only from open standards."
 
 ## 6. Roadmap tasks
 
-1. `postboxd/keytransparency.py`: RFC 9166-style inclusion/consistency proofs over the existing Merkle log + tests (embed `transparency-dev/merkle` design).
-2. Split-view detection + quarantine state in `reputation_ledger.py` + tests.
-3. Enrolment VC: issue/verify a TPM or WebAuthn attestation VC (`crypto`/`fido2` extras) with fixtures.
-4. did:web resolver (stdlib HTTPS) + tests with a local HTTPS mock.
-5. Autocrypt fingerprint cross-check in `legacy_smtp_gateway.py` + tests.
-6. Optional Sigsum/Tessera mirroring of log roots (sidecar), documented, not in core.
+1. ~~`postboxd/keytransparency.py`: RFC 9162 inclusion/consistency proofs over the existing Merkle log + tests.~~ Done (MM8; see `31-VERIFICATION-UX.md`).
+2. ~~Split-view detection + quarantine state + tests.~~ Done: detection in `keytransparency.py`, quarantine split view in `inbox/verification.py` (MM8).
+3. Enrolment VC: issue/verify a TPM or WebAuthn attestation VC (`crypto`/`fido2` extras) with fixtures. **Partial:** the minimal VC issue/verify/chain helper exists (`verifiable_credentials.py`); TPM/WebAuthn attestation statements are not wired yet.
+4. did:web resolver (stdlib HTTPS) + tests with a local HTTPS mock. **Not done** (VC checks resolve `did:key` only).
+5. ~~Autocrypt fingerprint cross-check + tests.~~ Done: `cross_check_autocrypt()` in `verification.py` (MM8).
+6. Optional Sigsum/Tessera mirroring of log roots (sidecar), documented, not in core. **Partial:** JSONL mirror export/import with tamper detection exists; no network mirror or sidecar.

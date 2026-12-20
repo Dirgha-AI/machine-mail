@@ -1,14 +1,15 @@
 """Integration tests: Double Ratchet-keyed NIP-59 envelopes, persistence and forward secrecy."""
 from __future__ import annotations
 
+import base64
 import json
 import unittest
 from typing import Any
 
 from postboxd.crypto_hal import (
     HardwareEnclaveHAL,
-    aead_decrypt_key,
     compute_event_id,
+    curve_verify,
     nip44_conv_key,
     nip44_decrypt,
     nip44_encrypt,
@@ -70,6 +71,42 @@ class TestRatchetNip59Integration(unittest.TestCase):
         self.assertEqual(unwrapped["id"], rumor["id"])
         self.assertEqual(unwrapped["kind"], 1401)
         self.assertEqual(json.loads(unwrapped["content"])["human_markdown"], "body")
+
+    def test_ratcheted_nip17_kind14_roundtrip(self) -> None:
+        # NIP-17 private DM shape: kind-14 rumor inside seal 13 / gift wrap 1059,
+        # keyed by the Double Ratchet instead of the static NIP-44 conversation key.
+        rumor, wrap = self.alice_hal.build_and_wrap_nip59(
+            recipient_nostr_pub=self.bob_hal.nostr_pub_hex,
+            to_address="bob@local.mimp",
+            subject="dm",
+            intent="chat.dm",
+            human_markdown="nip-17 style",
+            typed_intent={},
+            thread_id="th-dm",
+            kind=14,
+            extra_tags=[["e", "ab" * 32]],
+            ratchet=self.alice,
+        )
+        self.assertEqual(rumor["kind"], 14)
+        self.assertEqual(wrap["kind"], 1059)
+        self.assertEqual(wrap["tags"], [["p", self.bob_hal.nostr_pub_hex]])
+        # The outer wrap is still a valid NIP-59 event: signature verifies.
+        self.assertTrue(
+            curve_verify(wrap["pubkey"], wrap["id"], wrap["sig"], "secp256k1")
+        )
+
+        unwrapped = self.bob_hal.unwrap_nip59(wrap, ratchet=self.bob)
+        self.assertEqual(unwrapped["kind"], 14)
+        self.assertEqual(unwrapped["id"], rumor["id"])
+        self.assertIn(["e", "ab" * 32], unwrapped["tags"])
+
+        # The NIP-59 event id binds the ratcheted content: a swapped header fails.
+        forged = dict(wrap)
+        content = json.loads(wrap["content"])
+        content["ratchet"] = {**content["ratchet"], "n": content["ratchet"]["n"] + 1}
+        forged["content"] = json.dumps(content)
+        with self.assertRaises(ValueError):
+            self.bob_hal.unwrap_nip59(forged, ratchet=self.bob)
 
     def test_ratchet_advances_after_reply(self) -> None:
         alice_dh_before = self.alice.dh_pub
@@ -203,17 +240,18 @@ class TestRatchetNip59Integration(unittest.TestCase):
 
     # -- default path unchanged --------------------------------------------
 
-    def test_no_ratchet_path_unchanged(self) -> None:
+    def test_no_ratchet_path_uses_bare_nip44_content(self) -> None:
         rumor, wrap = self._build(self.alice_hal, self.bob_hal)
-        wrap_content = json.loads(wrap["content"])
-        self.assertEqual(set(wrap_content), {"v", "payload"})
-        self.assertEqual(wrap_content["v"], "2")
+        self.assertIsInstance(wrap["content"], str)
+        self.assertFalse(wrap["content"].lstrip().startswith("{"))
+        self.assertEqual(base64.b64decode(wrap["content"])[0], 2)
 
         # Middle seal is still keyed by the static NIP-44 conversation key.
         conv = nip44_conv_key(self.bob_hal._nostr_priv, wrap["pubkey"])
-        seal = json.loads(aead_decrypt_key(conv, wrap_content))
+        seal = json.loads(nip44_decrypt(conv, wrap["content"]))
         self.assertEqual(seal["id"], compute_event_id(seal))
-        self.assertEqual(set(json.loads(seal["content"])), {"v", "payload"})
+        self.assertIsInstance(seal["content"], str)
+        self.assertFalse(seal["content"].lstrip().startswith("{"))
         self.assertEqual(self.bob_hal.unwrap_nip59(wrap)["id"], rumor["id"])
 
         # Ratchet-keyed and static contents are not interchangeable.
