@@ -76,6 +76,18 @@ def guarded_env(guard: Path, log: Path | None = None) -> dict[str, str]:
     return env
 
 
+def missing_build_tooling() -> list[str]:
+    """Build tooling the full dry run needs but postboxd never requires at runtime.
+
+    The project is stdlib-only by design (``dependencies = []``), so a bare
+    checkout cannot build a wheel; CI installs this tooling explicitly
+    (.github/workflows/tests.yml, "Install build tooling").
+    """
+    return [
+        name for name in ("build", "setuptools") if importlib.util.find_spec(name) is None
+    ]
+
+
 def run_script(*args: str, env: dict[str, str] | None = None, timeout: int = 900):
     return subprocess.run(
         [sys.executable, str(SCRIPT), *args],
@@ -96,6 +108,15 @@ def load_script_module():
 
 class TestFullDryRunWithoutNetwork(unittest.TestCase):
     def test_full_dry_run_on_the_repo_with_sockets_blocked(self) -> None:
+        missing = missing_build_tooling()
+        if missing:
+            self.skipTest(
+                "full dry run needs build tooling that is not installed here: "
+                + ", ".join(missing)
+                + " (not runtime dependencies; CI installs them - see "
+                '.github/workflows/tests.yml "Install build tooling"; locally: '
+                "python -m pip install build setuptools wheel)"
+            )
         with tempfile.TemporaryDirectory() as tmp:
             guard = write_guard(Path(tmp))
             log = Path(tmp) / "guard.log"

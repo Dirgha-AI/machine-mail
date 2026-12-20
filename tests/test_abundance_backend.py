@@ -79,11 +79,16 @@ class _MockDaemonHandler(BaseHTTPRequestHandler):
 
     def _send(self, code: int, payload: dict) -> None:
         body = json.dumps(payload).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            # A client may close after reading only the status line (e.g. an
+            # error response it refuses); the peer is gone, nothing to send.
+            pass
 
     def _authenticated(self, state: _MockDaemonState) -> tuple[bool, bool]:
         api_key = self.headers.get("x-api-key")

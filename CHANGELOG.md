@@ -1,5 +1,26 @@
 # Changelog — Postboxd (`MIMP`)
 
+## [Unreleased] — 2026-12-20 (CI health: red main tests)
+
+- **LND REST HODL adapter**: `postboxd/abundance_escrow.py` now imports
+  `urllib.request`; the missing import was swallowed by the adapter's
+  fallback `except`, so a live LND backend silently degraded to
+  `LND_REST_FALLBACK` instead of creating/settling the hold invoice. The
+  adapter now has a focused HTTP test (`tests/test_abundance_wiring.py`).
+- **Blob stream protocol**: `BlobStreamProtocol.read_get()` reads a GET
+  request on the responder side; without it a responder had no way to consume
+  the request before answering, leaving bytes that would be parsed as the
+  next frame header. The iroh/blob roundtrip tests now complete the
+  request/response exchange instead of racing a writer thread against socket
+  close (the `BrokenPipeError` flake).
+- **Release dry-run test**: skips with a documented reason when the build
+  tooling (`build`, `setuptools`) is absent - it is not a runtime dependency,
+  and CI installs it explicitly. A bare stdlib-only checkout no longer
+  reports red for a missing environment.
+- **Abundance mock daemon**: tolerates a client that closes after reading
+  only the status line, removing the `BrokenPipeError` noise (and its
+  teardown race) from the test output.
+
 ## [Unreleased] — 2026-12-19 (MM7 hardware enclaves)
 
 - **MM7 hardware enclaves:**
