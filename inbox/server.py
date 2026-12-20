@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from postboxd.ratelimit import TokenBucketLimiter
+from postboxd.verification import badge_catalog
 
 from .auth import AuthError, AuthPolicy, load_keys_from_env, verify_signed_request
 from .pwa import icon_png, manifest, service_worker
@@ -173,6 +174,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/taxonomy":
             self._json(200, taxonomy())
             return
+        if path == "/api/verification":
+            self._json(200, {"badges": badge_catalog(), **store.verification_state()})
+            return
         if path == "/api/avatars":
             self._json(200, {"avatars": store.list_avatars()})
             return
@@ -288,6 +292,22 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, resp)
             return
 
+        if path == "/api/verification/observe":
+            code, payload = store.observe_sender_key(
+                str(body.get("address", "")),
+                str(body.get("fingerprint", "")),
+                str(body.get("key", "")),
+                reason=str(body.get("reason", "contact_change")),
+                kt_seq=body.get("kt_seq") if isinstance(body.get("kt_seq"), int) else None,
+            )
+            self._json(code, payload)
+            return
+        if path == "/api/verification/decide":
+            code, payload = store.decide_sender_key(
+                str(body.get("address", "")), str(body.get("action", ""))
+            )
+            self._json(code, payload)
+            return
         if path == "/api/action":
             code, payload = store.apply_action(str(body.get("thread_id", "")), str(body.get("action", "")))
             self._json(code, payload)
