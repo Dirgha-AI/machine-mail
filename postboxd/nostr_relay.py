@@ -35,6 +35,7 @@ import sqlite3
 import struct
 import threading
 import time
+from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Sequence
 from urllib.parse import urlparse
 
@@ -80,6 +81,24 @@ def _is_lower_hex(value: Any, length: int) -> bool:
         and len(value) == length
         and all(ch in _HEX_LOWER for ch in value)
     )
+
+
+@dataclass(frozen=True)
+class IngestDecision:
+    """Result of a relay ingest: OK-message fields plus the HTTP-style status.
+
+    ``status_code`` is ``429`` (rate limited, ``retry_after`` seconds) or
+    ``421`` (banned/blocked); the OK message reason carries the matching
+    NIP-01 ``rate-limited:`` / ``blocked:`` machine prefix.
+    """
+
+    allowed: bool
+    reason: str = ""
+    status_code: int | None = None
+    retry_after: float = 0.0
+
+    def as_tuple(self) -> tuple[bool, str]:
+        return self.allowed, self.reason
 
 
 def validate_event_shape(ev: Any) -> str | None:
@@ -513,6 +532,8 @@ class _NostrRelayHandler(socketserver.StreamRequestHandler):
     def handle(self) -> None:
         relay: LocalNostrRelayServer = self.server.relay  # type: ignore[attr-defined]
         self._ws_mode = False
+        client_ip = str(self.client_address[0])
+        self._client_ip = client_ip
         self._challenge = secrets.token_hex(32)
         self._challenge_sent = False
         self._authed_pubkey: str | None = None
@@ -546,7 +567,7 @@ class _NostrRelayHandler(socketserver.StreamRequestHandler):
                 self._send_raw(["AUTH", self._challenge])
                 self._challenge_sent = True
             if first_line:
-                self._process_nip01_text(relay, first_line)
+                self._process_nip01_text(relay, first_line, client_ip)
             while True:
                 try:
                     raw = self.rfile.readline(MAX_FRAME_BYTES + 1)
@@ -557,7 +578,7 @@ class _NostrRelayHandler(socketserver.StreamRequestHandler):
                 line = raw.decode("utf-8", errors="replace").strip()
                 if not line:
                     continue
-                self._process_nip01_text(relay, line)
+                self._process_nip01_text(relay, line, client_ip)
         except (ConnectionResetError, BrokenPipeError, OSError):
             return
         finally:
@@ -610,6 +631,10 @@ class _NostrRelayHandler(socketserver.StreamRequestHandler):
         if upgrade == "websocket" or sec_key:
             if not sec_key:
                 self._send_http("400 Bad Request", {"Content-Type": "text/plain"}, b"missing Sec-WebSocket-Key")
+                return
+            admission = relay.admit_connection(self._client_ip)
+            if not admission.allowed:
+                self._write_http_denial(admission)
                 return
             accept_val = base64.b64encode(
                 hashlib.sha1((sec_key + WS_MAGIC_GUID).encode("ascii")).digest()
@@ -712,7 +737,21 @@ class _NostrRelayHandler(socketserver.StreamRequestHandler):
             )
 
     # ---- NIP-01 / 42 / 45 frame dispatch ----------------------------------
-    def _process_nip01_text(self, relay: LocalNostrRelayServer, line: str) -> None:
+    def _write_http_denial(self, admission: Any) -> None:
+        """Send a plain HTTP 429/421 response for a denied WebSocket upgrade."""
+        status = admission.http_status_line() or "429 Too Many Requests"
+        lines = [f"HTTP/1.1 {status}", "Connection: close", "Content-Length: 0"]
+        for name, value in admission.headers().items():
+            lines.append(f"{name}: {value}")
+        try:
+            self.wfile.write(("\r\n".join(lines) + "\r\n\r\n").encode("ascii"))
+            self.wfile.flush()
+        except OSError:
+            pass
+
+    def _process_nip01_text(
+        self, relay: LocalNostrRelayServer, line: str, ip: str | None = None
+    ) -> None:
         try:
             frame = json.loads(line)
         except json.JSONDecodeError:
@@ -725,9 +764,9 @@ class _NostrRelayHandler(socketserver.StreamRequestHandler):
         verb = frame[0]
         if verb == "EVENT" and len(frame) >= 2:
             ev = frame[1]
-            ok, reason = relay.ingest_event(ev, auth_pubkey=self._authed_pubkey)
+            decision = relay.ingest_event_ex(ev, auth_pubkey=self._authed_pubkey, ip=ip)
             ev_id = ev.get("id", "") if isinstance(ev, dict) else ""
-            self._send(["OK", ev_id, ok, reason])
+            self._send(["OK", ev_id, decision.allowed, decision.reason])
         elif verb == "AUTH" and len(frame) >= 2:
             ev = frame[1]
             ok, reason, pubkey = relay.verify_auth_event(ev, self._challenge)
@@ -893,6 +932,7 @@ class LocalNostrRelayServer:
         require_auth_matches_pubkey: bool = True,
         admin_token: str | None = None,
         negentropy_hook: Any = None,
+        admission: Any = None,
         max_subscriptions: int = DEFAULT_MAX_SUBSCRIPTIONS,
         max_filters: int = DEFAULT_MAX_FILTERS,
         max_limit: int = DEFAULT_MAX_LIMIT,
@@ -902,11 +942,16 @@ class LocalNostrRelayServer:
 
         # Optional policy hooks:
         #   policy(event) -> (accept: bool, reason: str) runs after id/signature
-        #   validation, before storage (e.g. postage/reputation).
+        #   validation, before storage (e.g. postage/reputation), or a
+        #   RelayPolicy with evaluate() -> PolicyDecision (status-coded).
         #   auth_policy(event, auth_pubkey) -> (accept, reason) additionally sees
         #   the connection's NIP-42 authenticated pubkey (None when anonymous).
         self.policy = policy
         self.auth_policy = auth_policy
+        # Optional AdmissionController: per-DID + per-IP buckets and a bounded
+        # blocklist, answering 429 (with Retry-After) or 421 for EVENT frames
+        # and WebSocket upgrades.
+        self.admission = admission
         self.relay_url = relay_url
         self.db_path = str(db_path) if db_path else None
         self.info = dict(info) if info else {}
@@ -1169,22 +1214,71 @@ class LocalNostrRelayServer:
                 continue
 
     # ---- ingest / query ---------------------------------------------------
+    def admit_connection(self, ip: str | None) -> Any:
+        """Admission decision for a new connection (allowed when unconfigured)."""
+        from .ratelimit import AdmissionDecision
+
+        if self.admission is None:
+            return AdmissionDecision(True)
+        return self.admission.admit(ip=ip)
+
+    @staticmethod
+    def _admission_denial(decision: Any) -> IngestDecision:
+        reason = decision.reason
+        if decision.status_code == 429:
+            retry = max(1, int(decision.retry_after) + (decision.retry_after % 1 > 0))
+            reason = f"{reason} (retry after {retry}s)"
+        return IngestDecision(False, reason, decision.status_code, decision.retry_after)
+
+    def _policy_commit(self, ev: dict[str, Any]) -> None:
+        commit = getattr(self.policy, "commit", None)
+        if callable(commit):
+            commit(ev)
+
+    def _policy_release(self, ev: dict[str, Any]) -> None:
+        release = getattr(self.policy, "release", None)
+        if callable(release):
+            release(ev)
+
     def ingest_event(
         self,
         ev: dict[str, Any],
         auth_pubkey: str | None = None,
     ) -> tuple[bool, str]:
+        """Legacy ``(allowed, reason)`` ingest; delegates to :meth:`ingest_event_ex`."""
+        return self.ingest_event_ex(ev, auth_pubkey=auth_pubkey).as_tuple()
+
+    def ingest_event_ex(
+        self,
+        ev: dict[str, Any],
+        *,
+        auth_pubkey: str | None = None,
+        ip: str | None = None,
+    ) -> IngestDecision:
+        """Validate, admit, run the pre-store policy, then store the event.
+
+        Returns an :class:`IngestDecision` carrying an HTTP-style ``status_code``
+        (429 rate-limited, 421 banned/blocked) so callers can surface NIP-01
+        ``rate-limited:`` / ``blocked:`` reasons or HTTP ``Retry-After``.
+        """
         if not isinstance(ev, dict):
-            return False, validate_event_shape(ev) or "invalid: event must be a JSON object"
+            return IngestDecision(False, validate_event_shape(ev) or "invalid: event must be a JSON object")
         kind = ev.get("kind", -1)
         if isinstance(kind, int) and kind == 13:
-            return False, "blocked: NIP-59 Seal must be wrapped in kind:1059"
+            return IngestDecision(False, "blocked: NIP-59 Seal must be wrapped in kind:1059")
         if isinstance(kind, int) and kind in (14, 15):
-            return False, "blocked: NIP-17 inner rumors must be wrapped in kind:1059"
+            return IngestDecision(False, "blocked: NIP-17 inner rumors must be wrapped in kind:1059")
         if isinstance(kind, int) and kind in (1401, 1402, 1403):
-            return False, "blocked: NIP-MIMP inner rumors must be wrapped in kind:1059 or a group epoch message"
+            return IngestDecision(False, "blocked: NIP-MIMP inner rumors must be wrapped in kind:1059 or a group epoch message", 421)
         if isinstance(kind, int) and kind == AUTH_KIND:
-            return False, "invalid: AUTH events must be sent with the AUTH frame"
+            return IngestDecision(False, "invalid: AUTH events must be sent with the AUTH frame")
+
+        # L0 admission, phase 1: the per-IP bucket runs first because it is
+        # cheap and protects the expensive id/signature verification below.
+        if self.admission is not None:
+            pre = self.admission.admit(ip=ip)
+            if not pre.allowed:
+                return self._admission_denial(pre)
 
         ev_id = ev.get("id", "")
         pubkey = ev.get("pubkey", "")
@@ -1192,71 +1286,97 @@ class LocalNostrRelayServer:
 
         shape_error = validate_event_shape(ev)
         if shape_error:
-            return False, shape_error
+            return IngestDecision(False, shape_error)
 
         now = int(self._now())
         expiration, exp_error = _expiration_from_tags(ev.get("tags", []))
         if exp_error:
-            return False, exp_error
+            return IngestDecision(False, exp_error)
         if expiration is not None and expiration <= now:
-            return False, "invalid: event has expired"
+            return IngestDecision(False, "invalid: event has expired")
 
         legacy_id_form = False
         if compute_event_id(ev) != ev_id:
             # Pre-fix events were persisted with a non-canonical id (json.dumps defaults).
             # Accept them for backward compatibility, but flag the deprecated form.
             if hashlib.sha256(legacy_event_json(ev).encode("utf-8")).hexdigest() != ev_id:
-                return False, "invalid: event id does not match its content"
+                return IngestDecision(False, "invalid: event id does not match its content")
             legacy_id_form = True
 
         if not curve_verify(pubkey, ev_id, sig, "secp256k1"):
-            return False, "invalid: secp256k1 signature verification failed"
+            return IngestDecision(False, "invalid: secp256k1 signature verification failed")
+
+        # L0 admission, phase 2: the per-DID bucket runs only after the
+        # signature proves the sender owns that pubkey, so forged events cannot
+        # drain a victim's bucket.
+        if self.admission is not None:
+            post = self.admission.admit(did=pubkey)
+            if not post.allowed:
+                return self._admission_denial(post)
 
         # Admin bans (NIP-86 hook)
         with self._lock:
             if pubkey in self._banned_pubkeys:
-                return False, "blocked: pubkey is banned"
+                return IngestDecision(False, "blocked: pubkey is banned")
             if ev_id in self._banned_events:
-                return False, "blocked: event is banned"
+                return IngestDecision(False, "blocked: event is banned")
 
         # NIP-42 auth requirement / policy hooks
         if self.require_auth or kind in self.auth_required_kinds:
             if not auth_pubkey:
-                return False, "auth-required: authentication required"
+                return IngestDecision(False, "auth-required: authentication required")
             if self.require_auth_matches_pubkey and auth_pubkey != pubkey:
-                return False, "auth-required: authenticated pubkey does not match event author"
+                return IngestDecision(False, "auth-required: authenticated pubkey does not match event author")
         if self.policy is not None:
-            accepted, reason = _call_policy_hook(self.policy, ev, auth_pubkey)
-            if not accepted:
-                return False, f"blocked by policy: {reason}"
+            evaluate = getattr(self.policy, "evaluate", None)
+            if callable(evaluate):
+                policy_decision = evaluate(ev, ip=ip)
+                if not policy_decision.allowed:
+                    reason = policy_decision.reason or "rejected"
+                    if policy_decision.status_code in (421, 429):
+                        reason = policy_decision.reason_with_prefix()
+                    else:
+                        reason = f"blocked by policy: {reason}"
+                    return IngestDecision(
+                        False,
+                        reason,
+                        policy_decision.status_code,
+                        policy_decision.retry_after,
+                    )
+            else:
+                accepted, reason = _call_policy_hook(self.policy, ev, auth_pubkey)
+                if not accepted:
+                    return IngestDecision(False, f"blocked by policy: {reason}")
         if self.auth_policy is not None:
             accepted, reason = _call_policy_hook(self.auth_policy, ev, auth_pubkey)
             if not accepted:
-                return False, f"blocked by policy: {reason}"
+                return IngestDecision(False, f"blocked by policy: {reason}")
 
         broadcast = False
+        stored = False
         with self._lock:
             self._purge_expired_locked()
             created_at = int(ev.get("created_at", 0))
 
             # NIP-09 tombstones: do not resurrect deleted events / coordinates.
             if (ev_id, pubkey) in self._deleted_ids:
-                return False, "blocked: event was deleted (NIP-09)"
+                return IngestDecision(False, "blocked: event was deleted (NIP-09)")
             if is_replaceable_kind(kind) or is_addressable_kind(kind):
                 d_tag = event_d_tag(ev) if is_addressable_kind(kind) else ""
                 tomb_ts = self._deleted_coords.get((pubkey, kind, d_tag))
                 if tomb_ts is not None and created_at <= tomb_ts:
-                    return False, "blocked: event was deleted (NIP-09)"
+                    return IngestDecision(False, "blocked: event was deleted (NIP-09)")
 
             # Duplicate exact event id.
             if ev_id in self.events:
-                return True, "duplicate: already have this event"
+                return IngestDecision(True, "duplicate: already have this event")
 
             # NIP-09 deletion request (kind 5): delete referenced events, then store request.
             if kind == DELETE_KIND:
                 self._apply_deletion_locked(ev)
                 self._store_event_locked(ev, expiration)
                 broadcast = True
+                stored = True
             elif is_ephemeral_kind(kind):
                 # NIP-01: ephemeral events are validated/broadcast but never stored.
                 broadcast = True
@@ -1269,11 +1389,13 @@ class LocalNostrRelayServer:
                     cur_ts = max(int(e.get("created_at", 0)) for e in existing)
                     cur_id = min(str(e.get("id", "")) for e in existing if int(e.get("created_at", 0)) == cur_ts)
                     if created_at < cur_ts or (created_at == cur_ts and ev_id > cur_id):
-                        return True, "duplicate: have newer event"
+                        return IngestDecision(True, "duplicate: have newer event")
                     for old in existing:
                         self._delete_stored_event_locked(str(old["id"]))
+                        self._policy_release(old)
                 self._store_event_locked(ev, expiration)
                 broadcast = True
+                stored = True
             elif is_addressable_kind(kind):
                 d_tag = event_d_tag(ev)
                 existing = [
@@ -1286,18 +1408,26 @@ class LocalNostrRelayServer:
                     cur_ts = max(int(e.get("created_at", 0)) for e in existing)
                     cur_id = min(str(e.get("id", "")) for e in existing if int(e.get("created_at", 0)) == cur_ts)
                     if created_at < cur_ts or (created_at == cur_ts and ev_id > cur_id):
-                        return True, "duplicate: have newer event"
+                        return IngestDecision(True, "duplicate: have newer event")
                     for old in existing:
                         self._delete_stored_event_locked(str(old["id"]))
+                        self._policy_release(old)
                 self._store_event_locked(ev, expiration)
                 broadcast = True
+                stored = True
             else:
                 self._store_event_locked(ev, expiration)
                 broadcast = True
+                stored = True
 
+        if stored:
+            self._policy_commit(ev)
         if broadcast:
             self._broadcast_event(ev)
-        return True, "ok (legacy id form; deprecated)" if legacy_id_form else ""
+        return IngestDecision(True, "ok (legacy id form; deprecated)" if legacy_id_form else "")
+
+
+
 
     def _query_locked(self, filters: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         snapshot = list(self.events.values())
