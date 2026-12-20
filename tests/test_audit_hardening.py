@@ -152,7 +152,9 @@ class TestMetadataAndSBOM(unittest.TestCase):
     def test_metadata_check_passes(self) -> None:
         summary = check_metadata.check_project()
         self.assertEqual(summary["name"], "postboxd")
-        self.assertEqual(summary["version"], "0.5.0")
+        import tomllib
+        expected_version = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+        self.assertEqual(summary["version"], expected_version)
         proc = subprocess.run(
             [sys.executable, str(SCRIPTS / "check_metadata.py")],
             cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=60,
@@ -167,7 +169,9 @@ class TestMetadataAndSBOM(unittest.TestCase):
         self.assertTrue(doc["serialNumber"].startswith("urn:uuid:"))
         component = doc["metadata"]["component"]
         self.assertEqual(component["name"], "postboxd")
-        self.assertEqual(component["version"], "0.5.0")
+        import tomllib
+        expected_version = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+        self.assertEqual(component["version"], expected_version)
         self.assertIn("purl", component)
         self.assertTrue(doc["components"] == [], "runtime deps must stay empty")
         self.assertNotIn("timestamp", doc["metadata"])

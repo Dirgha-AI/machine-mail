@@ -1,6 +1,10 @@
 # Changelog — Postboxd (`MIMP`)
 
-## [Unreleased] — 2026-12-20 (CI health: red main tests)
+## [`v0.6.0`] - 2026-12-20
+
+MM track: 15 PRs merged (Nostr wire conformance, relay completeness, identity & discovery, forward secrecy + PQ seam, transport honesty, hardware enclaves, verification UX + key transparency proofs, spam policy, payments, TLS gateway + PWA, agent tooling, audit prep, release readiness) and CI repair. README rewritten in plain language. 1,000+ tests green in CI (Ubuntu 3.11-3.13, Windows 3.12, audit gates).
+
+### — 2026-12-20 (CI health: red main tests)
 
 - **LND REST HODL adapter**: `postboxd/abundance_escrow.py` now imports
   `urllib.request`; the missing import was swallowed by the adapter's
@@ -21,7 +25,7 @@
   only the status line, removing the `BrokenPipeError` noise (and its
   teardown race) from the test output.
 
-## [Unreleased] — 2026-12-19 (MM7 hardware enclaves)
+### — 2026-12-19 (MM7 hardware enclaves)
 
 - **MM7 hardware enclaves:**
   - Factory CA fails closed: the CLI (`init`, `serve`, `join`) refuses the
@@ -43,7 +47,7 @@
     verifier.
   - `SECURITY.md` updated to match actual behaviour (enforced vs probe-only
     vs dev-CA caveat); tests for CA negatives, probe matrix and attestation.
-## [Unreleased] — 2026-12-19 (MM9 spam/reputation relay policy)
+### — 2026-12-19 (MM9 spam/reputation relay policy)
 
 - **Spam/reputation relay policy (MM9)**: `postboxd/relay_policy.py` adds a pre-store
   `RelayPolicy` with pluggable PoW (NIP-13 over the event id, committed target never
@@ -58,7 +62,7 @@
 - Deterministic structured fuzz (`tests/test_spam_policy_fuzz.py`): 100,000 policy
   mutations + 20,000 adapter payloads + 20,000 admission ops, no crash, bounded tables.
 - Docs: `docs/31-SPAM-POLICY-REPUTATION.md`; `docs/20` status/roadmap updated.
-## [Unreleased] — 2026-12-19 (MM13 audit prep & hardening)
+### — 2026-12-19 (MM13 audit prep & hardening)
 
 - Threat model (`docs/31-THREAT-MODEL.md`) covering keys, relay, storage, network transports, enclaves, payments and build/supply chain; every STRIDE row has a mitigation/test or an explicit accepted risk.
 - `SECURITY.md` rewritten to match actual behaviour (signed-request auth opt-in, SSE exemption, gateway login/TLS posture, demo CA, group-epoch ratchet vs RFC 9420 MLS, enclave coverage, at-rest key, webhook/rate-limit/key-transparency/UCAN scope, no independent audit).
@@ -69,7 +73,7 @@
 - CI (`.github/workflows/tests.yml`): unit-test matrix Python 3.11-3.13 on Linux + 3.12 on Windows plus an `audit-gates` job on Linux and Windows running the claim map, license, metadata, SBOM, reproducibility and package-smoke gates.
 - Tests: `tests/test_audit_hardening.py` for claim map, license gate, metadata/SBOM, reproducibility compare and package smoke.
 
-## [Unreleased] — 2026-12-19 (MM6 transport truth)
+### — 2026-12-19 (MM6 transport truth)
 
 - **Transport capability registry** (`postboxd/transport_registry.py`): every bearer declares availability plus an honesty label (`real` / `simulated` / `mock` / `unavailable`) and a licence boundary (`permissive` / `injectable-only` / `not-bundled`). Exposed as `postbox transports [--json] [--blossom-url URL]`; docs and UIs read the same matrix instead of over-claiming.
 - **Transport adapters** (`postboxd/transport_adapters.py`, stdlib only):
@@ -82,7 +86,7 @@
 - **Fixed** a pre-existing socketpair race in `tests/test_iroh_blobs.py` (sender closed the stream before the receiver wrote its GET request).
 - No new runtime dependencies; no third-party transport code bundled.
 
-## [Unreleased] — 2026-12-19 (relay completeness)
+### — 2026-12-19 (relay completeness)
 
 - **Relay completeness (`postboxd/nostr_relay.py`, `postboxd/nostr_ws_client.py`):**
   - NIP-11 relay information document over HTTP `GET` (`Accept: application/nostr+json`) on the relay port.
@@ -98,7 +102,7 @@
 - **Docs:** `docs/01-PROTOCOL-SPEC-MIMP.md`, `docs/08-NIP-MIMP-SPEC.md`, and new `docs/31-NOSTR-RELAY.md`.
 - **Tests:** `tests/test_nostr_relay_mm2.py` (20 tests covering NIP-11/42/45/09/40/65/86, live subs, kind ranges, persistence).
 
-## [Unreleased] — 2026-12-19
+### — 2026-12-19
 
 - Release readiness (owner-gated): `docs/35-RELEASE-CHECKLIST.md` (version bump,
   changelog cut, build/sign, SBOM, test matrix, PyPI trusted publisher,
@@ -108,14 +112,14 @@
   points, proves the CycloneDX SBOM is reproducible and prints the upload plan
   while performing zero uploads or network calls (`tests/test_release_dry_run.py`
   blocks sockets in every child process to prove it).
-## [Unreleased] — MM10 mobile/desktop clients
+### — MM10 mobile/desktop clients
 
 - IMAP/SMTP gateway: STARTTLS (default) or implicit TLS; cleartext credentials refused by default (`--allow-cleartext-mailgw` is a dev-only opt-in). SASL PLAIN/LOGIN accepted over TLS only; IMAP `IDLE`/`APPEND` supported.
 - Per-device app passwords (`inbox/mailauth.py`): PBKDF2-HMAC-SHA256 hashes with per-password salt, scopes (`imap`/`smtp`), expiry and revoke, failure counting with lockout. Managed via `python -m inbox app-password create|list|revoke` and persisted in the Inbox SQLite DB.
 - PWA assets (`inbox/pwa.py`): manifest, deterministic PNG icons, service worker with an explicit offline boundary (app shell cached; `/api/*` and non-GET requests never cached).
 - Docs: `docs/29-ANDROID-AND-EXTERNAL-MAIL.md` rewritten (client settings, PWA/iOS notes, protocol-level test honesty), deterministic settings-card HTML, and docs/24, docs/27, docs/30, README, SECURITY updated.
 - Tests: `test_mailauth.py`, `test_mailgw_tls_auth.py`, `test_pwa_manifest.py`; `test_inbox_mailgw.py` moved to TLS.
-## [Unreleased] — 2026-12-19 (MM8 verification UX & key transparency)
+### — 2026-12-19 (MM8 verification UX & key transparency)
 
 ### Added
 - RFC 9162 consistency proofs in `postboxd/keytransparency.py`: `consistency_proof()` generation and offline `verify_consistency()` verification (exhaustively tested for every prefix pair up to 17 leaves, plus tamper cases).
@@ -130,13 +134,13 @@
 
 ### Changed
 - Inbox thread JSON includes a `verification` view and a pending key change surfaces the thread as `input-required`.
-## [Unreleased] — 2026-12-19 (payments: Cashu wallet client, settlement receipts)
+### — 2026-12-19 (payments: Cashu wallet client, settlement receipts)
 
 - **Cashu wallet-shaped client** (`postboxd/payments/cashu_wallet.py`): mint quote/mint, send/receive, swap and check-state over an injectable HTTP transport; real BDHKE blind/unblind over the repo's secp256k1; NUT-12 DLEQ verification when the mint provides it, otherwise an explicit `keyset-only` limited level; V3 `cashuA` token encode/decode (V4 `cashuB` rejected explicitly); local replay plus mint `SPENT`/`PENDING` double-spend handling; in-memory `DryRunMintTransport` for offline runs.
 - **Abundance HODL settlement adapter** (`postboxd/payments/settlement.py`): maps create/settle onto the existing daemon client; testnet by default; mainnet refused unless explicitly allowed and then warns loudly; idempotent `settle` (replay returns the same receipt, no second backend call; key/order reuse conflicts); dry-run backend.
 - **Signed settlement receipts**: canonical JSON + from-spec Ed25519 (`postboxd/payments/ed25519.py`, RFC 8032 vectors); verify and tamper detection; carries order id, amount, unit, mint, network, payment hash and preimage hash (never the preimage).
 - **Dry-run mode**: `python -m postboxd.payments` runs the full Cashu + settlement flow against in-memory fakes and prints the plan with zero network calls; `tests/test_postage_live.py` is the opt-in live testnet check (skipped by default); `docs/31-PAYMENTS-AND-SETTLEMENT.md` documents the live testnet checklist.
-## [Unreleased] — 2026-12-19 (MM5 forward secrecy + PQ spike)
+### — 2026-12-19 (MM5 forward secrecy + PQ spike)
 
 ### Added
 - **Double Ratchet conformance vectors** (`tests/vectors/double_ratchet_v1.json`, `tests/test_ratchet_vectors.py`): pinned 12-step transcript covering bidirectional DH ratchets, an out-of-order message served from a skipped key, counters and skipped-key state, checked against a spec-literal reference model. Provenance: constructed from the public Double Ratchet specification (no official vector file is vendored); not an external conformance claim.
@@ -148,7 +152,7 @@
 
 ### Changed
 - `postboxd/ratchet.py`: deterministic DH injection seam for vectors (`dh_key_factory`, default CSPRNG) and `from_dict` now rejects state whose `dh_pub` does not match `dh_priv`.
-## [Unreleased] — 2026-12-19 (PAY3 Abundance adapter hardening)
+### — 2026-12-19 (PAY3 Abundance adapter hardening)
 
 - Added `postboxd/abundance_backend.py`: `AbundanceBackend` HTTP adapter with
   Bearer/API-key auth + `X-CSRF-Token`/double-submit cookie headers, `/api/health`
@@ -170,7 +174,7 @@
   policy denial without debit, timeout mapping, AP2 fixture vectors and escrow-id
   persistence; updated `tests/test_abundance_wiring.py` labels.
 - Docs: `docs/26-PAID-INBOX.md` (Abundance rail), `docs/28-DEMO-SCRIPT.md`.
-## [Unreleased] — 2026-12-19 (MM3 identity & discovery)
+### — 2026-12-19 (MM3 identity & discovery)
 
 - NIP-05 resolver (`postboxd/discovery.py`): `name@domain` / `_@domain`, injectable HTTPS fetcher, redirect rejection, lowercase-hex pubkey validation, optional relay hints, TTL cache, typed error taxonomy.
 - `did:web` resolver: `.well-known/did.json` and path/port URL mapping, document `id` binding, `verificationMethod` key extraction (multibase/base58/hex/JWK), TTL cache, honest encoding-only key validation.
@@ -179,7 +183,7 @@
 - Address book (`postboxd/address_book.py`): SQLite contacts (pubkey/DID, relays, labels, name/NIP-05) with CRUD, validation, duplicate checks and persisted self relays.
 - QR onboarding (`postboxd/onboarding.py`): `mimp://onboard?...` payload encode/parse round-trip and SVG QR rendering; QR encoder extended to versions 1–10 (raises instead of truncating oversized payloads).
 - CLI: `postbox status` (DIDs/npub/relays/contacts/honest limits, human + `--json`) and `postbox onboard` (URI/payload/QR SVG); docs/31 added; 66 new offline tests.
-## [Unreleased] — 2026-12-19 (NIP-59/NIP-17 wire conformance)
+### — 2026-12-19 (NIP-59/NIP-17 wire conformance)
 
 ### Fixed
 - **NIP-59 wire format:** `kind:13` Seal and `kind:1059` Gift-Wrap `content` are now the bare NIP-44 v2 base64 ciphertext string (per NIP-59) instead of a JSON envelope. Legacy JSON-envelope wraps (`{"v":"2","payload":"..."}`) are still detected and decrypted on read for backward compatibility. Canonical NIP-01 ids and BIP-340 signatures are enforced on Seal/Wrap layers, Seal tags must be empty, and the Seal signer must equal the rumor `pubkey`.
@@ -197,7 +201,7 @@
 - Key transparency log (`postboxd/keytransparency.py`: Merkle inclusion proofs, signed checkpoints, split-view detection).
 - Paper v0.5.
 
-## [`Unreleased`] — 2026-12-19 (MM11 agent tooling)
+### — 2026-12-19 (MM11 agent tooling)
 
 - Tool scopes (`postboxd/tool_scopes.py`): UCAN-style signed, expiring, attenuable capabilities for MCP tool calls; tool-only policy (no wildcard resource/intent), trusted-root chain, caller binding, deny by default. `InboxMCPServer` enforces a scope per call and filters `tools/list`; 12 tests including escalation attempts.
 - A2A Agent Card (`postboxd/a2a_card.py`): spec-shaped A2A v1.0 card with skills and UCAN Bearer security, served at `/.well-known/agent-card.json` (`application/a2a+json`); dependency-free conformance validator + endpoint tests.
@@ -242,7 +246,7 @@ All notable architectural, cryptographic, protocol, and commercial clearinghouse
 
 ---
 
-## [Unreleased] — 2026-12-19 (naming & claims cleanup)
+### — 2026-12-19 (naming & claims cleanup)
 
 ### Changed (documentation and UI text only — no behavioural change)
 - **Group construction named accurately:** the group ratchet is `GroupEpochRatchet` — an HKDF/SHA-256 epoch-key ratchet modelled on MLS semantics, **not RFC 9420 MLS**. Public class/table names such as `MLSTeamInbox` are retained for API stability, and legacy wire labels (`MLS_PRIVATE_MESSAGE`, `MLS_BROADCAST_DELIVERED`) are unchanged for compatibility. Remaining "MLS" mentions in docs are either clearly labelled interoperability/roadmap references (Marmot, OpenMLS, RFC 9420) or removed.
@@ -252,7 +256,7 @@ All notable architectural, cryptographic, protocol, and commercial clearinghouse
 
 ---
 
-## [Unreleased] — 2026-12-19 (pre-publication hardening)
+### — 2026-12-19 (pre-publication hardening)
 
 ### Security fixes
 - **Loopback-by-default CLI:** `postbox serve` previously bound the JMAP/webmail server to `0.0.0.0` while SMTP/IMAP/relay were loopback-only. All servers now bind `--host` (default `127.0.0.1`); non-loopback binds print a warning.
