@@ -245,5 +245,6 @@ Laptop beats:
   `serve --host --port --db --no-mailgw --imap-port --smtp-port --tls-cert
   --tls-key`, `app-password create --db --user --label --scope --ttl-days`;
   `/healthz` exists in `inbox/server.py`.
-- **No physical phone was driven from this environment.** The phone steps are
-  for the owner to run.
+- **Phone run:** K-9 Mail on Android was verified on 2026-12-21 over Tailscale
+  (INBOX synced after trusting the self-signed cert). The PWA phone install
+  steps are still for the owner to run.

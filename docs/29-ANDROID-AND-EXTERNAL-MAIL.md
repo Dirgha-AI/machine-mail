@@ -4,8 +4,10 @@
 
 The gateway is a protocol-level surface: it speaks standard IMAP4rev1 and SMTP so
 existing mail clients work. Tests use real stdlib clients and scripted protocol
-sessions; **no physical phone or desktop client has been run in this build
-environment**. That distinction is kept everywhere below.
+sessions; **a physical K-9 Mail on Android device was verified on 2026-12-21**
+(INBOX synced over Tailscale with the self-signed cert trusted, after the K-9
+compatibility patch in `inbox/mailgw.py`). Thunderbird desktop has not been run.
+That distinction is kept everywhere below.
 
 ## 1. Surfaces
 
@@ -147,10 +149,13 @@ Covered by `tests/test_mailgw_tls_auth.py`, `tests/test_inbox_mailgw.py` and
   the TLS self-check for both implicit TLS and STARTTLS with the generated
   pure-stdlib certificate.
 
-**Not tested:** a real K-9 or Thunderbird binary against this gateway, and no
-new screenshot. This environment has no browser or Android device. The
-deterministic settings card is `docs/screenshots/mailgw-settings-card.html`;
-rendering it to a PNG is an open manual step.
+**Device-verified (2026-12-21):** K-9 Mail on Android (Samsung) connected over
+Tailscale, trusted the self-signed certificate (installed as a user CA), and
+synced the INBOX (6 threads). The K-9 compatibility patch in `inbox/mailgw.py`
+adds `STATUS`, `ID`, `NAMESPACE`, `ENVELOPE`, `BODYSTRUCTURE` and header-field
+fetches. **Not tested:** Thunderbird desktop. The deterministic settings card is
+`docs/screenshots/mailgw-settings-card.html`; rendering it to a PNG is an open
+manual step.
 
 ## 6. Android PWA / wrapper
 
