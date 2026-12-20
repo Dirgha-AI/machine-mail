@@ -17,7 +17,9 @@ class TestStoreGmailOps(unittest.TestCase):
         self.store = InboxStore()
 
     def test_compose_creates_sent_thread(self) -> None:
-        code, payload = self.store.compose("laptop@dirgha.mail", "cnc-01@dirgha.mail", "Shift note", "Run warm-up at 8.")
+        # External recipients go to Sent; local @dirgha.mail recipients are delivered to INBOX
+        # (see tests/test_compose_local.py).
+        code, payload = self.store.compose("laptop@dirgha.mail", "partner@example.org", "Shift note", "Run warm-up at 8.")
         self.assertEqual(code, 200)
         tid = payload["thread"]["id"]
         self.assertEqual(payload["thread"]["folder"], "sent")

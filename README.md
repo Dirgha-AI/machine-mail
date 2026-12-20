@@ -126,7 +126,7 @@ python -m inbox serve --port 8090
 
 - **No independent security audit yet** — scope and budget are in [`docs/32-AUDIT-RFP.md`](docs/32-AUDIT-RFP.md).
 - **Pure-Python curve arithmetic is not constant-time**; the built-in factory CA is a demo CA (`FACTORY_CA_IS_DEMO`).
-- **Legacy internet mail** (to/from `@gmail.com`) needs a domain + MX/DKIM gateway; compose writes to the local Sent folder.
+- **Legacy internet mail** (to/from `@gmail.com`) needs a domain + MX/DKIM gateway; compose to a local `@dirgha.mail` recipient is delivered to the Inbox, while external recipients are saved in the local Sent folder (no outbound SMTP).
 - **Payment rails** are mock-tested; no live provider keys are connected. Refund-on-reply and slash exist as escrow-engine policy methods and are unit-tested, but the store/compose reply path does not call them yet.
 - **Relay:** NIP-77 is a hook only; full negentropy is not implemented. **BLE/LoRa/Iroh** are framing models or optional extras. **MLS** lives in an OpenMLS sidecar (in-process epochs are a ratchet, not RFC 9420).
 - **Browser console is not behind session auth yet** — `INBOX_AUTH_KEYS` covers API/MCP clients only. Do not expose the console to the public internet until [ROADMAP M0.2](ROADMAP.md) lands.

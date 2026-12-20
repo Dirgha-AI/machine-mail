@@ -436,9 +436,11 @@ class InboxStore:
             n = len([t for t in self.threads if t["id"].startswith("th-c")]) + 1
             tid = f"th-c{n:03d}"
             mid = f"m-c{n:03d}"
+            local_recipient = to_addr.lower().endswith("@" + self.org.lower())
             msg = {
                 "id": mid,
                 "from": from_addr or f"laptop@{self.org}",
+                "to": to_addr,
                 "from_did": "did:key:zQ3shOperator",
                 "trust": VERIFIED_MACHINE,
                 "trust_score": 900,
@@ -451,9 +453,10 @@ class InboxStore:
                 "attachments": metas,
             }
             thread = {
-                "id": tid, "subject": subject, "from": msg["from"], "from_did": msg["from_did"],
+                "id": tid, "subject": subject, "from": msg["from"], "to": to_addr,
+                "from_did": msg["from_did"],
                 "trust": VERIFIED_MACHINE, "trust_score": 900, "created_at": msg["created_at"],
-                "folder": "sent", "messages": [msg],
+                "folder": "inbox" if local_recipient else "sent", "messages": [msg],
             }
             self.threads.insert(0, thread)
             self._event(tid, "compose", f"new message to {to_addr}")
