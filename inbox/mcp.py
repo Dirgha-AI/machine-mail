@@ -5,11 +5,15 @@ uses, over JSON-RPC 2.0 on stdin/stdout. Tool taxonomy is modelled on the
 open-source agent-mail landscape (OpenAgentEmail's mail/task/approval split).
 
 Run:  python -m inbox mcp
+      python -m inbox mcp --api http://127.0.0.1:8090   (bridge to a live server)
 """
 from __future__ import annotations
 
 import json
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 from typing import Any
 
 from postboxd.tool_receipts import ReceiptIssuer
@@ -248,6 +252,217 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 
+class _RemoteAttachments:
+    """Attachment lookup backed by GET /api/attach/<hash>."""
+
+    def __init__(self, store: "RemoteInboxStore") -> None:
+        self._store = store
+
+    def get(self, content_hash: str) -> dict[str, Any] | None:
+        code, raw, headers = self._store._request(
+            "GET", "/api/attach/" + urllib.parse.quote(str(content_hash), safe="")
+        )
+        if code == 404:
+            return None
+        if code != 200:
+            raise RuntimeError(f"GET /api/attach failed ({code})")
+        filename = headers.get_filename() if headers is not None else None
+        mime = headers.get_content_type() if headers is not None else "application/octet-stream"
+        return {
+            "hash": str(content_hash),
+            "filename": filename or "attachment.bin",
+            "mime": mime,
+            "size": len(raw),
+            "data": raw,
+        }
+
+
+class RemoteInboxStore:
+    """HTTP adapter: backs MCP tools with a live `inbox serve` process.
+
+    Every method mirrors the subset of InboxStore that the MCP handlers use,
+    implemented over the server's existing /api/* JSON endpoints so that an
+    agent reading or replying through MCP changes the same inbox the console
+    and phone show.
+    """
+
+    def __init__(self, api_url: str, timeout: float = 10.0) -> None:
+        self.api_url = api_url.rstrip("/")
+        self.timeout = timeout
+        self.attachments = _RemoteAttachments(self)
+
+    # ---- transport -------------------------------------------------------
+    def _request(
+        self, method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> tuple[int, bytes, Any]:
+        url = self.api_url + path
+        data = None
+        headers = {"Accept": "application/json"}
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return resp.status, resp.read(), resp.headers
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read(), exc.headers
+        except (urllib.error.URLError, OSError) as exc:
+            raise RuntimeError(
+                f"inbox API bridge unreachable at {self.api_url} ({method} {path}): {exc}"
+            ) from exc
+
+    def _json(
+        self, method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> tuple[int, dict[str, Any]]:
+        code, raw, _ = self._request(method, path, payload)
+        try:
+            parsed = json.loads(raw.decode("utf-8")) if raw else {}
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            parsed = {"error": raw.decode("utf-8", "replace")[:200]}
+        if not isinstance(parsed, dict):
+            parsed = {"value": parsed}
+        return code, parsed
+
+    def _get_ok(self, path: str) -> dict[str, Any]:
+        code, payload = self._json("GET", path)
+        if code != 200:
+            raise RuntimeError(f"GET {path.split('?', 1)[0]} failed ({code}): {payload.get('error', payload)}")
+        return payload
+
+    def _post(self, path: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        return self._json("POST", path, payload)
+
+    # ---- reads -----------------------------------------------------------
+    def state(self) -> dict[str, Any]:
+        return self._get_ok("/api/state")
+
+    def thread(self, thread_id: str) -> dict[str, Any] | None:
+        code, payload = self._json(
+            "GET", "/api/thread/" + urllib.parse.quote(str(thread_id), safe="")
+        )
+        if code == 404:
+            return None
+        if code != 200:
+            raise RuntimeError(f"GET /api/thread failed ({code}): {payload.get('error', payload)}")
+        return payload
+
+    def search(self, query: str) -> list[dict[str, Any]]:
+        payload = self._get_ok("/api/search?" + urllib.parse.urlencode({"q": query or ""}))
+        return payload.get("threads", [])
+
+    def list_avatars(self) -> list[dict[str, Any]]:
+        return self._get_ok("/api/avatars").get("avatars", [])
+
+    def get_price_policy(self, recipient: str) -> dict[str, Any]:
+        return self._get_ok("/api/price?" + urllib.parse.urlencode({"recipient": recipient}))
+
+    def list_bids(self, recipient: str | None = None) -> list[dict[str, Any]]:
+        payload = self._get_ok("/api/bids?" + urllib.parse.urlencode({"recipient": recipient or ""}))
+        return payload.get("bids", [])
+
+    def earnings(self, recipient: str) -> dict[str, Any]:
+        return self._get_ok("/api/earnings?" + urllib.parse.urlencode({"recipient": recipient}))
+
+    def receipts(self, recipient: str | None = None) -> list[dict[str, Any]]:
+        payload = self._get_ok(
+            "/api/earnings?" + urllib.parse.urlencode({"recipient": recipient or "laptop@dirgha.mail"})
+        )
+        return payload.get("receipts", [])
+
+    # ---- writes ----------------------------------------------------------
+    def apply_action(self, thread_id: str, action: str) -> tuple[int, dict[str, Any]]:
+        return self._post("/api/action", {"thread_id": thread_id, "action": action})
+
+    def assign_avatar(self, thread_id: str, avatar_id: str) -> tuple[int, dict[str, Any]]:
+        return self._post("/api/assign", {"thread_id": thread_id, "avatar_id": avatar_id})
+
+    def run_swarm(self, thread_id: str, max_legs: int = 3) -> tuple[int, dict[str, Any]]:
+        return self._post("/api/swarm", {"thread_id": thread_id, "max_legs": max_legs})
+
+    def set_price_policy(self, recipient: str, **kwargs: Any) -> tuple[int, dict[str, Any]]:
+        # Merge over the current policy so omitted fields keep their values
+        # (the HTTP endpoint fills defaults for absent keys).
+        try:
+            current = self.get_price_policy(recipient)
+        except RuntimeError as exc:
+            return 503, {"error": str(exc)}
+        body: dict[str, Any] = {
+            "recipient": recipient,
+            "base_price_sats": current.get("base_price_sats", 100),
+            "auction": current.get("auction", True),
+            "slots": current.get("slots", 3),
+            "window_seconds": current.get("window_seconds", 3600),
+            "refund_on_reply": current.get("refund_on_reply", True),
+        }
+        for key in ("base_price_sats", "auction", "slots", "window_seconds", "refund_on_reply"):
+            if key in kwargs and kwargs[key] is not None:
+                body[key] = kwargs[key]
+        return self._post("/api/price", body)
+
+    def place_bid(
+        self, thread_id: str, sender: str, recipient: str, amount_sats: int, rail: str = "ledger"
+    ) -> tuple[int, dict[str, Any]]:
+        return self._post(
+            "/api/bid",
+            {
+                "thread_id": thread_id,
+                "sender": sender,
+                "recipient": recipient,
+                "amount_sats": amount_sats,
+                "rail": rail,
+            },
+        )
+
+    def close_auction(self, recipient: str) -> tuple[int, dict[str, Any]]:
+        return self._post("/api/auction/close", {"recipient": recipient})
+
+    def attach(self, filename: str, mime: str, data_b64: str) -> tuple[int, dict[str, Any]]:
+        return self._post("/api/attach", {"filename": filename, "mime": mime, "data_b64": data_b64})
+
+    def bulk_action(self, thread_ids: list[str], action: str) -> tuple[int, dict[str, Any]]:
+        return self._post("/api/bulk", {"thread_ids": thread_ids, "action": action})
+
+    def withdraw(self, recipient: str, amount_sats: int | None = None) -> tuple[int, dict[str, Any]]:
+        body: dict[str, Any] = {"recipient": recipient}
+        if amount_sats is not None:
+            body["amount_sats"] = amount_sats
+        return self._post("/api/withdraw", body)
+
+    def set_avatar_budget(self, avatar_id: str, budget_sats: int) -> tuple[int, dict[str, Any]]:
+        return self._post("/api/avatar/budget", {"avatar_id": avatar_id, "budget_sats": budget_sats})
+
+    def avatar_spend(self, avatar_id: str, sats: int) -> tuple[int, dict[str, Any]]:
+        return self._post("/api/avatar/spend", {"avatar_id": avatar_id, "sats": sats})
+
+    def import_mimp_rumor(
+        self, rumor: dict[str, Any], trust: str = "UNVERIFIED_LEGACY", trust_score: int = 350
+    ) -> tuple[int, dict[str, Any]]:
+        return self._post("/api/import", {"rumor": rumor, "trust": trust, "trust_score": trust_score})
+
+    def compose(
+        self,
+        from_addr: str,
+        to_addr: str,
+        subject: str,
+        body: str,
+        reply_to_thread: str | None = None,
+        attachments: list[str] | None = None,
+        folder: str | None = None,
+    ) -> tuple[int, dict[str, Any]]:
+        payload: dict[str, Any] = {
+            "from": from_addr,
+            "to": to_addr,
+            "subject": subject,
+            "body": body,
+        }
+        if reply_to_thread:
+            payload["reply_to_thread"] = reply_to_thread
+        if attachments is not None:
+            payload["attachments"] = attachments
+        return self._post("/api/compose", payload)
+
+
 class InboxMCPServer:
     """Stateless JSON-RPC dispatcher over an InboxStore.
 
@@ -260,7 +475,7 @@ class InboxMCPServer:
 
     def __init__(
         self,
-        store: InboxStore | None = None,
+        store: InboxStore | RemoteInboxStore | None = None,
         tool_scope: ToolScopeEngine | None = None,
         receipt_issuer: ReceiptIssuer | None = None,
     ) -> None:
@@ -523,7 +738,18 @@ class InboxMCPServer:
         return fail({"error": f"unknown tool: {name}"})
 
 
-def serve_stdio(store: InboxStore | None = None) -> None:
+def serve_stdio(
+    store: InboxStore | RemoteInboxStore | None = None,
+    api_url: str | None = None,
+    db_path: str | None = None,
+) -> None:
+    if store is None:
+        if api_url:
+            store = RemoteInboxStore(api_url)
+        elif db_path:
+            store = InboxStore(db_path=db_path)
+        else:
+            store = InboxStore()
     server = InboxMCPServer(store)
     for line in sys.stdin:
         line = line.strip()

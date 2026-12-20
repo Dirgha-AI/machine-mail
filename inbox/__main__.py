@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
 
 from .server import serve
@@ -130,7 +131,19 @@ def main() -> None:
                       help="Web console port printed in the serve command (default: 8090)")
     p_k9.add_argument("--self-check", action="store_true",
                       help="Start both TLS gateways briefly and verify TLS + app-password login on each")
-    sub.add_parser("mcp", help="Run the Inbox MCP server over stdio")
+    p_mcp = sub.add_parser("mcp", help="Run the Inbox MCP server over stdio")
+    p_mcp.add_argument(
+        "--api",
+        default=None,
+        metavar="URL",
+        help="Bridge MCP tools to a live `inbox serve` HTTP API, e.g. http://127.0.0.1:8090 "
+        "(default: in-memory demo store; env INBOX_API_URL is used when --api is absent)",
+    )
+    p_mcp.add_argument(
+        "--db",
+        default=None,
+        help="SQLite path for the local store when --api is not set (default: in-memory demo)",
+    )
     p_nostr = sub.add_parser("nostr-sync", help="Bridge Inbox threads over Nostr relays (NIP-59 gift wraps)")
     p_nostr.add_argument("--relays", default="wss://relay.primal.net,wss://relay.ditto.pub",
                          help="Comma-separated relay URLs (ws://, wss:// or tcp://)")
@@ -157,7 +170,8 @@ def main() -> None:
     elif args.cmd == "mcp":
         from .mcp import serve_stdio
 
-        serve_stdio()
+        api_url = args.api or os.environ.get("INBOX_API_URL") or None
+        serve_stdio(api_url=api_url, db_path=args.db)
     elif args.cmd == "nostr-sync":
         from .nostr_sync import nostr_sync_main
 

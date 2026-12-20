@@ -111,8 +111,18 @@ Fallback relay if `relay.primal.net` is slow: `wss://relay.ditto.pub`.
 ## 5. MCP (agents use the same inbox)
 
 ```powershell
+# Bridge the MCP tools to the live console/API on :8090 (same inbox the UI shows)
+py -m inbox mcp --api http://127.0.0.1:8090
+# (env INBOX_API_URL works too when --api is omitted)
+
+# Standalone in-memory demo store (no server needed, changes are NOT visible in the console)
 py -m inbox mcp
 ```
+
+With `--api`, reads and writes (`inbox_list_threads`, `inbox_get_thread`,
+`inbox_compose` new mail/reply, `inbox_act`, etc.) go through the running
+server's `/api/*` endpoints, so an agent's reply appears in the live console and
+on the phone. Without `--api` the MCP server keeps its own in-memory demo store.
 
 The server speaks JSON-RPC over stdio: send `initialize`, then
 `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}` — expect **24**
