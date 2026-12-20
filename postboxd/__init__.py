@@ -17,6 +17,7 @@ from .reputation_ledger import GmailSecurityGuard, KeyTransparencyDirectory, Pro
 __version__ = "0.5.0"
 
 _LAZY_EXPORTS = {
+    "AbundanceBackend": ".abundance_backend",
     "CommercialTrustGridCloud": ".commercial_cloud",
     "MachineEconomyDePINEngine": ".machine_economy_depin",
     "MachineRWAVault": ".machine_economy_depin",
@@ -35,6 +36,7 @@ def __getattr__(name: str) -> Any:
 
 __all__ = [
     "__version__",
+    "AbundanceBackend",
     "AgentMailClient",
     "AttachmentStructuredExtractor",
     "WebhookRegistry",

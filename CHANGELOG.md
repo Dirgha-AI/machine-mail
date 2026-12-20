@@ -1,5 +1,27 @@
 # Changelog — Postboxd (`MIMP`)
 
+## [Unreleased] — 2026-12-19 (PAY3 Abundance adapter hardening)
+
+- Added `postboxd/abundance_backend.py`: `AbundanceBackend` HTTP adapter with
+  Bearer/API-key auth + `X-CSRF-Token`/double-submit cookie headers, `/api/health`
+  readiness probe, timeout handling, idempotency-key retry-safe `authorize_spend`,
+  fail-closed reason mapping (`INSUFFICIENT_BALANCE`, `POLICY_DENIED`,
+  `CSRF_TOKEN_INVALID`, `TIMEOUT`, ...), and AP2 `ap2/0.2` mandate issue/verify
+  with a fixture/mock provider (fixture HMAC is test-only, not EIP-712).
+- Fixed `AbundanceHodlClient` (legacy name, tUSD8 escrow API): sends auth/CSRF
+  headers, uses `create_tusd8_escrow` / `advance_tusd8_escrow` with legacy aliases,
+  and labels the daemon escrow as tUSD8 rather than Lightning HODL.
+- Paid Inbox `AbundanceRail`: idempotent `hold` per `bid_id` with
+  `Idempotency-Key`, once-only terminal capture/release/slash, persisted escrow-id
+  mapping in the SQLite snapshot and restore on reopen; store returns 402 with
+  `reason_code`/`reason` on rail denial without moving balances.
+- Removed synthetic `lnbc…` bolt11 invoices from `AbundanceEscrowEngine`; a
+  Lightning HODL invoice is only reported from a real LND REST response.
+- Tests: `tests/test_abundance_backend.py` mock daemon enforces auth/CSRF (401
+  without headers, 403 without CSRF), replay/duplicate bid idempotency, balance/
+  policy denial without debit, timeout mapping, AP2 fixture vectors and escrow-id
+  persistence; updated `tests/test_abundance_wiring.py` labels.
+- Docs: `docs/26-PAID-INBOX.md` (Abundance rail), `docs/28-DEMO-SCRIPT.md`.
 ## [Unreleased] — 2026-12-19 (MM3 identity & discovery)
 
 - NIP-05 resolver (`postboxd/discovery.py`): `name@domain` / `_@domain`, injectable HTTPS fetcher, redirect rejection, lowercase-hex pubkey validation, optional relay hints, TTL cache, typed error taxonomy.
