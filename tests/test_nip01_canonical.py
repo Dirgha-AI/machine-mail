@@ -20,6 +20,7 @@ from postboxd.crypto_hal import (
     compute_event_id,
     curve_sign,
     nip44_conv_key,
+    nip44_decrypt,
 )
 from postboxd.nostr_relay import LocalNostrRelayServer, NostrRelayClient, legacy_event_json
 from postboxd.teams import PostboxNode, ServerlessOrgMesh
@@ -185,9 +186,11 @@ class TestProducersEmitCanonicalIds(unittest.TestCase):
         self.assertEqual(wrap["id"], compute_event_id(wrap))
         self.assertEqual(rumor["id"], _canonical_id_of_rumor(rumor))
 
-        # Decrypt the middle seal and check it too.
+        # Decrypt the middle seal (bare NIP-44 content) and check it too.
+        self.assertIsInstance(wrap["content"], str)
+        self.assertFalse(wrap["content"].lstrip().startswith("{"))
         conv = nip44_conv_key(hal._nostr_priv, wrap["pubkey"])
-        seal = json.loads(aead_decrypt_key(conv, json.loads(wrap["content"])))
+        seal = json.loads(nip44_decrypt(conv, wrap["content"]))
         self.assertEqual(seal["id"], compute_event_id(seal))
 
         # ...and the rumor survives the full unwrap.

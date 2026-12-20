@@ -1,0 +1,31 @@
+{
+  "description": "Abundance ap2/0.2 fixture mandate for mock tests; signature is HMAC fixture-only, not EIP-712.",
+  "now": 1800000000,
+  "mandate": {
+    "version": "ap2/0.2",
+    "mandateId": "mnd_fixture_0001",
+    "entityId": "ent-fixture",
+    "issuer": "0x1111111111111111111111111111111111111111",
+    "agentId": "agent-fixture",
+    "subject": "0x2222222222222222222222222222222222222222",
+    "payee": "0x3333333333333333333333333333333333333333",
+    "asset": "tUSD8",
+    "chainId": 31337,
+    "maxAmountMicro": 5000000,
+    "escrow": "0x4444444444444444444444444444444444444444",
+    "purpose": "fixture AP2 mandate (test vector)",
+    "issuedAt": 1800000000,
+    "expiresAt": 1800000300,
+    "nonce": "0xabababababababababababababababababababababababababababababababab"
+  },
+  "signature": "fixture-hmac-sha256:592e1a8e0da8ef56faaf33bf81f80543ac5fd4ed85bdc187351add63f6db3e5f",
+  "fingerprint": "sha256:8cb8af9ea30e3028e7fee6959f104185555945fbae281d7f38095d7a9b7dc485",
+  "payment": {
+    "entityId": "ent-fixture",
+    "payee": "0x3333333333333333333333333333333333333333",
+    "amountMicro": 1500000,
+    "asset": "tUSD8",
+    "chainId": 31337,
+    "escrow": "0x4444444444444444444444444444444444444444"
+  }
+}
