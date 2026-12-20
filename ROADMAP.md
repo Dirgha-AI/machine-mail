@@ -1,4 +1,4 @@
-# ROADMAP — Dirgha Mail / Dirgha Inbox
+# ROADMAP — Machine Mail / Dirgha Inbox
 
 **Status:** pre-audit research release (`v0.6.x`). This document is a plan only.
 **Phase 2 freeze:** no refactors to core protocol, crypto, or payment code until the

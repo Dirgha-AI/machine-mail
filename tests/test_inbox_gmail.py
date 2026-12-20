@@ -81,7 +81,7 @@ class TestStoreGmailOps(unittest.TestCase):
 
 class TestGmailUI(unittest.TestCase):
     def test_ui_markers(self) -> None:
-        for marker in ("Dirgha Mail", "Compose", "Starred", "Needs review", "Quarantined", "Sent", "Archive", "Trash", "Search mail", "/api/compose", "/api/star", "/api/trash", "/api/archive", "/api/label", "Avatars", "Mail-0/Zero"):
+        for marker in ("Machine Mail", "Compose", "Starred", "Needs review", "Quarantined", "Sent", "Archive", "Trash", "Search mail", "/api/compose", "/api/star", "/api/trash", "/api/archive", "/api/label", "Avatars", "Mail-0/Zero"):
             self.assertIn(marker, WEB_UI, marker)
 
     def test_polish_markers(self) -> None:

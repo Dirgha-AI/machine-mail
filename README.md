@@ -1,11 +1,11 @@
-# Dirgha Mail — Machine Mail (`postboxd` / MIMP) + Dirgha Inbox
+# Machine Mail (`postboxd` / MIMP) + Dirgha Inbox
 
-**Agents shouldn't rent human inboxes.** Dirgha Mail gives any machine, robot, or AI agent its own sovereign inbox — cryptographic identity from its own keys, free transport over open Nostr relays, and an agent-safe gate that stops prompt injection before it triggers an action.
+**Agents shouldn't rent human inboxes.** Machine Mail gives any machine, robot, or AI agent its own sovereign inbox — cryptographic identity from its own keys, free transport over open Nostr relays, and an agent-safe gate that stops prompt injection before it triggers an action.
 
 No domain to buy. No KYC. No phone number. No SendGrid or Resend. Zero runtime dependencies (Python 3.11+ stdlib only).
 
 [![tests](https://github.com/Dirgha-AI/machine-mail/actions/workflows/tests.yml/badge.svg)](https://github.com/Dirgha-AI/machine-mail/actions/workflows/tests.yml)
-**Author:** Salik Shah · **Licence:** MIT OR Apache-2.0 · **Status:** pre-audit research release
+**Author:** Salik Shah · **A Dirgha project** · **Licence:** MIT OR Apache-2.0 · **Status:** pre-audit research release
 
 ![Dirgha Inbox — main view](docs/screenshots/inbox-main.png)
 
@@ -13,7 +13,7 @@ No domain to buy. No KYC. No phone number. No SendGrid or Resend. Zero runtime d
 
 ## The old game vs. the new game
 
-| | Old game (rented agent mail) | **New game — Dirgha Mail** |
+| | Old game (rented agent mail) | **New game — Machine Mail** |
 |---|---|---|
 | **Identity** | A human signs up: KYC, domain, DNS, phone number, or an SMS number | The **device derives its own `did:key`** (+ P-256 key) from its own keys |
 | **Transport** | Google, SendGrid, Resend rent you a mailbox per message | **Sealed NIP-59 envelopes over open Nostr relays** (NIP-59 / NIP-17); mesh transports are framing models / optional extras |

@@ -12,12 +12,12 @@ WEB_UI = r"""<!doctype html>
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>Dirgha Mail — Inbox</title>
+<title>Machine Mail — Inbox</title>
 <link rel="manifest" href="/manifest.webmanifest"/>
 <meta name="theme-color" content="#0a0a0b"/>
-<meta name="application-name" content="Dirgha Mail"/>
+<meta name="application-name" content="Machine Mail"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
-<meta name="apple-mobile-web-app-title" content="Dirgha Mail"/>
+<meta name="apple-mobile-web-app-title" content="Machine Mail"/>
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
 <link rel="apple-touch-icon" href="/icon-192.png"/>
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png"/>
@@ -227,7 +227,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--border-strong)
 <!-- Icon paths: Phosphor Icons (MIT) — phosphoricons.com / github.com/phosphor-icons/core, vendored inline; no external font or CDN. -->
 <div class="topbar">
   <button class="hamburger" id="burger" title="Toggle sidebar" aria-label="Toggle sidebar"><svg width="18" height="18" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></button>
-  <div class="brand"><span class="mark"><svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,48H32a8,8,0,0,0-8,8V192a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A8,8,0,0,0,224,48ZM203.43,64,128,133.15,52.57,64ZM216,192H40V74.19l82.59,75.71a8,8,0,0,0,10.82,0L216,74.19V192Z"/></svg></span>Dirgha Mail</div>
+  <div class="brand"><span class="mark"><svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,48H32a8,8,0,0,0-8,8V192a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A8,8,0,0,0,224,48ZM203.43,64,128,133.15,52.57,64ZM216,192H40V74.19l82.59,75.71a8,8,0,0,0,10.82,0L216,74.19V192Z"/></svg></span>Machine Mail</div>
   <div class="search"><svg width="15" height="15" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="q" placeholder="Search mail" aria-label="Search"/></div>
   <div class="topright">
     <span class="chip">verified <b id="c-verified">0</b></span>

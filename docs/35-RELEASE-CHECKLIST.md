@@ -1,6 +1,6 @@
 # Release Checklist — postboxd
 
-<!-- release-version: 0.6.1 -->
+<!-- release-version: 0.1.0 -->
 
 **Status:** owner-gated. This checklist prepares a release; it never authorises
 one. Every push, tag, GitHub release, PyPI upload and announcement needs an

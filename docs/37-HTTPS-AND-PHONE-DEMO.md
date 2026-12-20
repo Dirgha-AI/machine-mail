@@ -103,7 +103,7 @@ which gives the browser a secure context for PWA install. Free personal plan.
    Only devices signed in to your tailnet can reach it.
 6. **Install the PWA:** in Chrome on the phone, menu (three dots) ->
    *Add to Home Screen* / *Install app* -> confirm. The icon opens standalone as
-   "Dirgha Mail" in dark mode.
+   "Machine Mail" in dark mode.
 7. **Stop sharing when done:**
 
    ```powershell
@@ -200,7 +200,7 @@ Phone beats (K-9 15 s, PWA 15 s):
 - K-9: sync the account before recording. On camera: inbox list showing the
   machine threads -> open the CNC-01 warm-up message -> back. Never type or show
   the app password.
-- PWA: install before recording. On camera: home screen -> tap the Dirgha Mail
+- PWA: install before recording. On camera: home screen -> tap the Machine Mail
   icon -> standalone console loads -> open a thread and show the gate. If you
   are on a quick tunnel, open the URL with `?noevents=1` and keep the tunnel
   running only for this clip; stop it immediately afterwards.

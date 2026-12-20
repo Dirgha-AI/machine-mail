@@ -1,6 +1,22 @@
-# Changelog — Postboxd (`MIMP`)
+# Changelog - Postboxd (`MIMP`)
+
+## [`v0.1.0`] - 2026-12-21
+
+First public release — the hackathon release of **Machine Mail** (`postboxd` / MIMP) + **Dirgha Inbox**.
+The 0.2.0–0.6.1 iterations below were internal pre-release builds and are kept as history.
+
+- **Product name:** public brand is **Machine Mail** (a Dirgha project); console stays **Dirgha Inbox**.
+- **Identity & rail:** spec-conformant `did:key`, NIP-44 v2 / NIP-59 envelopes, live Nostr bridge verified over `wss://relay.primal.net` (NIP-59 gift wrap publish -> second-identity pull -> `VERIFIED_MACHINE`).
+- **Agent-safe gate:** nonce-fenced untrusted text, capability-gated typed intents, postage bonds, Avatar swarm triage, Paid Inbox escrow + ranked auction.
+- **Clients & agents:** 23-tool MCP server (stdio + POST /mcp), TLS IMAP/SMTP gateway with one-command `inbox k9-setup`, installable PWA with DakYak icons, monochrome dark/light console.
+- **Docs & release:** README with proof above the fold, DEMO_RUNBOOK, ROADMAP, threat model, audit RFP, claim-evidence map, reproducible SBOM.
+- **Tests:** 1,095 test functions across 82 test modules; CI matrix Ubuntu 3.11–3.13 + Windows 3.12 + audit gates.
 
 ## [`v0.6.1`] - 2026-12-21
+
+- **Brand:** the public product name is now **Machine Mail** (a Dirgha project); the console
+  stays **Dirgha Inbox**. UI/PWA titles updated and the service-worker cache bumped to
+  `inbox-shell-v3`.
 
 - **Inbox UI icons:** Phosphor Icons (MIT) vendored inline in `inbox/ui.py`, replacing the hand-drawn glyphs.
 - **DakYak mascot PWA icons:** 192/512/maskable icons base64-embedded in `inbox/pwa.py` (the envelope generator is kept as a fallback); service-worker cache bumped to `inbox-shell-v2`.

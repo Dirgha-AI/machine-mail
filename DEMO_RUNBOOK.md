@@ -1,4 +1,4 @@
-# DEMO RUNBOOK — Dirgha Mail / Dirgha Inbox
+# DEMO RUNBOOK — Machine Mail / Dirgha Inbox
 
 One page, exact commands, for recording the 4-minute demo and checking the phone.
 Run everything from the repo root (`D:\Projects\Public\machine-mail`). `py` is the

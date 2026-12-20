@@ -106,7 +106,7 @@ console). Voice over:
 > renting a human-shaped one: a domain, DNS, KYC, a phone number, per-message fees
 > from SendGrid or Resend. Why should an agent act like a human? Why should it pay
 > for something that should be free when it already has the machine and the
-> internet? **Dirgha Mail** flips that: the device makes its own `did:key` identity,
+> internet? **Machine Mail** flips that: the device makes its own `did:key` identity,
 > mail moves over open Nostr relays, and **Dirgha Inbox** is the console where a
 > human stays in control.
 
@@ -211,7 +211,7 @@ Phone screen-recording clips (portrait, Do Not Disturb on):
   threads -> open the CNC-01 spindle warm-up message -> back.
   Voice: *This is stock Android mail — K-9 Mail — reading the same machine inbox
   over TLS IMAP with a scoped app password. No custom app required.*
-- **3:15-3:30 — PWA (10 s + transition).** Phone home screen -> tap the Dirgha Mail
+- **3:15-3:30 — PWA (10 s + transition).** Phone home screen -> tap the Machine Mail
   icon (installed from `https://<machine-name>.<tailnet-name>.ts.net` via Tailscale
   Serve, or the quick-tunnel URL) -> standalone console loads -> open `th-002` and
   show the gate in hand.
@@ -235,7 +235,7 @@ real numbers from the Usage screenshot:
 > Nexus — *(add one real detail here: models routed, tokens, or savings from the
 > screenshot).*
 >
-> Dirgha Mail — a free rail for machine messages. Open source, pre-audit research
+> Machine Mail — a free rail for machine messages. Open source, pre-audit research
 > release. Next: public audit, full IMAP, native Android client. Thank you.
 
 ---
