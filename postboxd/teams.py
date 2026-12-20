@@ -298,7 +298,9 @@ class PostboxNode:
 
         tag_map = {t[0]: t[1:] for t in ev.get("tags", []) if len(t) >= 2}
         cert = json.loads(tag_map["x509_cert"][0])
-        if not HardwareEnclaveHAL.verify_x509_silicon_cert(cert):
+        if not HardwareEnclaveHAL.verify_x509_silicon_cert(
+            cert, expected_subject_pub=tag_map.get("p256_pub", [""])[0]
+        ):
             raise ValueError(f"Invalid Factory X.509 silicon cert on relay for {target_address}")
 
         return {
@@ -696,7 +698,9 @@ class ServerlessOrgMesh:
         raise KeyError(f"Blob not found in mesh Iroh/Blossom stores: {content_hash}")
 
     def register_node(self, node: PostboxNode) -> None:
-        if not HardwareEnclaveHAL.verify_x509_silicon_cert(node.hal.x509_silicon_cert):
+        if not HardwareEnclaveHAL.verify_x509_silicon_cert(
+            node.hal.x509_silicon_cert, expected_subject_pub=node.hal.p256_pub_hex
+        ):
             raise ValueError(f"Invalid X.509 factory silicon cert for {node.address}")
         if self.db_dir is not None and node.storage.db_path == ":memory:":
             safe_handle = "".join(c if c.isalnum() or c in "-_" else "_" for c in node.handle)
