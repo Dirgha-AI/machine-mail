@@ -104,7 +104,8 @@ class BlobStreamProtocol:
 
     ``put`` writes one PUT frame carrying the blob and returns its SHA-256 hex
     digest. ``get`` writes one GET request frame carrying the 32-byte expected
-    digest, then reads the PUT response frame, hashing as it streams. It raises
+    digest, then reads the PUT response frame, hashing as it streams.
+    ``read_get`` consumes that request on the responder side. It raises
     ValueError on a digest mismatch, a declared length above ``max_bytes``, an
     unknown version/op, a malformed chunk or a truncated stream.
     """
@@ -174,6 +175,26 @@ class BlobStreamProtocol:
         if actual != wanted:
             raise ValueError(f"blob hash mismatch: expected {wanted}, got {actual}")
         return bytes(payload)
+
+    @classmethod
+    def read_get(cls, stream: Any) -> str:
+        """Read one GET request frame; return the expected SHA-256 hex digest.
+
+        This is the responder side of the protocol: ``get`` writes the request,
+        the peer reads it here, resolves the blob by digest and answers with
+        ``put``. The request must be consumed before the response is written,
+        otherwise its bytes are parsed as the next frame header.
+        """
+        op, total = cls._read_header(stream)
+        if op != cls.OP_GET:
+            raise ValueError(f"expected a get frame (0x02), got op 0x{op:02x}")
+        if total != cls.DIGEST_SIZE:
+            raise ValueError(f"get frame carries {total} bytes, expected {cls.DIGEST_SIZE}")
+        raw_length = cls._read_exactly(stream, cls._CHUNK_HEADER.size)
+        length = cls._CHUNK_HEADER.unpack(raw_length)[0]
+        if length != cls.DIGEST_SIZE:
+            raise ValueError(f"get frame chunk is {length} bytes, expected {cls.DIGEST_SIZE}")
+        return cls._read_exactly(stream, cls.DIGEST_SIZE).hex()
 
     @classmethod
     def _write_header(cls, stream: Any, op: int, total_length: int) -> None:

@@ -23,18 +23,21 @@ class TestBlobStreamProtocolRoundtrip(unittest.TestCase):
     def _roundtrip(self, payload: bytes) -> None:
         sender_sock, receiver_sock = socket.socketpair()
         expected = hashlib.sha256(payload).hexdigest()
+        served: list[str] = []
         hashes: list[str] = []
         errors: list[BaseException] = []
 
-        def send() -> None:
+        def serve() -> None:
             try:
+                # The protocol is request/response: consume the GET request
+                # before answering, so nothing is left unread on the stream
+                # and the writer is never blocked when the receiver returns.
+                served.append(BlobStreamProtocol.read_get(sender_sock))
                 hashes.append(BlobStreamProtocol.put(sender_sock, payload))
             except BaseException as exc:  # surfaced in the main thread below
                 errors.append(exc)
 
-        # The sender socket stays open until the receiver finishes: get() writes
-        # its GET request, and closing early races it (visible for 0-byte blobs).
-        thread = threading.Thread(target=send)
+        thread = threading.Thread(target=serve)
         thread.start()
         try:
             got = BlobStreamProtocol.get(receiver_sock, expected)
@@ -44,6 +47,7 @@ class TestBlobStreamProtocolRoundtrip(unittest.TestCase):
             sender_sock.close()
         self.assertFalse(thread.is_alive(), "blob transfer deadlocked")
         self.assertEqual(errors, [])
+        self.assertEqual(served, [expected])
         self.assertEqual(hashes, [expected])
         self.assertEqual(got, payload)
 
@@ -115,6 +119,19 @@ class TestBlobStreamProtocolRejects(unittest.TestCase):
         with self.assertRaises(ValueError):
             BlobStreamProtocol.get(self.receiver, "00" * 32)
 
+    def test_read_get_rejects_a_put_frame(self) -> None:
+        BlobStreamProtocol.put(self.sender, b"payload")
+        with self.assertRaises(ValueError) as ctx:
+            BlobStreamProtocol.read_get(self.receiver)
+        self.assertIn("get frame", str(ctx.exception))
+
+    def test_read_get_rejects_a_wrong_digest_length(self) -> None:
+        self.sender.sendall(HDR.pack(0x01, BlobStreamProtocol.OP_GET, 31))
+        self.sender.sendall(CHDR.pack(31) + b"0" * 31)
+        with self.assertRaises(ValueError) as ctx:
+            BlobStreamProtocol.read_get(self.receiver)
+        self.assertIn("32", str(ctx.exception))
+
 
 class TestIrohBlobTransport(unittest.TestCase):
     def test_missing_extra_raises_transport_unavailable(self) -> None:
@@ -128,16 +145,19 @@ class TestIrohBlobTransport(unittest.TestCase):
         payload = b"iroh blob over a QUIC stream" * 1000
         expected = hashlib.sha256(payload).hexdigest()
         sender_sock, receiver_sock = socket.socketpair()
+        served: list[str] = []
         hashes: list[str] = []
         errors: list[BaseException] = []
 
-        def send() -> None:
+        def serve() -> None:
             try:
+                # Request/response, as a blob server would: read the GET first.
+                served.append(BlobStreamProtocol.read_get(sender_sock))
                 hashes.append(transport.send_blob(sender_sock, payload))
             except BaseException as exc:  # surfaced in the main thread below
                 errors.append(exc)
 
-        thread = threading.Thread(target=send)
+        thread = threading.Thread(target=serve)
         thread.start()
         try:
             got = transport.recv_blob(receiver_sock, expected)
@@ -148,6 +168,7 @@ class TestIrohBlobTransport(unittest.TestCase):
             transport.close()
         self.assertFalse(thread.is_alive(), "blob transfer deadlocked")
         self.assertEqual(errors, [])
+        self.assertEqual(served, [expected])
         self.assertEqual(hashes, [expected])
         self.assertEqual(got, payload)
 

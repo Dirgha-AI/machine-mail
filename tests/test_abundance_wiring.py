@@ -9,10 +9,14 @@ Abundance daemon HTTP surfaces (read from the TypeScript sources):
 
 The mock daemon below is a local `ThreadingHTTPServer` on 127.0.0.1:0, matching the
 pattern used by `tests/test_v10_complete.py`.
+
+`TestLNDRestHodlAdapter` covers the direct LND REST v2 HODL adapter against a
+mock LND server (the optional Lightning rail, no live node needed).
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -26,6 +30,7 @@ from postboxd.abundance_escrow import (
     AbundanceEscrowEngine,
     AbundanceHodlClient,
     AbundanceHttpError,
+    LNDRestHodlAdapter,
 )
 
 _ESCROW_ID = "esc-test-1"
@@ -255,6 +260,76 @@ class TestAbundanceWiring(unittest.TestCase):
         self.assertEqual(job["lnd_backend_status"], "LOCAL_HODL_ESCROW")
         self.assertIsNone(job["bolt11_hodl_invoice"])
         self.assertEqual(self.server.state.requests[-1]["path"], "/api/bank/escrows")
+
+
+class _MockLNDHandler(BaseHTTPRequestHandler):
+    server: "_MockLNDServer"
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - stdlib signature
+        pass
+
+    def do_POST(self) -> None:  # noqa: N802 - stdlib signature
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length) if length else b""
+        self.server.calls.append(
+            {
+                "path": self.path,
+                "macaroon": self.headers.get("Grpc-Metadata-macaroon"),
+                "body": json.loads(raw) if raw else {},
+            }
+        )
+        payload = (
+            {"payment_request": "lnbc2500n1mock_hodl_invoice"}
+            if self.path == "/v2/invoices/hodl"
+            else {"state": "SETTLED"}
+        )
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class _MockLNDServer(ThreadingHTTPServer):
+    calls: list[dict]
+
+
+class TestLNDRestHodlAdapter(unittest.TestCase):
+    """The REST adapter's real HTTP path (regression: urllib was never imported)."""
+
+    def setUp(self) -> None:
+        self.server = _MockLNDServer(("127.0.0.1", 0), _MockLNDHandler)
+        self.server.calls = []
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.adapter = LNDRestHodlAdapter(
+            f"http://127.0.0.1:{self.server.server_port}", macaroon_hex="deadbeef01"
+        )
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+    def test_hodl_and_settle_hit_the_v2_rest_paths(self) -> None:
+        payment_hash = "11" * 32
+        created = self.adapter.add_hold_invoice(payment_hash, 2500, "job-1: hodl")
+        self.assertEqual(created["payment_request"], "lnbc2500n1mock_hodl_invoice")
+
+        preimage = "22" * 32
+        settled = self.adapter.settle_hold_invoice(preimage)
+        self.assertEqual(settled["state"], "SETTLED")
+
+        self.assertEqual(
+            [call["path"] for call in self.server.calls],
+            ["/v2/invoices/hodl", "/v2/invoices/settle"],
+        )
+        hodl, settle = self.server.calls
+        self.assertEqual(hodl["macaroon"], "deadbeef01")
+        self.assertEqual(hodl["body"]["value"], "2500")
+        self.assertEqual(hodl["body"]["hash"], base64.b64encode(bytes.fromhex(payment_hash)).decode())
+        self.assertEqual(settle["body"]["preimage"], base64.b64encode(bytes.fromhex(preimage)).decode())
 
 
 if __name__ == "__main__":
