@@ -2,11 +2,12 @@
 
 Polished monochrome (Apple / Gemini-like) design. Design tokens are inspired by
 Mail-0/Zero (MIT, https://github.com/Mail-0/Zero, apps/mail/app/globals.css);
-all layout, CSS and icons here are original and dependency-free.
+layout and CSS here are original and dependency-free. Icon paths are vendored
+inline from Phosphor Icons (MIT, https://phosphoricons.com).
 """
 
 WEB_UI = r"""<!doctype html>
-<!-- Design tokens inspired by Mail-0/Zero (MIT, github.com/Mail-0/Zero). Original layout, CSS and icons. -->
+<!-- Design tokens inspired by Mail-0/Zero (MIT, github.com/Mail-0/Zero). Original layout and CSS; icons vendored from Phosphor Icons (MIT). -->
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
@@ -40,6 +41,20 @@ html[data-theme="light"]{
   --text:#1d1d1f;--text-2:#424247;--text-3:#6e6e73;
   --accent:#1d1d1f;
 }
+html[data-theme="light"] .topbar{background:rgba(247,247,248,.88)}
+html[data-theme="light"] .brand .mark,html[data-theme="light"] .me,html[data-theme="light"] .avatar{background:linear-gradient(180deg,#ffffff,#e9e9ed);color:var(--text)}
+html[data-theme="light"] .chip,html[data-theme="light"] .flag{background:rgba(0,0,0,.04)}
+html[data-theme="light"] .compose,html[data-theme="light"] button.primary{background:#1d1d1f;color:#f7f7f8}
+html[data-theme="light"] .compose:hover,html[data-theme="light"] button.primary:hover{background:#2c2c2e}
+html[data-theme="light"] pre{color:#2c2c2e}
+html[data-theme="light"] .toast{background:var(--surface);color:var(--text);box-shadow:0 12px 32px rgba(0,0,0,.18)}
+html[data-theme="light"] button:hover,html[data-theme="light"] .hamburger:hover,html[data-theme="light"] .iconbtn:hover,html[data-theme="light"] .themebtn:hover{background:rgba(0,0,0,.06)}
+html[data-theme="light"] .nav:hover{background:rgba(0,0,0,.05)}
+html[data-theme="light"] .tab:hover,html[data-theme="light"] .row:hover{background:rgba(0,0,0,.035)}
+html[data-theme="light"] .nav.sel,html[data-theme="light"] .tab.sel,html[data-theme="light"] .row.sel{background:rgba(0,0,0,.07)}
+html[data-theme="light"] .row .chk,html[data-theme="light"] #chk-all{accent-color:#1d1d1f!important}
+html[data-theme="light"] ::-webkit-scrollbar-thumb{background:rgba(0,0,0,.18);border:3px solid transparent;background-clip:content-box}
+html[data-theme="light"] ::-webkit-scrollbar-thumb:hover{background:rgba(0,0,0,.28);border:3px solid transparent;background-clip:content-box}
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
 *{box-sizing:border-box}
 :focus-visible{outline:2px solid var(--text);outline-offset:2px;border-radius:6px}
@@ -172,48 +187,67 @@ select{background:var(--surface-2);border:1px solid var(--border-strong);border-
 footer{padding:5px 16px;border-top:1px solid var(--border);color:var(--text-3);font-size:11px;display:flex;gap:12px;flex-wrap:wrap;background:var(--bg-elev)}
 .themebtn{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;background:transparent;border:1px solid transparent;color:var(--text-2);cursor:pointer}
 .themebtn:hover{background:rgba(255,255,255,.06);color:var(--text)}
+.themebtn .ico-moon{display:none}
+html[data-theme="light"] .themebtn .ico-sun{display:none}
+html[data-theme="light"] .themebtn .ico-moon{display:block}
 .sideform{padding:8px 10px;display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--text-3)}
 .sideform input,.sideform select{width:100%;background:var(--surface-2);border:1px solid var(--border);border-radius:7px;padding:5px 8px;font-size:12px;color:var(--text)}
 .sideform button{padding:6px 10px;font-size:12px}
 .toast button{padding:3px 9px;font-size:11.5px;margin-left:8px}
 @media (max-width: 980px){
+  body{overflow-x:hidden}
   .sidebar{position:fixed;left:0;top:56px;bottom:0;z-index:15;box-shadow:0 0 40px rgba(0,0,0,.5)}
   .sidebar.collapsed{display:none}
-  .listcol{width:100%;flex:1 1 auto}
+  .listcol{width:100%;flex:1 1 auto;min-width:0}
   .pane{display:none}
   .layout.thread-open .listcol{display:none}
-  .layout.thread-open .pane{display:block;flex:1}
-  .search{max-width:none}
+  .layout.thread-open .pane{display:block;flex:1;min-width:0;overflow-x:hidden}
+  .topbar{gap:8px;padding:0 10px}
+  .topbar .brand{font-size:14px}
+  .search{max-width:none;min-width:0}
+  .search input{min-width:0;width:100%}
   .chip{display:none}
+  .pane-inner{padding:12px 14px 40px;max-width:100%;min-width:0}
+  .psubject{font-size:18px;overflow-wrap:anywhere}
+  pre{white-space:pre-wrap;overflow-wrap:anywhere}
+  .keybox{overflow-wrap:anywhere}
+  .ptool{flex-wrap:wrap;gap:6px}
+  .ptool>span{margin-left:0!important}
+  .senderline{flex-wrap:wrap}
+  .senderline>div:not(.avatar){min-width:0;flex:1 1 200px}
+  .senderline .time{margin-left:0;white-space:normal}
+  .senderline .meta{overflow-wrap:anywhere;word-break:break-all}
+  .card{min-width:0}
 }
 kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--border-strong);border-radius:4px;padding:1px 5px;background:var(--surface-2);color:var(--text-2)}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:rgba(255,255,255,.1);border-radius:999px;border:3px solid transparent;background-clip:content-box}::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.18);border:3px solid transparent;background-clip:content-box}
 </style>
 </head>
 <body>
+<!-- Icon paths: Phosphor Icons (MIT) — phosphoricons.com / github.com/phosphor-icons/core, vendored inline; no external font or CDN. -->
 <div class="topbar">
-  <button class="hamburger" id="burger" title="Toggle sidebar" aria-label="Toggle sidebar"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-  <div class="brand"><span class="mark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 7l8.5 6 8.5-6"/></svg></span>Dirgha Mail</div>
-  <div class="search"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" placeholder="Search mail" aria-label="Search"/></div>
+  <button class="hamburger" id="burger" title="Toggle sidebar" aria-label="Toggle sidebar"><svg width="18" height="18" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></button>
+  <div class="brand"><span class="mark"><svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,48H32a8,8,0,0,0-8,8V192a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A8,8,0,0,0,224,48ZM203.43,64,128,133.15,52.57,64ZM216,192H40V74.19l82.59,75.71a8,8,0,0,0,10.82,0L216,74.19V192Z"/></svg></span>Dirgha Mail</div>
+  <div class="search"><svg width="15" height="15" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="q" placeholder="Search mail" aria-label="Search"/></div>
   <div class="topright">
     <span class="chip">verified <b id="c-verified">0</b></span>
     <span class="chip">quarantined <b id="c-quar">0</b></span>
     <span class="chip">sats slashed <b id="c-slash">0</b></span>
-    <button class="themebtn" id="themebtn" title="Toggle light / dark" aria-label="Toggle theme"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5 5l1.4 1.4M17.6 17.6L19 19M19 5l-1.4 1.4M6.4 17.6L5 19"/></svg></button>
+    <button class="themebtn" id="themebtn" title="Toggle light / dark" aria-label="Toggle theme"><svg class="ico-sun" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z"/></svg><svg class="ico-moon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.34A88,88,0,0,1,65.66,67.11a89,89,0,0,1,31.4-26A106,106,0,0,0,96,56,104.11,104.11,0,0,0,200,160a106,106,0,0,0,14.92-1.06A89,89,0,0,1,188.9,190.34Z"/></svg></button>
     <div class="me" title="operator@acme.mimp">OP</div>
   </div>
 </div>
 <div class="layout" id="layout">
   <aside class="sidebar" id="sidebar">
-    <button class="compose" id="btn-compose"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>Compose</button>
-    <div class="nav sel" data-f="inbox"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l2.5-7.5A2 2 0 0 1 7.4 4h9.2a2 2 0 0 1 1.9 1.5L21 13"/><path d="M3 13v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4h-5.5a2.5 2.5 0 0 1-5 0H3z"/></svg>Inbox<span class="count" id="n-inbox"></span></div>
-    <div class="nav" data-f="priority"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M7 8l5-5 5 5"/></svg>Priority<span class="count" id="n-priority"></span></div>
-    <div class="nav" data-f="starred"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9 6.8 19.6l1-5.8L3.5 9.7l5.9-.9z"/></svg>Starred<span class="count" id="n-starred"></span></div>
-    <div class="nav" data-f="needs_review"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"/><path d="M5 4h13l-3 4.5L18 13H5"/></svg>Needs review<span class="count" id="n-review"></span></div>
-    <div class="nav" data-f="quarantined"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M12 8v5"/><circle cx="12" cy="16.2" r=".6" fill="currentColor"/></svg>Quarantined<span class="count" id="n-quar"></span></div>
-    <div class="nav" data-f="sent"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-8-8-4z"/></svg>Sent<span class="count" id="n-sent"></span></div>
-    <div class="nav" data-f="archive"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>Archive<span class="count" id="n-archive"></span></div>
-    <div class="nav" data-f="trash"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/></svg>Trash<span class="count" id="n-trash"></span></div>
+    <button class="compose" id="btn-compose"><svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M227.31,73.37,182.63,28.68a16,16,0,0,0-22.63,0L36.69,152A15.86,15.86,0,0,0,32,163.31V208a16,16,0,0,0,16,16H92.69A15.86,15.86,0,0,0,104,219.31L227.31,96a16,16,0,0,0,0-22.63ZM92.69,208H48V163.31l88-88L180.69,120ZM192,108.68,147.31,64l24-24L216,84.68Z"/></svg>Compose</button>
+    <div class="nav sel" data-f="inbox"><svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M208,32H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32Zm0,16V152h-28.7A15.86,15.86,0,0,0,168,156.69L148.69,176H107.31L88,156.69A15.86,15.86,0,0,0,76.69,152H48V48Zm0,160H48V168H76.69L96,187.31A15.86,15.86,0,0,0,107.31,192h41.38A15.86,15.86,0,0,0,160,187.31L179.31,168H208v40Z"/></svg>Inbox<span class="count" id="n-inbox"></span></div>
+    <div class="nav" data-f="priority"><svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M205.66,117.66a8,8,0,0,1-11.32,0L136,59.31V216a8,8,0,0,1-16,0V59.31L61.66,117.66a8,8,0,0,1-11.32-11.32l72-72a8,8,0,0,1,11.32,0l72,72A8,8,0,0,1,205.66,117.66Z"/></svg>Priority<span class="count" id="n-priority"></span></div>
+    <div class="nav" data-f="starred"><svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M239.18,97.26A16.38,16.38,0,0,0,224.92,86l-59-4.76L143.14,26.15a16.36,16.36,0,0,0-30.27,0L90.11,81.23,31.08,86a16.46,16.46,0,0,0-9.37,28.86l45,38.83L53,211.75a16.38,16.38,0,0,0,24.5,17.82L128,198.49l50.53,31.08A16.4,16.4,0,0,0,203,211.75l-13.76-58.07,45-38.83A16.43,16.43,0,0,0,239.18,97.26Zm-15.34,5.47-48.7,42a8,8,0,0,0-2.56,7.91l14.88,62.8a.37.37,0,0,1-.17.48c-.18.14-.23.11-.38,0l-54.72-33.65a8,8,0,0,0-8.38,0L69.09,215.94c-.15.09-.19.12-.38,0a.37.37,0,0,1-.17-.48l14.88-62.8a8,8,0,0,0-2.56-7.91l-48.7-42c-.12-.1-.23-.19-.13-.5s.18-.27.33-.29l63.92-5.16A8,8,0,0,0,103,91.86l24.62-59.61c.08-.17.11-.25.35-.25s.27.08.35.25L153,91.86a8,8,0,0,0,6.75,4.92l63.92,5.16c.15,0,.24,0,.33.29S224,102.63,223.84,102.73Z"/></svg>Starred<span class="count" id="n-starred"></span></div>
+    <div class="nav" data-f="needs_review"><svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M42.76,50A8,8,0,0,0,40,56V224a8,8,0,0,0,16,0V179.77c26.79-21.16,49.87-9.75,76.45,3.41,16.4,8.11,34.06,16.85,53,16.85,13.93,0,28.54-4.75,43.82-18a8,8,0,0,0,2.76-6V56A8,8,0,0,0,218.76,50c-28,24.23-51.72,12.49-79.21-1.12C111.07,34.76,78.78,18.79,42.76,50ZM216,172.25c-26.79,21.16-49.87,9.74-76.45-3.41-25-12.35-52.81-26.13-83.55-8.4V59.79c26.79-21.16,49.87-9.75,76.45,3.4,25,12.35,52.82,26.13,83.55,8.4Z"/></svg>Needs review<span class="count" id="n-review"></span></div>
+    <div class="nav" data-f="quarantined"><svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M120,136V96a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm8,48a12,12,0,1,0-12-12A12,12,0,0,0,128,184ZM224,56v56c0,52.72-25.52,84.67-46.93,102.19-23.06,18.86-46,25.27-47,25.53a8,8,0,0,1-4.2,0c-1-.26-23.91-6.67-47-25.53C57.52,196.67,32,164.72,32,112V56A16,16,0,0,1,48,40H208A16,16,0,0,1,224,56Zm-16,0L48,56l0,56c0,37.3,13.82,67.51,41.07,89.81A128.25,128.25,0,0,0,128,223.62a129.3,129.3,0,0,0,39.41-22.2C194.34,179.16,208,149.07,208,112Z"/></svg>Quarantined<span class="count" id="n-quar"></span></div>
+    <div class="nav" data-f="sent"><svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M227.32,28.68a16,16,0,0,0-15.66-4.08l-.15,0L19.57,82.84a16,16,0,0,0-2.49,29.8L102,154l41.3,84.87A15.86,15.86,0,0,0,157.74,248q.69,0,1.38-.06a15.88,15.88,0,0,0,14-11.51l58.2-191.94c0-.05,0-.1,0-.15A16,16,0,0,0,227.32,28.68ZM157.83,231.85l-.05.14,0-.07-40.06-82.3,48-48a8,8,0,0,0-11.31-11.31l-48,48L24.08,98.25l-.07,0,.14,0L216,40Z"/></svg>Sent<span class="count" id="n-sent"></span></div>
+    <div class="nav" data-f="archive"><svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,48H32A16,16,0,0,0,16,64V88a16,16,0,0,0,16,16v88a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V104a16,16,0,0,0,16-16V64A16,16,0,0,0,224,48ZM208,192H48V104H208ZM224,88H32V64H224V88ZM96,136a8,8,0,0,1,8-8h48a8,8,0,0,1,0,16H104A8,8,0,0,1,96,136Z"/></svg>Archive<span class="count" id="n-archive"></span></div>
+    <div class="nav" data-f="trash"><svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z"/></svg>Trash<span class="count" id="n-trash"></span></div>
     <div class="side-title">Avatars</div>
     <div id="avatars"></div>
     <div class="side-title">Paid inbox</div>
@@ -232,9 +266,9 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--border-strong)
   <section class="pane" id="pane"><div class="pane-inner"><div class="empty">Select a conversation<br><span style="font-size:12px">j / k move · c compose · a approve · r reject · s slash · e trash</span></div></div></section>
 </div>
 <footer id="legend"></footer>
-<div class="overlay" id="compose-ov"><div class="composer" role="dialog" aria-modal="true" aria-label="Compose message"><header><span>New message</span><span id="c-close" style="cursor:pointer;color:var(--text-3)" role="button" aria-label="Close">✕</span></header>
+<div class="overlay" id="compose-ov"><div class="composer" role="dialog" aria-modal="true" aria-label="Compose message"><header><span>New message</span><span id="c-close" style="cursor:pointer;color:var(--text-3);display:inline-flex;align-items:center" role="button" aria-label="Close"><svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg></span></header>
 <div class="fields"><input id="c-to" placeholder="Recipients (e.g. cnc-01@acme.mimp)"/><input id="c-subj" placeholder="Subject"/><textarea id="c-body" placeholder="Write a message…"></textarea>
-<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border)"><label style="font-size:12px;color:var(--text-3);cursor:pointer">Attach files<input id="c-files" type="file" multiple style="display:none"/></label><div id="c-atts" style="display:flex;gap:6px;flex-wrap:wrap"></div></div></div>
+<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border)"><label style="font-size:12px;color:var(--text-3);cursor:pointer;display:inline-flex;align-items:center;gap:5px"><svg width="13" height="13" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M209.66,122.34a8,8,0,0,1,0,11.32l-82.05,82a56,56,0,0,1-79.2-79.21L147.67,35.73a40,40,0,1,1,56.61,56.55L105,193A24,24,0,1,1,71,159L154.3,74.38A8,8,0,1,1,165.7,85.6L82.39,170.31a8,8,0,1,0,11.27,11.36L192.93,81A24,24,0,1,0,159,47L59.76,147.68a40,40,0,1,0,56.53,56.62l82.06-82A8,8,0,0,1,209.66,122.34Z"/></svg>Attach files<input id="c-files" type="file" multiple style="display:none"/></label><div id="c-atts" style="display:flex;gap:6px;flex-wrap:wrap"></div></div></div>
 <div class="cfoot"><button class="primary" id="c-send">Send</button><button id="c-cancel">Discard</button></div></div></div>
 <div class="toast" id="toast"></div>
 <script>
@@ -256,7 +290,8 @@ function quarantineHtml(p){if(!p)return '';return `<div class="msg" style="margi
  <div class="vactions"><button id="b-keep">Keep old key</button><button class="primary" id="b-accept">Accept new key</button></div>`}
 function toast(m){const t=el('toast');t.textContent=m;t.style.display='block';clearTimeout(window.__tt);window.__tt=setTimeout(()=>t.style.display='none',2400)}
 function fmtTime(ts){if(!ts)return '';const d=new Date(ts*1000);const now=new Date();return d.toDateString()===now.toDateString()?d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}):d.toLocaleDateString([], {month:'short',day:'numeric'})}
-const I={star:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9 6.8 19.6l1-5.8L3.5 9.7l5.9-.9z"/></svg>',starf:'<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9 6.8 19.6l1-5.8L3.5 9.7l5.9-.9z"/></svg>',back:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></svg>',reply:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14l-5-5 5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v3"/></svg>',archive:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>',trash:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/></svg>'};
+function ic(p,s){return `<svg width="${s}" height="${s}" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="${p}"/></svg>`}
+const I={star:ic('M239.18,97.26A16.38,16.38,0,0,0,224.92,86l-59-4.76L143.14,26.15a16.36,16.36,0,0,0-30.27,0L90.11,81.23,31.08,86a16.46,16.46,0,0,0-9.37,28.86l45,38.83L53,211.75a16.38,16.38,0,0,0,24.5,17.82L128,198.49l50.53,31.08A16.4,16.4,0,0,0,203,211.75l-13.76-58.07,45-38.83A16.43,16.43,0,0,0,239.18,97.26Zm-15.34,5.47-48.7,42a8,8,0,0,0-2.56,7.91l14.88,62.8a.37.37,0,0,1-.17.48c-.18.14-.23.11-.38,0l-54.72-33.65a8,8,0,0,0-8.38,0L69.09,215.94c-.15.09-.19.12-.38,0a.37.37,0,0,1-.17-.48l14.88-62.8a8,8,0,0,0-2.56-7.91l-48.7-42c-.12-.1-.23-.19-.13-.5s.18-.27.33-.29l63.92-5.16A8,8,0,0,0,103,91.86l24.62-59.61c.08-.17.11-.25.35-.25s.27.08.35.25L153,91.86a8,8,0,0,0,6.75,4.92l63.92,5.16c.15,0,.24,0,.33.29S224,102.63,223.84,102.73Z',15),starf:ic('M234.29,114.85l-45,38.83L203,211.75a16.4,16.4,0,0,1-24.5,17.82L128,198.49,77.47,229.57A16.4,16.4,0,0,1,53,211.75l13.76-58.07-45-38.83A16.46,16.46,0,0,1,31.08,86l59-4.76,22.76-55.08a16.36,16.36,0,0,1,30.27,0l22.75,55.08,59,4.76a16.46,16.46,0,0,1,9.37,28.86Z',15),back:ic('M224,128a8,8,0,0,1-8,8H59.31l58.35,58.34a8,8,0,0,1-11.32,11.32l-72-72a8,8,0,0,1,0-11.32l72-72a8,8,0,0,1,11.32,11.32L59.31,120H216A8,8,0,0,1,224,128Z',16),reply:ic('M232,144a64.07,64.07,0,0,1-64,64H80a8,8,0,0,1,0-16h88a48,48,0,0,0,0-96H51.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32l48-48A8,8,0,0,1,85.66,45.66L51.31,80H168A64.07,64.07,0,0,1,232,144Z',15),archive:ic('M224,48H32A16,16,0,0,0,16,64V88a16,16,0,0,0,16,16v88a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V104a16,16,0,0,0,16-16V64A16,16,0,0,0,224,48ZM208,192H48V104H208ZM224,88H32V64H224V88ZM96,136a8,8,0,0,1,8-8h48a8,8,0,0,1,0,16H104A8,8,0,0,1,96,136Z',15),trash:ic('M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z',15)};
 function inFolder(t){
   if(FOLDER==='trash')return t.deleted;
   if(t.deleted)return false;
@@ -269,7 +304,7 @@ function inFolder(t){
   return t.folder!=='sent'&&!t.archived&&!t.priority;
 }
 function visibleThreads(){let ts=STATE.threads.filter(inFolder);if(QUERY){const q=QUERY.toLowerCase();ts=ts.filter(t=>(t.subject+' '+t.from+' '+t.intent+' '+t.snippet).toLowerCase().includes(q))}return ts}
-async function load(){const r=await fetch('/api/state');STATE=await r.json();renderChrome();renderList();if(SEL)openThread(SEL);else{const ts=visibleThreads();if(ts.length)openThread(ts[0].id);else el('pane').innerHTML='<div class="pane-inner"><div class="empty">Nothing here.</div></div>'}}
+async function load(){const r=await fetch('/api/state');STATE=await r.json();renderChrome();renderList();if(SEL)openThread(SEL);else if(!isNarrow()){const ts=visibleThreads();if(ts.length)openThread(ts[0].id);else el('pane').innerHTML='<div class="pane-inner"><div class="empty">Nothing here.</div></div>'}}
 function renderChrome(){const s=STATE.stats;const ts=STATE.threads;
  el('c-verified').textContent=s.verified;el('c-quar').textContent=s.quarantined;el('c-slash').textContent=s.sats_slashed;
  el('n-inbox').textContent=ts.filter(t=>!t.deleted&&t.folder!=='sent'&&!t.archived&&!t.priority).length;
@@ -310,7 +345,7 @@ el('chk-all').onchange=e=>{const vis=visibleThreads().map(t=>t.id);if(e.target.c
 el('bulk-approve').onclick=()=>bulk('approve');el('bulk-archive').onclick=()=>bulk('archive');el('bulk-trash').onclick=()=>bulk('trash');el('bulk-star').onclick=()=>bulk('star');el('bulk-clear').onclick=()=>{SELECTED.clear();renderList()};
 function avatarOptions(sel){const av=STATE.avatars||[];return `<option value="">Unassigned</option>`+av.map(a=>`<option value="${esc(a.id)}" ${a.id===sel?'selected':''}>${esc(a.name)} · ${esc(a.role)}</option>`).join('')}
 function swarmHtml(sw){if(!sw||!sw.legs)return '<div class="msg">No swarm run yet.</div>';return `<div class="msg">status <b style="color:var(--text-2)">${esc(sw.status)}</b> · policy says <b style="color:var(--text-2)">${esc(sw.policy_action)}</b></div>`+sw.legs.map(l=>`<div class="msg" style="margin-top:8px;border-left:2px solid var(--border-strong);padding-left:10px"><b style="color:var(--text-2)">${esc(l.avatar_name)}</b> → <b style="color:var(--text-2)">${esc(l.action)}</b> · score ${esc(l.score)} ${l.promoted?'<span class="badge b-ok">promoted</span>':''}<br>${esc(l.rationale)}</div>`).join('')}
-async function openThread(id){SEL=id;document.getElementById('layout').classList.add('thread-open');const r=await fetch('/api/thread/'+encodeURIComponent(id));const t=await r.json();if(!t||t.error){el('pane').innerHTML='<div class="pane-inner"><div class="empty">Conversation not found</div></div>';return}
+async function openThread(id){SEL=id;if(isNarrow())el('sidebar').classList.add('collapsed');document.getElementById('layout').classList.add('thread-open');const r=await fetch('/api/thread/'+encodeURIComponent(id));const t=await r.json();if(!t||t.error){el('pane').innerHTML='<div class="pane-inner"><div class="empty">Conversation not found</div></div>';return}
  renderList();const m=t.messages[t.messages.length-1];const tri=t.triage;const q=tri.quarantined;const fenced=m.fenced_markdown||m.human_markdown;
  const cur=STATE.threads.find(x=>x.id===id)||{};
  const v=t.verification||{};
@@ -322,12 +357,12 @@ async function openThread(id){SEL=id;document.getElementById('layout').classList
   ${atts}</div>`}).join('');
  el('pane').innerHTML=`<div class="pane-inner">
  <div class="ptool">
-  <button class="iconbtn" id="b-back" title="Back">${I.back}</button>
+  <button class="iconbtn" id="b-back" title="Back" aria-label="Back">${I.back}</button>
   <button class="iconbtn" id="b-reply">${I.reply} Reply</button>
   <button class="iconbtn" id="b-star">${cur.starred?I.starf:I.star} ${cur.starred?'Starred':'Star'}</button>
   <button class="iconbtn" id="b-archive">${I.archive} ${cur.archived?'Unarchive':'Archive'}</button>
   <button class="iconbtn" id="b-trash">${I.trash} ${cur.deleted?'Restore':'Trash'}</button>
-  <select id="label-sel" title="Label" style="margin-left:auto">${['','finance','ops','security','energy'].map(l=>`<option value="${l}" ${((cur.labels||[])[0]||'')===l?'selected':''}>${l?('Label: '+l):'No label'}</option>`).join('')}</select>
+  <span style="display:inline-flex;align-items:center;gap:6px;margin-left:auto;color:var(--text-3)"><svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M243.31,136,144,36.69A15.86,15.86,0,0,0,132.69,32H40a8,8,0,0,0-8,8v92.69A15.86,15.86,0,0,0,36.69,144L136,243.31a16,16,0,0,0,22.63,0l84.68-84.68a16,16,0,0,0,0-22.63Zm-96,96L48,132.69V48h84.69L232,147.31ZM96,84A12,12,0,1,1,84,72,12,12,0,0,1,96,84Z"/></svg><select id="label-sel" title="Label" style="margin-left:0">${['','finance','ops','security','energy'].map(l=>`<option value="${l}" ${((cur.labels||[])[0]||'')===l?'selected':''}>${l?('Label: '+l):'No label'}</option>`).join('')}</select></span>
  </div>
  <div class="psubject">${esc(t.subject)}</div>
  <div class="senderline">${av(m.from,36)}<div><div class="who">${esc(m.from)} ${badge(t.trust)}</div><div class="meta mono">${esc(m.from_did||'no did:key · legacy sender')}</div></div><span class="time">${fmtTime(m.created_at)} · trust ${esc(t.trust_score)} · ${stateBadge(t.task_state)}</span></div>
@@ -370,7 +405,9 @@ async function openThread(id){SEL=id;document.getElementById('layout').classList
  el('b-accept')&&(el('b-accept').onclick=()=>decide('accept'));}
 async function act(id,action){const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:id,action})});const j=await r.json();if(!r.ok){toast('Gate · '+(j.error||'blocked'));return}toast(action+' · '+j.status);await load()}
 function move(d){const ts=visibleThreads();if(!ts.length)return;let i=ts.findIndex(t=>t.id===SEL);i=(i<0?0:i+d);if(i<0)i=0;if(i>=ts.length)i=ts.length-1;openThread(ts[i].id)}
-document.querySelectorAll('.nav').forEach(n=>n.onclick=()=>{FOLDER=n.dataset.f;syncNav();renderChrome();renderList();const ts=visibleThreads();if(ts.length)openThread(ts[0].id)});
+document.querySelectorAll('.nav').forEach(n=>n.onclick=()=>{FOLDER=n.dataset.f;syncNav();renderChrome();renderList();const ts=visibleThreads();if(ts.length)openThread(ts[0].id);if(isNarrow())el('sidebar').classList.add('collapsed')});
+const isNarrow=()=>window.matchMedia('(max-width: 980px)').matches;
+if(isNarrow())el('sidebar').classList.add('collapsed');
 el('burger').onclick=()=>el('sidebar').classList.toggle('collapsed');
 el('q').addEventListener('input',e=>{QUERY=e.target.value;renderList()});
 function openCompose(isReply){if(!isReply)REPLY_THREAD=null;PENDING_ATTS=[];renderAtts();el('compose-ov').classList.add('open');el('c-to').focus()}

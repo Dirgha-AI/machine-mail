@@ -94,6 +94,42 @@ def main() -> None:
     p_revoke = ap_sub.add_parser("revoke", help="Revoke an app password by id")
     p_revoke.add_argument("id")
     p_revoke.add_argument("--db", default=None)
+    p_k9 = sub.add_parser(
+        "k9-setup",
+        help="One-command K-9 Mail / Thunderbird setup card for the TLS IMAP/SMTP gateway",
+        description=(
+            "Prepare a scoped app password, a throwaway self-signed TLS certificate and "
+            "bind-probed IMAP/SMTP ports, then print a copy-paste K-9 Mail manual setup card "
+            "and the matching `serve` command."
+        ),
+    )
+    p_k9.add_argument("--user", default="operator@demo.mimp",
+                      help="Mailbox identity for the app password (default: operator@demo.mimp)")
+    p_k9.add_argument("--label", default="K-9 Mail (demo)", help="App password label")
+    p_k9.add_argument("--host", default="0.0.0.0",
+                      help="Gateway bind host (default: 0.0.0.0 so a phone on the LAN can connect)")
+    p_k9.add_argument("--advertise-host", default=None,
+                      help="Host/IP to print on the card (default: detected LAN IP, or 127.0.0.1 for loopback --host)")
+    p_k9.add_argument("--db", default="inbox-k9-demo.db",
+                      help="SQLite path shared with `serve --db` (default: inbox-k9-demo.db)")
+    p_k9.add_argument("--cert", default="inbox-k9-cert.pem",
+                      help="Self-signed certificate PEM (generated if missing)")
+    p_k9.add_argument("--key", default="inbox-k9-key.pem",
+                      help="Private key PEM (generated if missing)")
+    p_k9.add_argument("--imap-port", type=int, default=None,
+                      help="Preferred IMAP port; falls back to safe high ports (1143, 11430, 14660) if blocked")
+    p_k9.add_argument("--smtp-port", type=int, default=None,
+                      help="Preferred SMTP port; falls back to safe high ports (1025, 14670, 15870) if blocked")
+    p_k9.add_argument("--starttls", action="store_true",
+                      help="Use STARTTLS instead of implicit TLS (default: implicit TLS / IMAPS)")
+    p_k9.add_argument("--ttl-days", type=float, default=7.0,
+                      help="App password lifetime in days (default: 7)")
+    p_k9.add_argument("--rotate", action="store_true",
+                      help="Create a fresh app password instead of reusing the saved demo one")
+    p_k9.add_argument("--web-port", type=int, default=8090,
+                      help="Web console port printed in the serve command (default: 8090)")
+    p_k9.add_argument("--self-check", action="store_true",
+                      help="Start both TLS gateways briefly and verify TLS + app-password login on each")
     sub.add_parser("mcp", help="Run the Inbox MCP server over stdio")
     p_nostr = sub.add_parser("nostr-sync", help="Bridge Inbox threads over Nostr relays (NIP-59 gift wraps)")
     p_nostr.add_argument("--relays", default="wss://relay.primal.net,wss://relay.ditto.pub",
@@ -114,6 +150,10 @@ def main() -> None:
               dev_login=args.mailgw_dev_login)
     elif args.cmd == "app-password":
         raise SystemExit(_cmd_app_password(args))
+    elif args.cmd == "k9-setup":
+        from .k9_setup import run_k9_setup
+
+        raise SystemExit(run_k9_setup(args))
     elif args.cmd == "mcp":
         from .mcp import serve_stdio
 

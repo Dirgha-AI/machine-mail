@@ -88,7 +88,7 @@ them to Nostr and offline mesh transports.
 What changed since our last note: [OWNER: 2-3 sentences from the CHANGELOG].
 
 It is still pre-audit - we make no security claims beyond what the code and
-tests demonstrate, and the audit scope is documented in `docs/27-AUDIT-PREP.md`.
+tests demonstrate, and the audit scope is documented in `docs/32-AUDIT-RFP.md`.
 Happy to walk you through it.
 
 [OWNER: signature]

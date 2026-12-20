@@ -26,8 +26,6 @@ until an independent review has been completed and its findings remediated.
 
 ## Pre-audit status (verified 2026-12-19)
 
-## Pre-audit status (verified 2026-12-19)
-
 - [x] Threat model written (`docs/31-THREAT-MODEL.md`)
 - [x] RFP scope and quote-request placeholders (`docs/32-AUDIT-RFP.md`)
 - [x] Internal self-audit fix log (`docs/33-SELF-AUDIT-FIX-LOG.md`)
@@ -75,8 +73,8 @@ timing side-channels, SQLite snapshot persistence, webhook secrets via environme
 
 ## 6. Pre-audit checklist
 
-- [x] Threat model written (this doc + SECURITY.md)
-- [x] Tests: 431+ passing, Windows + Linux (`dirgha-server`)
+- [x] Threat model written (`docs/31-THREAT-MODEL.md` + `SECURITY.md`)
+- [x] Tests: 1,095 test functions across 82 test modules, Windows + Linux (`dirgha-server`)
 - [x] Deterministic dependency-free core (stdlib only)
 - [x] `pip-audit`-free by construction (no runtime dependencies)
 - [ ] Public repository + reproducible tag (v0.4.0) — pending publication approval

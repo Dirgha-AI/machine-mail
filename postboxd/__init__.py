@@ -14,7 +14,7 @@ from .agentmail_sdk import AgentMailClient, AttachmentStructuredExtractor, Webho
 from .bitchat_ble_bridge import BitchatBLEMeshTopology, BitchatBLENodeAdapter
 from .reputation_ledger import GmailSecurityGuard, KeyTransparencyDirectory, ProtonPrivacyShield, PublicTrustGridLedger
 
-__version__ = "0.6.0"
+__version__ = "0.6.1"
 
 _LAZY_EXPORTS = {
     "AbundanceBackend": ".abundance_backend",

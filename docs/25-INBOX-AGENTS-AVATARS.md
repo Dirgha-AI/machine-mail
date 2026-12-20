@@ -32,8 +32,9 @@ Exposed at `GET /api/taxonomy` and as the MCP resource `inbox://taxonomy`.
 
 ## 3. MCP server (`inbox/mcp.py`, `python -m inbox mcp`)
 
-JSON-RPC 2.0 over stdio; the same store the web console uses, so humans and
-agents work one inbox together.
+JSON-RPC 2.0 over stdio (also served over HTTP at `POST /mcp`); the same store
+the web console uses, so humans and agents work one inbox together. The server
+defines 23 tools; the core ones:
 
 | Tool | Purpose |
 |---|---|
@@ -54,7 +55,9 @@ agents work one inbox together.
   model, a status, a colour and memory: `Triage`, `Sentinel` (security),
   `Ledger` (finance), `Ops`.
 - **Swarm triage**: for a thread, each Avatar (up to `max_legs`) is one bounded
-  leg that independently proposes an action and confidence. A host-side
+  leg that independently proposes an action and confidence. The console runs 3
+  legs by default from the four Avatar teammates (Triage, Sentinel, Ledger,
+  Ops), so the default legs are Triage, Sentinel and Ledger. A host-side
   evaluator scores every leg against deterministic policy (agreement +
   confidence, with a hard penalty for approving quarantined content). The best
   leg is promoted when it scores ≥ 70; the swarm never executes anything.
@@ -65,4 +68,7 @@ agents work one inbox together.
 
 - Real LLM-backed Avatar proposals (Fireworks Nexus) behind the same evaluator.
 - Team chat / captain actions (from Dirgha Avatars) mapped to thread assignment.
-- Persistent storage (SQLite) and per-Avatar budgets.
+
+Already implemented: persistent SQLite storage of avatar memory and budgets
+(`--db`) and per-Avatar budgets with over-budget refusal (409) (`POST
+/api/avatar/budget`, `POST /api/avatar/spend`; see `26-PAID-INBOX.md`).

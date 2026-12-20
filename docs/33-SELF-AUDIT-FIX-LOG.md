@@ -2,8 +2,8 @@
 
 **Status:** internal self-review only, last updated 2026-12-19. **No external
 audit has been performed and no external findings exist yet.** The independent
-audit scope is in [`docs/32-AUDIT-RFP.md`](docs/32-AUDIT-RFP.md); the threat
-model is in [`docs/31-THREAT-MODEL.md`](docs/31-THREAT-MODEL.md).
+audit scope is in [`docs/32-AUDIT-RFP.md`](32-AUDIT-RFP.md); the threat
+model is in [`docs/31-THREAT-MODEL.md`](31-THREAT-MODEL.md).
 
 This log records issues found while preparing the audit package. Each entry is
 either **fixed** (with the test or gate that pins the fix), **accepted** (with

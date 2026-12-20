@@ -121,21 +121,28 @@ affected module, reproduction, and impact. Expect an acknowledgement within
    canonicalisation, DID resolution (the issuer trust anchor is passed in),
    revocation/status list, or independent audit; evidence verification is
    only as good as the verifier the caller supplies.
-10. **IMAP/SMTP gateway is a LAN development surface.** `inbox/mailgw.py`
-    accepts any non-empty login and has no TLS. Bind it to loopback or a
-    trusted LAN only; put TLS and real authentication in front for anything
-    wider.
+10. **IMAP/SMTP gateway is a LAN/tailnet surface.** `inbox/mailgw.py`
+    requires TLS before accepting credentials and authenticates with scoped
+    app passwords (`inbox app-password`, or the one-command `inbox k9-setup`);
+    `--allow-cleartext-mailgw` is an explicit loopback-only development
+    opt-in. It exposes INBOX (latest message per thread) and does not yet
+    implement full folders, flags or IDLE (ROADMAP M1.1). Bind it to loopback
+    or a trusted LAN/tailnet only; the browser console is not protected by
+    `INBOX_AUTH_KEYS` (ROADMAP M0.2).
 11. **No independent audit has been completed.** The RFP and self-audit log
     are preparation artifacts, not an audit report. There is no audit result
     to cite yet.
 12. **Wire-format and protocol limits.** NIP-59-style sealed envelopes use a
-    JSON envelope content encoding that has not been interop-tested against an
-    independent NIP-59 client; there is no NIP-42 relay AUTH, no NIP-17 direct
-    messages, no remote signer, and no expiry/delete enforcement in the relay.
-    BLE, LoRa/LXMF and Iroh/Blossom paths are framing models or optional
-    extras without radio drivers in this repository. The relay store is in
-    memory and has no durable backpressure, and the local Merkle audit log has
-    no external witness.
+    JSON envelope content encoding verified against NIP-44 v2 conformance
+    vectors, our own client and a live public relay round trip, but not yet
+    interop-tested against an independent NIP-59 client. The local relay
+    implements NIP-01/11/42/45/09/40/65/86 with optional SQLite persistence;
+    NIP-17 kind-14/15 DMs travel inside kind-1059 gift wraps via the Inbox
+    bridge (`publish_nip17_message`); there is no remote signer. BLE,
+    LoRa/LXMF and Iroh/Blossom paths are framing models or optional extras
+    without radio drivers in this repository. Key-transparency consistency
+    proofs and witness cosignatures are implemented, but there is no
+    independent public witness operator yet.
 13. **Environment variables hold secrets.** Auth keys, the LND macaroon,
     webhook secrets and `MIMP_STATE_KEY` are read from the environment. Use a
     service manager with a protected environment; process listings may expose

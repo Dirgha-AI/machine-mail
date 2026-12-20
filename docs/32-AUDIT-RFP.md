@@ -59,8 +59,9 @@ readiness.
   drivers in this repository.
 - RFC 9420 MLS semantics in-process: group epochs use an HKDF ratchet. Real
   OpenMLS exists only behind the subprocess sidecar.
-- The IMAP/SMTP gateway is a LAN/loopback development surface (any non-empty
-  login, no TLS).
+- The IMAP/SMTP gateway is a LAN/loopback development surface; it requires TLS
+  and app-password auth by default, with cleartext and any-non-empty dev login
+  as explicit opt-ins (`--allow-cleartext-mailgw`, `--mailgw-dev-login`).
 - Fiat payment provider integration beyond webhook verification; mainnet
   funds; mobile apps; Docker image runtime behavior.
 - Third-party libraries and services (Nostr relays, Cashu mints, LND,

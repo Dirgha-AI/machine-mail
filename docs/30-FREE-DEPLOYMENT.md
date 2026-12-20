@@ -115,7 +115,7 @@ itself has no login, so "public hosting" should mean "private to my tailnet".
    WireGuard tailnet between your devices; no public URL. Run Inbox bound to
    `127.0.0.1:8090`, install Tailscale on the host and your laptop/phone, then use
    `tailscale serve` to proxy HTTPS inside the tailnet to the local port, e.g.
-   `tailscale serve --bg 8090` (or `tailscale serve --bg http://localhost:8090`).
+   `tailscale serve --bg 8090` (stop with `tailscale serve reset`).
    Only devices signed in to your tailnet can reach it, and Tailscale terminates TLS.
    Do not use `tailscale funnel` — Funnel publishes to the public internet.
 3. **Cloudflare quick tunnel (free, no account) — NOT safe yet.** On a host with
@@ -130,6 +130,11 @@ itself has no login, so "public hosting" should mean "private to my tailnet".
    fully gated public deployment put Cloudflare Access or an authenticating proxy
    in front. The commented `inbox-tunnel` service in `docker-compose.yml` mirrors
    this command with the same warning.
+
+**Phone demo (PWA install, K-9 Mail, zero-cost HTTPS):** the step-by-step Tailscale
+Serve and Cloudflare quick-tunnel commands, the secure-context rule for PWA install,
+the PWA-vs-K-9 comparison and the recording tips are in
+[`docs/37-HTTPS-AND-PHONE-DEMO.md`](37-HTTPS-AND-PHONE-DEMO.md).
 
 ---
 
@@ -224,11 +229,14 @@ accident.
 - [ ] **Loopback bind:** keep the compose mapping `127.0.0.1:8090:8090` and the app
       default `--host 127.0.0.1`. Only change to `0.0.0.0` for a trusted LAN, and
       never alongside a router port-forward.
-- [ ] **No public `/api` without auth:** `/api/*`, `/mcp`, `/api/webhooks/fiat`,
-      `/api/x402/settle`, `/api/import` and `/api/reset` are all unauthenticated.
-      `GET /healthz` is harmless; the rest are not.
+- [ ] **No public `/api` without auth:** without `INBOX_AUTH_KEYS`, `/api/*`,
+      `/mcp`, `/api/webhooks/fiat`, `/api/x402/settle`, `/api/import` and
+      `/api/reset` are all unauthenticated. Even with signed-request auth on,
+      `/api/webhooks/*` stay exempt (provider HMAC), and `/` and `/api/events`
+      remain open. `GET /healthz` is harmless; the rest are not.
 - [ ] **Remote access:** prefer Tailscale Serve (private tailnet). Never Tailscale
-      Funnel, never a public tunnel, until auth exists.
+      Funnel; a public quick tunnel is documented in
+      `docs/37-HTTPS-AND-PHONE-DEMO.md` with its security warning.
 - [ ] **Mail gateway:** pass `--no-mailgw` unless you need LAN IMAP/SMTP. When
       you do, run it with `--tls-cert/--tls-key` and per-device app passwords
       (docs/29); it refuses cleartext credentials by default. The Docker image

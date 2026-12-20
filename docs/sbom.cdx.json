@@ -4,7 +4,7 @@
   "components": [],
   "metadata": {
     "component": {
-      "bom-ref": "pkg:pypi/postboxd@0.6.0",
+      "bom-ref": "pkg:pypi/postboxd@0.6.1",
       "description": "Machine Mail (MIMP): hardware-attested sovereign mail for machines and AI agents, plus Inbox \u2014 the agent mail console",
       "licenses": [
         {
@@ -12,9 +12,9 @@
         }
       ],
       "name": "postboxd",
-      "purl": "pkg:pypi/postboxd@0.6.0",
+      "purl": "pkg:pypi/postboxd@0.6.1",
       "type": "application",
-      "version": "0.6.0"
+      "version": "0.6.1"
     },
     "timestamp": "1980-01-01T00:00:00Z",
     "tools": [
@@ -25,7 +25,7 @@
       }
     ]
   },
-  "serialNumber": "urn:uuid:2ff084a7-8da8-5b81-89c1-926c51f86130",
+  "serialNumber": "urn:uuid:d43b65a2-00ae-5e08-90d0-acf79c08fc66",
   "specVersion": "1.5",
   "version": 1
 }

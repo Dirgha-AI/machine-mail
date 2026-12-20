@@ -1,5 +1,13 @@
 # Changelog — Postboxd (`MIMP`)
 
+## [`v0.6.1`] - 2026-12-21
+
+- **Inbox UI icons:** Phosphor Icons (MIT) vendored inline in `inbox/ui.py`, replacing the hand-drawn glyphs.
+- **DakYak mascot PWA icons:** 192/512/maskable icons base64-embedded in `inbox/pwa.py` (the envelope generator is kept as a fallback); service-worker cache bumped to `inbox-shell-v2`.
+- **`inbox k9-setup`:** one-command K-9/Thunderbird TLS setup — app password, pure-stdlib P-256 self-signed certificate, bind-probed ports with SMTP 1025 fallback, and a self-check.
+- **Mobile responsive fixes:** sidebar collapsed by default at <=980px, list-first layout, no horizontal overflow at 390px.
+- **Docs:** `docs/37` HTTPS + phone demo, `docs/28` final 3:55 shoot plan, `DEMO_RUNBOOK.md`, `ROADMAP.md`, and a README rewritten in plain language with proof above the fold.
+
 ## [`v0.6.0`] - 2026-12-20
 
 MM track: 15 PRs merged (Nostr wire conformance, relay completeness, identity & discovery, forward secrecy + PQ seam, transport honesty, hardware enclaves, verification UX + key transparency proofs, spam policy, payments, TLS gateway + PWA, agent tooling, audit prep, release readiness) and CI repair. README rewritten in plain language. 1,000+ tests green in CI (Ubuntu 3.11-3.13, Windows 3.12, audit gates).

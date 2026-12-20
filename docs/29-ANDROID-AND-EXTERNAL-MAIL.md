@@ -74,6 +74,49 @@ Manual setup (the client walks the same fields):
 In K-9: **Add account → Manual setup**; accept the certificate warning for a
 self-signed cert. The device must be on the same network as the server.
 
+### 60-second K-9 demo (`k9-setup`)
+
+One command prepares everything for a phone on the same Wi-Fi:
+
+```bash
+python -m inbox k9-setup --self-check
+```
+
+What it does:
+
+- creates (or reuses) a scoped `imap`+`smtp` app password for
+  `operator@demo.mimp` in `inbox-k9-demo.db` (the same `--db` `serve` reads).
+  The gateway stores only the hash, so the throwaway demo secret is kept in
+  `inbox-k9-demo.db.k9-secret.json` (mode 0600) to print the same password on
+  re-runs; `--rotate` creates a fresh one. Delete the sidecar after the demo.
+- generates a throwaway self-signed P-256 certificate (`inbox-k9-cert.pem` /
+  `inbox-k9-key.pem`) using only the standard library — no `openssl` on PATH
+  is required;
+- probes candidate ports by binding and skips reserved or in-use ones:
+  IMAP `1143` → `11430` → `14660`, SMTP `1025` → `14670` → `15870`. On
+  Windows, Hyper-V excluded ranges commonly swallow `1025`; the chosen ports
+  and the skipped ones are printed on the card;
+- prints a copy-paste **"K-9 Mail manual setup"** card: IMAPS server
+  `host:port`, SMTP server `host:port`, username, the generated app password,
+  security = TLS (accept the self-signed certificate warning on first
+  connect), and the exact `serve` command to run;
+- with `--self-check`, starts both TLS gateways on the chosen ports, completes
+  a TLS handshake and logs in with the app password (IMAP `LOGIN` / SMTP
+  `AUTH PLAIN`), then stops them again.
+
+Defaults: implicit TLS (K-9 security **SSL/TLS**); pass `--starttls` to use
+STARTTLS instead. `--host` defaults to `0.0.0.0` so a phone on the LAN can
+connect, and the card advertises the detected LAN IP (`--advertise-host`
+overrides it, `--host 127.0.0.1` is loopback-only). Other flags:
+`--imap-port` / `--smtp-port` (preferred port, still falls back if blocked),
+`--db`, `--cert`, `--key`, `--ttl-days` (default 7), `--web-port`, `--label`.
+
+Then start the server with the `serve` command printed at the bottom of the
+card and enter the card's values in K-9 (**Add account → Manual setup →
+IMAP**). The `--self-check` gateways stop before the command exits, so the
+ports are free for `serve`. Allow inbound TCP on the chosen IMAP/SMTP ports
+through the host firewall when prompted.
+
 ## 4. Thunderbird (desktop)
 
 Account settings → **Server Settings** and **Outgoing Server (SMTP)** use the
@@ -97,7 +140,12 @@ Covered by `tests/test_mailgw_tls_auth.py`, `tests/test_inbox_mailgw.py` and
   → SELECT → UID SEARCH → UID FETCH → IDLE/DONE → APPEND → LOGOUT`, and SMTP
   `EHLO → STARTTLS → EHLO → AUTH PLAIN → MAIL → RCPT → DATA → QUIT`;
 - PWA manifest, icons and service-worker cache boundary
-  (`tests/test_pwa_manifest.py`).
+  (`tests/test_pwa_manifest.py`);
+- the `k9-setup` helper (`tests/test_k9_setup.py`): blocked-port fallback
+  (simulated 1025 exclusion), real busy-port bind detection, app-password
+  create/verify/reuse/rotate/revoke through SQLite, setup-card contents, and
+  the TLS self-check for both implicit TLS and STARTTLS with the generated
+  pure-stdlib certificate.
 
 **Not tested:** a real K-9 or Thunderbird binary against this gateway, and no
 new screenshot. This environment has no browser or Android device. The
@@ -106,9 +154,11 @@ rendering it to a PNG is an open manual step.
 
 ## 6. Android PWA / wrapper
 
-The web console is installable: `/manifest.webmanifest`, `/sw.js`, and
-deterministic 192/512 PNG icons are served by `inbox/server.py`
-(`inbox/pwa.py`).
+The web console is installable: `/manifest.webmanifest`, `/sw.js` (cache
+`inbox-shell-v2`), and the DakYak mascot PNG icons `/icon-192.png`,
+`/icon-512.png` and `/icon-512-maskable.png` are served by `inbox/server.py`
+(`inbox/pwa.py`). Console UI icons are Phosphor (MIT), vendored inline in
+`inbox/ui.py`.
 
 - **Install:** open the console in Chrome on Android → menu → *Install app* /
   *Add to Home screen*. Installation and service workers require a **secure

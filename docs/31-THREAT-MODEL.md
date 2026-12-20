@@ -104,7 +104,7 @@ be spawned as a subprocess.
 | ID | STRIDE | Threat | Mitigation / accepted risk |
 |---|---|---|---|
 | TM-N-01 | Spoofing | Any local process connects to the loopback services. | **Accepted:** loopback means "the local machine is trusted" (`SECURITY.md`); servers bind `127.0.0.1` by default (`tests/test_security_defaults.py::TestLoopbackDefault`). |
-| TM-N-02 | Tampering | LAN attacker reads/edits IMAP/SMTP traffic. | **Accepted only for trusted LANs:** the gateway has no TLS and accepts any non-empty login (`inbox/mailgw.py`). Never expose it. |
+| TM-N-02 | Tampering | LAN attacker reads/edits IMAP/SMTP traffic. | Gateway requires TLS and app-password auth by default (`inbox/mailgw.py`, `docs/29`); cleartext and any-non-empty dev login are explicit opt-in only (`--allow-cleartext-mailgw`, `--mailgw-dev-login`). **Accepted only for trusted LANs:** never expose it beyond a trusted LAN without TLS. |
 | TM-N-03 | Information disclosure | Inbox HTTP API and SSE are open when `INBOX_AUTH_KEYS` is unset. | Opt-in signed requests (kind 27235, BIP-340, replay cache, roles) when keys are configured (`inbox/auth.py`, `tests/test_inbox_auth.py`). **Accepted:** auth is off by default and the SSE stream stays exempt even when it is on (`inbox/server.py`), so a port-reachable attacker can read the event stream. |
 | TM-N-04 | Elevation of privilege | A viewer or approver performs admin actions. | Role matrix: viewer GET-only, approver cannot POST `/api/withdraw`, `/api/price`, `/api/avatar/budget`, `/api/reset` (`tests/test_inbox_auth.py::TestKeyStoreAndPolicy.test_policy_matrix`, `TestHTTPAuth`). |
 | TM-N-05 | Spoofing | Forged payment webhook. | Provider HMAC verified with `hmac.compare_digest` before settlement (`inbox/paid.py`, `tests/test_inbox_paid_extras.py`); missing secret fails closed with 500 (`inbox/server.py`). |
@@ -148,7 +148,7 @@ be spawned as a subprocess.
 ## 12. Accepted-risk summary (read before deploying)
 
 1. The local machine is trusted (loopback services, unencrypted DB, plaintext state without `MIMP_STATE_KEY`).
-2. The IMAP/SMTP gateway is not safe beyond a trusted LAN: no TLS, any non-empty login.
+2. The IMAP/SMTP gateway requires TLS and app-password auth by default, but is still a LAN/loopback development surface; cleartext/dev-login are explicit opt-ins and it is not internet mail.
 3. Inbox signed auth is opt-in, and the SSE stream is exempt even when enabled.
 4. Hardware attestation is a demo by default; only Windows CNG is live.
 5. Group epochs are not RFC 9420 MLS; in-process crypto is not side-channel safe.
