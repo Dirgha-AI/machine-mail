@@ -9,6 +9,7 @@ from typing import Any
 from postboxd.crypto_hal import (
     HardwareEnclaveHAL,
     compute_event_id,
+    curve_verify,
     nip44_conv_key,
     nip44_decrypt,
     nip44_encrypt,
@@ -70,6 +71,42 @@ class TestRatchetNip59Integration(unittest.TestCase):
         self.assertEqual(unwrapped["id"], rumor["id"])
         self.assertEqual(unwrapped["kind"], 1401)
         self.assertEqual(json.loads(unwrapped["content"])["human_markdown"], "body")
+
+    def test_ratcheted_nip17_kind14_roundtrip(self) -> None:
+        # NIP-17 private DM shape: kind-14 rumor inside seal 13 / gift wrap 1059,
+        # keyed by the Double Ratchet instead of the static NIP-44 conversation key.
+        rumor, wrap = self.alice_hal.build_and_wrap_nip59(
+            recipient_nostr_pub=self.bob_hal.nostr_pub_hex,
+            to_address="bob@local.mimp",
+            subject="dm",
+            intent="chat.dm",
+            human_markdown="nip-17 style",
+            typed_intent={},
+            thread_id="th-dm",
+            kind=14,
+            extra_tags=[["e", "ab" * 32]],
+            ratchet=self.alice,
+        )
+        self.assertEqual(rumor["kind"], 14)
+        self.assertEqual(wrap["kind"], 1059)
+        self.assertEqual(wrap["tags"], [["p", self.bob_hal.nostr_pub_hex]])
+        # The outer wrap is still a valid NIP-59 event: signature verifies.
+        self.assertTrue(
+            curve_verify(wrap["pubkey"], wrap["id"], wrap["sig"], "secp256k1")
+        )
+
+        unwrapped = self.bob_hal.unwrap_nip59(wrap, ratchet=self.bob)
+        self.assertEqual(unwrapped["kind"], 14)
+        self.assertEqual(unwrapped["id"], rumor["id"])
+        self.assertIn(["e", "ab" * 32], unwrapped["tags"])
+
+        # The NIP-59 event id binds the ratcheted content: a swapped header fails.
+        forged = dict(wrap)
+        content = json.loads(wrap["content"])
+        content["ratchet"] = {**content["ratchet"], "n": content["ratchet"]["n"] + 1}
+        forged["content"] = json.dumps(content)
+        with self.assertRaises(ValueError):
+            self.bob_hal.unwrap_nip59(forged, ratchet=self.bob)
 
     def test_ratchet_advances_after_reply(self) -> None:
         alice_dh_before = self.alice.dh_pub

@@ -1,5 +1,17 @@
 # Changelog — Postboxd (`MIMP`)
 
+## [Unreleased] — 2026-12-19 (MM5 forward secrecy + PQ spike)
+
+### Added
+- **Double Ratchet conformance vectors** (`tests/vectors/double_ratchet_v1.json`, `tests/test_ratchet_vectors.py`): pinned 12-step transcript covering bidirectional DH ratchets, an out-of-order message served from a skipped key, counters and skipped-key state, checked against a spec-literal reference model. Provenance: constructed from the public Double Ratchet specification (no official vector file is vendored); not an external conformance claim.
+- **Ratchet property tests** (`tests/test_ratchet_properties.py`): no chain/message-key reuse, randomized out-of-order delivery, forward secrecy of consumed envelopes, serialization round-trips and skip/store bounds.
+- **State-compromise tests** (`tests/test_ratchet_security.py`): a compromise at time T cannot read consumed past messages; it can follow the current chain; the session heals after the next DH ratchet; the bounded skipped-key caveat is asserted explicitly.
+- **NIP-17 kind-14 over NIP-59** ratcheted round-trip test in `tests/test_ratchet_integration.py`.
+- **PQ KEM spike** (`postboxd/pq_kem.py`, `tests/test_pq_kem.py`): X-Wing/ML-KEM-768 interface with pinned sizes, fail-closed `KemUnavailable`, the X-Wing combiner, a provider seam and a vector-check entry point. No PQ claim: the stdlib-only core has no ML-KEM.
+- `docs/31-FORWARD-SECRECY-AND-PQ.md`: FS/PCS semantics, state-compromise matrix, vector provenance, PQ threat model, sizes and migration path.
+
+### Changed
+- `postboxd/ratchet.py`: deterministic DH injection seam for vectors (`dh_key_factory`, default CSPRNG) and `from_dict` now rejects state whose `dh_pub` does not match `dh_priv`.
 ## [Unreleased] — 2026-12-19 (PAY3 Abundance adapter hardening)
 
 - Added `postboxd/abundance_backend.py`: `AbundanceBackend` HTTP adapter with
