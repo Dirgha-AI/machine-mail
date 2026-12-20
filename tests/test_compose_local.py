@@ -27,6 +27,20 @@ class TestComposeLocalDelivery(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(out["thread"]["folder"], "sent")
 
+    def test_identical_resubmit_is_deduped(self) -> None:
+        store = InboxStore()
+        n0 = len(store.threads)
+        code1, a = store.compose("laptop@dirgha.mail", "phone@dirgha.mail", "Dedupe me", "same body")
+        code2, b = store.compose("laptop@dirgha.mail", "phone@dirgha.mail", "Dedupe me", "same body")
+        self.assertEqual((code1, code2), (200, 200))
+        self.assertEqual(a["thread"]["id"], b["thread"]["id"])
+        self.assertTrue(b.get("deduped"))
+        self.assertEqual(len(store.threads), n0 + 1)
+        # a different body is a new message
+        code3, c = store.compose("laptop@dirgha.mail", "phone@dirgha.mail", "Dedupe me", "other body")
+        self.assertEqual(code3, 200)
+        self.assertNotEqual(c["thread"]["id"], a["thread"]["id"])
+
 
 if __name__ == "__main__":
     unittest.main()

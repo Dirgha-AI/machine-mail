@@ -445,13 +445,33 @@ class InboxStore:
                 self._event(thread["id"], "reply", f"reply to {to_addr}")
                 self._persist()
                 return 200, {"ok": True, "thread": self._thread_summary(thread), "replied": True}
+            sender = from_addr or f"laptop@{self.org}"
+            local_recipient = to_addr.lower().endswith("@" + self.org.lower())
+            new_folder = "inbox" if local_recipient else "sent"
+            now_ts = int(__import__("time").time())
+            # Idempotency: ignore an identical re-submit within 10s (double-click,
+            # or a client that both submits over SMTP and APPENDs the same copy).
+            for t in self.threads:
+                if t.get("deleted") or t.get("folder", "inbox") != new_folder:
+                    continue
+                msgs = t.get("messages") or []
+                if not msgs:
+                    continue
+                m0 = msgs[0]
+                if (
+                    t.get("from") == sender
+                    and (t.get("to") or m0.get("to")) == to_addr
+                    and t.get("subject") == subject
+                    and m0.get("human_markdown") == (body or "")
+                    and abs(now_ts - int(m0.get("created_at") or 0)) <= 10
+                ):
+                    return 200, {"ok": True, "thread": self._thread_summary(t), "deduped": True}
             n = len([t for t in self.threads if t["id"].startswith("th-c")]) + 1
             tid = f"th-c{n:03d}"
             mid = f"m-c{n:03d}"
-            local_recipient = to_addr.lower().endswith("@" + self.org.lower())
             msg = {
                 "id": mid,
-                "from": from_addr or f"laptop@{self.org}",
+                "from": sender,
                 "to": to_addr,
                 "from_did": "did:key:zQ3shOperator",
                 "trust": VERIFIED_MACHINE,
