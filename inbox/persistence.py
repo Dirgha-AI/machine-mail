@@ -57,6 +57,26 @@ class SqlitePersistence:
             return None
         return json.loads(row[0])
 
+    # ---- generic key/value (app passwords, small settings) ----------------
+    def kv_get(self, key: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def kv_put(self, key: str, value: str) -> None:
+        with self._lock:
+            with self._conn:
+                self._conn.execute(
+                    "INSERT INTO kv(key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (key, value),
+                )
+
+    def kv_delete(self, key: str) -> None:
+        with self._lock:
+            with self._conn:
+                self._conn.execute("DELETE FROM kv WHERE key = ?", (key,))
+
     # ---- attachment blobs -------------------------------------------------
     def put_blob(self, content_hash: str, filename: str, mime: str, data: bytes, created_at: int) -> None:
         with self._lock:

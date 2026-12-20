@@ -116,13 +116,13 @@ MIMP never publishes plaintext headers to relays. Every email is wrapped in thre
 | - Signed by: One-time random ephemeral keypair (destroyed immediately)  |
 | - created_at: Randomized within a -48h window (defeats timing analysis) |
 | - tags: [["p", "<recipient_nostr_pubkey_hex>"]]                         |
-| - content: NIP-44 Encrypted(ephemeral_sk, recipient_pk, SEAL_JSON)      |
+| - content: bare NIP-44 v2 base64 ciphertext of SEAL_JSON                |
 |                                                                         |
 |   +-----------------------------------------------------------------+   |
 |   | MIDDLE LAYER: Seal (Nostr kind: 13)                             |   |
 |   | - Signed by: Sender device's real Nostr key (secp256k1)         |   |
 |   | - tags: [] (empty — no metadata leaked inside seal header)      |   |
-|   | - content: NIP-44 Encrypted(sender_sk, recipient_pk, RUMOR_JSON)|   |
+|   | - content: bare NIP-44 v2 base64 ciphertext of RUMOR_JSON        |   |
 |   |                                                                 |   |
 |   |   +---------------------------------------------------------+   |   |
 |   |   | INNER LAYER: Machine Mail Rumor (Nostr kind: 1401)      |   |   |
@@ -173,7 +173,32 @@ MIMP never publishes plaintext headers to relays. Every email is wrapped in thre
 | `1402` | `MIMP_SIGNED_RECEIPT` | Hardware-signed execution receipt / telemetry attestation (the optional peaq adapter may anchor it for Machine Credit Rating). |
 | `13` | `NIP59_SEAL` | Standard NIP-59 sender-signed encrypted seal. |
 | `1059` | `NIP59_GIFT_WRAP` | Standard NIP-59 ephemeral-signed relay transport envelope. |
+| `5` | `NIP09_DELETE` | Author-scoped deletion request for referenced `e` event ids or `a` addressable coordinates. |
+| `10002` | `NIP65_RELAY_LIST` | Replaceable relay list with `r` tags and optional `read` / `write` markers. |
+| `22242` | `NIP42_AUTH` | Ephemeral client-to-relay AUTH event carrying `relay` and `challenge` tags (never stored). |
+| `1403` | `MIMP_TEAM_COMMIT` | Group work-queue claim / quorum co-signature rumor (group epoch message). |
+| `14` | `NIP17_CHAT_RUMOR` | NIP-17 private chat rumor (unsigned; wrapped inside `kind:13` -> `kind:1059`). |
+| `15` | `NIP17_FILE_RUMOR` | NIP-17 encrypted file-message rumor (unsigned; wrapped inside `kind:13` -> `kind:1059`). |
+| `13` | `NIP59_SEAL` | Standard NIP-59 sender-signed seal; `tags` MUST be empty and `content` is a bare NIP-44 v2 base64 string. |
+| `1059` | `NIP59_GIFT_WRAP` | Standard NIP-59 ephemeral-signed relay envelope; `content` is a bare NIP-44 v2 base64 string. |
+| `21059` | `NIP59_EPHEMERAL_GIFT_WRAP` | Ephemeral gift-wrap variant (not stored by relays). |
 | `10050` | `NIP17_DM_RELAYS` | Publishes the device's preferred inbox relays for Nostr clients when the optional `peaq` adapter is not used. |
+| `10051` | `MIMP_INBOX_POLICY` | Replaceable device inbox policy / relay / enclave advertisement. |
+
+See `docs/31-KIND-REGISTRY.md` for the consolidated kind registry and relay validation rules. Legacy JSON-envelope wrap `content` (`{"v":"2","payload":"..."}`) is accepted on read only for pre-conformance wraps; new wraps MUST use the bare NIP-44 string.
+
+### 4.1 Relay Kind Ranges (NIP-01)
+
+`postboxd/nostr_relay.py` applies the standard kind ranges:
+
+| Range | Semantics |
+| :--- | :--- |
+| `0`, `3`, `10000-19999` | Replaceable per `(pubkey, kind)`; newest `created_at` wins, lowest id breaks ties. |
+| `20000-29999` | Ephemeral; validated and pushed to live subscribers but never stored. |
+| `30000-39999` | Addressable per `(pubkey, kind, d tag)`; newest `created_at` wins, lowest id breaks ties. |
+| other kinds | Regular; stored by id. |
+
+`kind: 5` delete requests remove same-author `e` targets and `a` coordinates and leave tombstones that reject resurrection. `expiration` tags (NIP-40) reject already-expired events on ingest and purge expired events from queries. See `docs/31-NOSTR-RELAY.md` for relay frames, NIP-11/42/45/65/86 details, and persistence wiring.
 
 ---
 

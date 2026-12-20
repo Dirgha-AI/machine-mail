@@ -11,6 +11,127 @@
 - CI (`.github/workflows/tests.yml`): unit-test matrix Python 3.11-3.13 on Linux + 3.12 on Windows plus an `audit-gates` job on Linux and Windows running the claim map, license, metadata, SBOM, reproducibility and package-smoke gates.
 - Tests: `tests/test_audit_hardening.py` for claim map, license gate, metadata/SBOM, reproducibility compare and package smoke.
 
+## [Unreleased] — 2026-12-19 (MM6 transport truth)
+
+- **Transport capability registry** (`postboxd/transport_registry.py`): every bearer declares availability plus an honesty label (`real` / `simulated` / `mock` / `unavailable`) and a licence boundary (`permissive` / `injectable-only` / `not-bundled`). Exposed as `postbox transports [--json] [--blossom-url URL]`; docs and UIs read the same matrix instead of over-claiming.
+- **Transport adapters** (`postboxd/transport_adapters.py`, stdlib only):
+  - `BlossomBlobAdapter` — HTTP BUD-01 upload/download; every download is verified against its SHA-256 content address before it is returned.
+  - `ReticulumSidecarAdapter` — JSON-lines request/response protocol over an injected sidecar transport; unsolicited events are queued, the sidecar is never imported.
+  - `MeshtasticAdapter` — thin length-prefixed JSON client over an injected serial/TCP boundary; the vendor client is never imported.
+  - `BLECourier` — store-and-forward over an injected GATT boundary with fragment reassembly, duplicate suppression, TTL expiry and spray-and-wait copy budgets.
+- **Licence boundary doc** (`docs/31-TRANSPORT-LICENSE-BOUNDARY.md`): per-transport dependency licence status and what ships vs. what stays optional/external.
+- **Tests** (`tests/test_transport_truth.py`, 63 tests): registry honesty labels, Blossom hash verification, mock Reticulum sidecar, mock Meshtastic device, BLE courier dedupe/TTL/fragmentation, clean skips (iroh extra, real device, real sidecar) and CLI output.
+- **Fixed** a pre-existing socketpair race in `tests/test_iroh_blobs.py` (sender closed the stream before the receiver wrote its GET request).
+- No new runtime dependencies; no third-party transport code bundled.
+
+## [Unreleased] — 2026-12-19 (relay completeness)
+
+- **Relay completeness (`postboxd/nostr_relay.py`, `postboxd/nostr_ws_client.py`):**
+  - NIP-11 relay information document over HTTP `GET` (`Accept: application/nostr+json`) on the relay port.
+  - NIP-42 `AUTH` challenge + signed `kind: 22242` verification, per-connection auth state, `require_auth` / `auth_required_kinds` gates, and `auth_policy(event, auth_pubkey)` hook.
+  - NIP-45 `COUNT` over TCP and WebSocket; client `count(...)` helpers.
+  - NIP-09 `kind: 5` author-scoped deletion (`e` / `a` tags) with persisted tombstones.
+  - NIP-40 `expiration` tag enforcement on ingest and query with lazy purge.
+  - Live subscriptions after `EOSE` with deduplicated snapshot/live delivery.
+  - NIP-01 kind ranges: replaceable (`0`, `3`, `10000-19999`), addressable (`30000-39999`), ephemeral (`20000-29999`, pushed live but never stored).
+  - NIP-65 `kind: 10002` relay-list parse/build/query helpers and replaceable storage.
+  - Optional NIP-86 management JSON-RPC over HTTP `POST` (token/Basic auth; bans, allows, stats) and optional NIP-77 `NEG-OPEN` hook surface (full negentropy not implemented).
+  - Optional SQLite persistence (`db_path` / `postbox serve --relay-db`) for events, tombstones, and admin entries.
+- **Docs:** `docs/01-PROTOCOL-SPEC-MIMP.md`, `docs/08-NIP-MIMP-SPEC.md`, and new `docs/31-NOSTR-RELAY.md`.
+- **Tests:** `tests/test_nostr_relay_mm2.py` (20 tests covering NIP-11/42/45/09/40/65/86, live subs, kind ranges, persistence).
+
+## [Unreleased] — 2026-12-19
+
+- Release readiness (owner-gated): `docs/35-RELEASE-CHECKLIST.md` (version bump,
+  changelog cut, build/sign, SBOM, test matrix, PyPI trusted publisher,
+  announcement, rollback), `docs/36-ANNOUNCEMENT-DRAFT.md`, and
+  `scripts/release-dry-run.py` - validates version consistency, builds
+  sdist+wheel, installs the wheel into a throwaway venv, smokes both entry
+  points, proves the CycloneDX SBOM is reproducible and prints the upload plan
+  while performing zero uploads or network calls (`tests/test_release_dry_run.py`
+  blocks sockets in every child process to prove it).
+## [Unreleased] — MM10 mobile/desktop clients
+
+- IMAP/SMTP gateway: STARTTLS (default) or implicit TLS; cleartext credentials refused by default (`--allow-cleartext-mailgw` is a dev-only opt-in). SASL PLAIN/LOGIN accepted over TLS only; IMAP `IDLE`/`APPEND` supported.
+- Per-device app passwords (`inbox/mailauth.py`): PBKDF2-HMAC-SHA256 hashes with per-password salt, scopes (`imap`/`smtp`), expiry and revoke, failure counting with lockout. Managed via `python -m inbox app-password create|list|revoke` and persisted in the Inbox SQLite DB.
+- PWA assets (`inbox/pwa.py`): manifest, deterministic PNG icons, service worker with an explicit offline boundary (app shell cached; `/api/*` and non-GET requests never cached).
+- Docs: `docs/29-ANDROID-AND-EXTERNAL-MAIL.md` rewritten (client settings, PWA/iOS notes, protocol-level test honesty), deterministic settings-card HTML, and docs/24, docs/27, docs/30, README, SECURITY updated.
+- Tests: `test_mailauth.py`, `test_mailgw_tls_auth.py`, `test_pwa_manifest.py`; `test_inbox_mailgw.py` moved to TLS.
+## [Unreleased] — 2026-12-19 (MM8 verification UX & key transparency)
+
+### Added
+- RFC 9162 consistency proofs in `postboxd/keytransparency.py`: `consistency_proof()` generation and offline `verify_consistency()` verification (exhaustively tested for every prefix pair up to 17 leaves, plus tamper cases).
+- Witness cosignature mock (`Witness`, `verify_witness_cosignature`, `verify_witnessed_head`, `witness_signing_hash`): the witness signs the tree head and refuses unsigned, stale and forked heads; the verifier rejects heads without a valid witness cosignature and can enforce a max age.
+- Public log mirror as JSONL (`export_mirror_jsonl` / `import_mirror_jsonl`) with tamper detection: header size/root, entry sequence continuity, checkpoint prefix roots, checkpoint prev-hash chain and optional log signatures are re-verified on import.
+- Minimal Verifiable Credentials checks (`postboxd/verifiable_credentials.py`): `did:key` issuers, BIP-340 proofs over a domain-separated canonical form, expiry, trust lists, chain verification and a display helper.
+- Autocrypt ↔ key-transparency cross-check (`postboxd/verification.py`): match/mismatch/unverified with explicit flags; key-transparency entries may carry an optional `pgp_fingerprint`.
+- Verification UX vocabulary: four badge states (`verified`/`failed`/`unverified`/`stale`), each with a word, an icon and an `aria_label` (never colour-only).
+- Inbox key-change quarantine: sender keys are pinned, a changed key is staged for review with a split view of the old vs new key and explicit keep/accept decisions (`inbox/verification.py`, `GET /api/verification`, `POST /api/verification/observe`, `POST /api/verification/decide`), persisted with the inbox snapshot.
+- Static render fixture `docs/screenshots/mm8-verification.html` plus headless-Chromium captures of the fixture (`mm8-verification.png`) and of the live inbox quarantine split view (`mm8-inbox-quarantine.png`); an interactive walkthrough remains manual (`docs/31-VERIFICATION-UX.md`).
+- Docs: `docs/31-VERIFICATION-UX.md`; `docs/21-SENDER-VERIFICATION.md` roadmap updated.
+
+### Changed
+- Inbox thread JSON includes a `verification` view and a pending key change surfaces the thread as `input-required`.
+## [Unreleased] — 2026-12-19 (payments: Cashu wallet client, settlement receipts)
+
+- **Cashu wallet-shaped client** (`postboxd/payments/cashu_wallet.py`): mint quote/mint, send/receive, swap and check-state over an injectable HTTP transport; real BDHKE blind/unblind over the repo's secp256k1; NUT-12 DLEQ verification when the mint provides it, otherwise an explicit `keyset-only` limited level; V3 `cashuA` token encode/decode (V4 `cashuB` rejected explicitly); local replay plus mint `SPENT`/`PENDING` double-spend handling; in-memory `DryRunMintTransport` for offline runs.
+- **Abundance HODL settlement adapter** (`postboxd/payments/settlement.py`): maps create/settle onto the existing daemon client; testnet by default; mainnet refused unless explicitly allowed and then warns loudly; idempotent `settle` (replay returns the same receipt, no second backend call; key/order reuse conflicts); dry-run backend.
+- **Signed settlement receipts**: canonical JSON + from-spec Ed25519 (`postboxd/payments/ed25519.py`, RFC 8032 vectors); verify and tamper detection; carries order id, amount, unit, mint, network, payment hash and preimage hash (never the preimage).
+- **Dry-run mode**: `python -m postboxd.payments` runs the full Cashu + settlement flow against in-memory fakes and prints the plan with zero network calls; `tests/test_postage_live.py` is the opt-in live testnet check (skipped by default); `docs/31-PAYMENTS-AND-SETTLEMENT.md` documents the live testnet checklist.
+## [Unreleased] — 2026-12-19 (MM5 forward secrecy + PQ spike)
+
+### Added
+- **Double Ratchet conformance vectors** (`tests/vectors/double_ratchet_v1.json`, `tests/test_ratchet_vectors.py`): pinned 12-step transcript covering bidirectional DH ratchets, an out-of-order message served from a skipped key, counters and skipped-key state, checked against a spec-literal reference model. Provenance: constructed from the public Double Ratchet specification (no official vector file is vendored); not an external conformance claim.
+- **Ratchet property tests** (`tests/test_ratchet_properties.py`): no chain/message-key reuse, randomized out-of-order delivery, forward secrecy of consumed envelopes, serialization round-trips and skip/store bounds.
+- **State-compromise tests** (`tests/test_ratchet_security.py`): a compromise at time T cannot read consumed past messages; it can follow the current chain; the session heals after the next DH ratchet; the bounded skipped-key caveat is asserted explicitly.
+- **NIP-17 kind-14 over NIP-59** ratcheted round-trip test in `tests/test_ratchet_integration.py`.
+- **PQ KEM spike** (`postboxd/pq_kem.py`, `tests/test_pq_kem.py`): X-Wing/ML-KEM-768 interface with pinned sizes, fail-closed `KemUnavailable`, the X-Wing combiner, a provider seam and a vector-check entry point. No PQ claim: the stdlib-only core has no ML-KEM.
+- `docs/31-FORWARD-SECRECY-AND-PQ.md`: FS/PCS semantics, state-compromise matrix, vector provenance, PQ threat model, sizes and migration path.
+
+### Changed
+- `postboxd/ratchet.py`: deterministic DH injection seam for vectors (`dh_key_factory`, default CSPRNG) and `from_dict` now rejects state whose `dh_pub` does not match `dh_priv`.
+## [Unreleased] — 2026-12-19 (PAY3 Abundance adapter hardening)
+
+- Added `postboxd/abundance_backend.py`: `AbundanceBackend` HTTP adapter with
+  Bearer/API-key auth + `X-CSRF-Token`/double-submit cookie headers, `/api/health`
+  readiness probe, timeout handling, idempotency-key retry-safe `authorize_spend`,
+  fail-closed reason mapping (`INSUFFICIENT_BALANCE`, `POLICY_DENIED`,
+  `CSRF_TOKEN_INVALID`, `TIMEOUT`, ...), and AP2 `ap2/0.2` mandate issue/verify
+  with a fixture/mock provider (fixture HMAC is test-only, not EIP-712).
+- Fixed `AbundanceHodlClient` (legacy name, tUSD8 escrow API): sends auth/CSRF
+  headers, uses `create_tusd8_escrow` / `advance_tusd8_escrow` with legacy aliases,
+  and labels the daemon escrow as tUSD8 rather than Lightning HODL.
+- Paid Inbox `AbundanceRail`: idempotent `hold` per `bid_id` with
+  `Idempotency-Key`, once-only terminal capture/release/slash, persisted escrow-id
+  mapping in the SQLite snapshot and restore on reopen; store returns 402 with
+  `reason_code`/`reason` on rail denial without moving balances.
+- Removed synthetic `lnbc…` bolt11 invoices from `AbundanceEscrowEngine`; a
+  Lightning HODL invoice is only reported from a real LND REST response.
+- Tests: `tests/test_abundance_backend.py` mock daemon enforces auth/CSRF (401
+  without headers, 403 without CSRF), replay/duplicate bid idempotency, balance/
+  policy denial without debit, timeout mapping, AP2 fixture vectors and escrow-id
+  persistence; updated `tests/test_abundance_wiring.py` labels.
+- Docs: `docs/26-PAID-INBOX.md` (Abundance rail), `docs/28-DEMO-SCRIPT.md`.
+## [Unreleased] — 2026-12-19 (MM3 identity & discovery)
+
+- NIP-05 resolver (`postboxd/discovery.py`): `name@domain` / `_@domain`, injectable HTTPS fetcher, redirect rejection, lowercase-hex pubkey validation, optional relay hints, TTL cache, typed error taxonomy.
+- `did:web` resolver: `.well-known/did.json` and path/port URL mapping, document `id` binding, `verificationMethod` key extraction (multibase/base58/hex/JWK), TTL cache, honest encoding-only key validation.
+- NIP-19 bech32 (`postboxd/nip19.py`): `npub`/`nsec`/`note`/`nprofile`/`nevent`/`naddr` with spec vectors, TLV validation and rejection cases.
+- Relay-list bridge (`postboxd/relay_list.py`): kind 10051 ↔ NIP-65 kind 10002 parse/build/sign/publish helpers, legacy `relay`/`tcp://` normalisation, outbox/source/mention relay selection.
+- Address book (`postboxd/address_book.py`): SQLite contacts (pubkey/DID, relays, labels, name/NIP-05) with CRUD, validation, duplicate checks and persisted self relays.
+- QR onboarding (`postboxd/onboarding.py`): `mimp://onboard?...` payload encode/parse round-trip and SVG QR rendering; QR encoder extended to versions 1–10 (raises instead of truncating oversized payloads).
+- CLI: `postbox status` (DIDs/npub/relays/contacts/honest limits, human + `--json`) and `postbox onboard` (URI/payload/QR SVG); docs/31 added; 66 new offline tests.
+## [Unreleased] — 2026-12-19 (NIP-59/NIP-17 wire conformance)
+
+### Fixed
+- **NIP-59 wire format:** `kind:13` Seal and `kind:1059` Gift-Wrap `content` are now the bare NIP-44 v2 base64 ciphertext string (per NIP-59) instead of a JSON envelope. Legacy JSON-envelope wraps (`{"v":"2","payload":"..."}`) are still detected and decrypted on read for backward compatibility. Canonical NIP-01 ids and BIP-340 signatures are enforced on Seal/Wrap layers, Seal tags must be empty, and the Seal signer must equal the rumor `pubkey`.
+
+### Added
+- **NIP-17 private direct messages** (`postboxd/nip17.py`, `HardwareEnclaveHAL` helpers): kind-14 chat and kind-15 file rumors inside the NIP-59 gift-wrap flow, per-recipient wraps plus optional sender copy, room/thread grouping (`e` reply tags, `subject`), and no outer metadata leak.
+- **Inbox/relay wiring:** `inbox/bridge.py` maps kind-14/15 rumors to `nip17.chat.v1`/`nip17.file.v1` messages; `InboxStore.import_mimp_rumor` appends replies to the parent thread; `NostrInboxBridge.publish_nip17_message` publishes recipient + sender wraps.
+- **Relay validation:** `postboxd/nostr_relay.py` validates lowercase hex fields, tag shape, non-negative timestamps, and rejects bare `kind:13/14/15/1401/1402/1403` inner events.
+- **Tests & interop fixtures:** `tests/test_nip59_nip17.py`, `tests/fixtures/nip59_nip17_interop.json` (published NIP-59 example + deterministic NIP-17 kind-14/15 vectors), and offline `scripts/nip44_interop_check.py` (independent stdlib NIP-44 reference decrypts MM wraps and vice versa). `docs/31-KIND-REGISTRY.md` added and kind docs updated.
+
 ## [`v0.5.0`] — 2026-12-19
 
 - Signed-request auth (`inbox/auth.py`, NIP-98-style kind 27235 events, BIP-340, replay cache, roles viewer/approver/admin; enabled by `INBOX_AUTH_KEYS`; webhooks and SSE exempt).
@@ -18,6 +139,15 @@
 - Zero-cost deployment kit (`Dockerfile`, `docker-compose.yml`, `docs/30-FREE-DEPLOYMENT.md`).
 - Key transparency log (`postboxd/keytransparency.py`: Merkle inclusion proofs, signed checkpoints, split-view detection).
 - Paper v0.5.
+
+## [`Unreleased`] — 2026-12-19 (MM11 agent tooling)
+
+- Tool scopes (`postboxd/tool_scopes.py`): UCAN-style signed, expiring, attenuable capabilities for MCP tool calls; tool-only policy (no wildcard resource/intent), trusted-root chain, caller binding, deny by default. `InboxMCPServer` enforces a scope per call and filters `tools/list`; 12 tests including escalation attempts.
+- A2A Agent Card (`postboxd/a2a_card.py`): spec-shaped A2A v1.0 card with skills and UCAN Bearer security, served at `/.well-known/agent-card.json` (`application/a2a+json`); dependency-free conformance validator + endpoint tests.
+- ACP bridge (`postboxd/acp_bridge.py`): agent-side `initialize` / `session/new` / `session/prompt` / `session/cancel` over an injectable transport, with 1 MiB message bound, session cap, prompt validation and injectable-clock request timeouts.
+- Signed tool receipts (`postboxd/tool_receipts.py`, `postboxd/ed25519.py`): canonical JSON + Ed25519 receipts for tool invocations, verify/tamper tests, attached at `result._meta.receipt` when an `InboxMCPServer` has an issuer.
+- Prompt-injection guard (`postboxd/injection_guard.py`): normalization (NFKC, zero-width/bidi strip, homoglyph fold, HTML unescape), bounded base64/hex/percent/data-URI rescanning, hidden-text detection; 114-case corpus (`tests/fixtures/prompt_injection_corpus.json`) blocked 114/114, benign controls clean, fuzzed.
+- Docs: `31-AGENT-TOOLING.md`.
 
 ## [`v0.4.1`] — 2026-12-19
 

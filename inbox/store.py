@@ -14,11 +14,12 @@ from typing import Any
 from .attachments import AttachmentStore
 from .avatars import AvatarRegistry
 from .demo import ORG, QUARANTINED, VERIFIED_MACHINE, build_demo_threads
-from .paid import Bid, LocalLedgerRail, PaidInboxEngine, default_rails
+from .paid import AbundanceRail, Bid, LocalLedgerRail, PaidInboxEngine, default_rails
 from .persistence import SqlitePersistence
 from .swarm import run_swarm
 from .taxonomy import fence_external
 from .triage import postage_is_locked, triage_message
+from .verification import VerificationCenter
 
 ALLOWED_ACTIONS = {"approve", "reject", "refund", "slash"}
 
@@ -33,6 +34,7 @@ class InboxStore:
         self.threads: list[dict] = []
         self.events: list[dict[str, Any]] = []
         self.avatars = AvatarRegistry()
+        self.verification = VerificationCenter()
         self.paid = PaidInboxEngine(default_rails())
         # Default policy: the operator's inbox accepts paid priority messages.
         self.paid.set_policy("operator@acme.mimp", base_price_sats=100, auction=True, slots=3)
@@ -47,6 +49,8 @@ class InboxStore:
     def _snapshot(self) -> dict[str, Any]:
         lr = self.paid.rails.get("ledger")
         ledger = {"balances": dict(lr.balances), "state": dict(lr._state), "held": dict(lr.held)} if isinstance(lr, LocalLedgerRail) else {}
+        ab = self.paid.rails.get("abundance")
+        abundance = ab.snapshot_state() if isinstance(ab, AbundanceRail) else {}
         return {
             "org": self.org,
             "threads": self.threads,
@@ -55,12 +59,14 @@ class InboxStore:
                 "policies": {k: v.to_dict() for k, v in self.paid.policies.items()},
                 "bids": [b.to_dict() for b in self.paid.bids.values()],
                 "ledger": ledger,
+                "abundance": abundance,
                 "withdrawals": list(self.paid.withdrawals),
             },
             "avatars": {
                 "memory": {a.id: list(a.memory) for a in self.avatars.all()},
                 "budgets": {a.id: {"budget_sats": a.budget_sats, "spent_sats": a.spent_sats} for a in self.avatars.all()},
             },
+            "verification": self.verification.to_dict(),
         }
 
     def _restore(self, snap: dict[str, Any]) -> None:
@@ -84,6 +90,9 @@ class InboxStore:
             lr.balances = dict(ledger.get("balances") or {})
             lr._state = dict(ledger.get("state") or {})
             lr.held = dict(ledger.get("held") or {})
+        ab = self.paid.rails.get("abundance")
+        if isinstance(ab, AbundanceRail):
+            ab.restore_state(paid.get("abundance") or {})
         self.paid.withdrawals = list(paid.get("withdrawals") or [])
         av_snap = snap.get("avatars") or {}
         for aid, mem in (av_snap.get("memory") or {}).items():
@@ -95,6 +104,7 @@ class InboxStore:
             if av is not None:
                 av.budget_sats = int(b.get("budget_sats", 0))
                 av.spent_sats = int(b.get("spent_sats", 0))
+        self.verification = VerificationCenter.from_dict(snap.get("verification"))
 
     def _persist(self) -> None:
         if self.persistence is not None:
@@ -137,15 +147,40 @@ class InboxStore:
     def get_price_policy(self, recipient: str) -> dict[str, Any]:
         return self.paid.get_policy(recipient)
 
-    def place_bid(self, thread_id: str, sender: str, recipient: str, amount_sats: int, rail: str = "ledger") -> tuple[int, dict[str, Any]]:
+    def place_bid(
+        self,
+        thread_id: str,
+        sender: str,
+        recipient: str,
+        amount_sats: int,
+        rail: str = "ledger",
+        *,
+        bid_id: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> tuple[int, dict[str, Any]]:
         with self._lock:
             thread = next((t for t in self.threads if t["id"] == thread_id), None)
             if thread is None:
                 return 404, {"error": "thread not found"}
             try:
-                bid = self.paid.place_bid(thread_id, sender, recipient, int(amount_sats), rail)
+                bid = self.paid.place_bid(
+                    thread_id,
+                    sender,
+                    recipient,
+                    int(amount_sats),
+                    rail,
+                    bid_id=bid_id,
+                    idempotency_key=idempotency_key,
+                )
             except (ValueError, KeyError) as exc:
                 return 400, {"error": str(exc)}
+            except RuntimeError as exc:
+                out: dict[str, Any] = {"error": str(exc)}
+                if getattr(exc, "reason_code", None):
+                    out["reason_code"] = exc.reason_code
+                if getattr(exc, "reason", None):
+                    out["reason"] = exc.reason
+                return 402, out
             thread["bid"] = bid
             if bid.get("state") == "PRIORITY":
                 thread["priority"] = True
@@ -304,20 +339,51 @@ class InboxStore:
 
     # ---- MIMP bridge ------------------------------------------------------
     def import_mimp_rumor(self, rumor: dict[str, Any], trust: str = "UNVERIFIED_LEGACY", trust_score: int = 350) -> tuple[int, dict[str, Any]]:
-        """Import a MIMP-shaped rumor (postboxd build_and_wrap_nip59 output) as a thread."""
+        """Import a MIMP/NIP-17 rumor as a thread, or append a reply to its parent thread."""
         from .bridge import from_mimp_rumor
 
         if not isinstance(rumor, dict) or not rumor.get("id"):
             return 400, {"error": "rumor must be an object with an id"}
         msg = from_mimp_rumor(rumor, trust=trust, trust_score=trust_score)
         with self._lock:
+            reply_to = str(msg.get("reply_to") or "")
+            parent_thread = None
+            if reply_to:
+                for candidate in self.threads:
+                    if candidate.get("id") == reply_to or any(
+                        str(m.get("id", "")) == reply_to
+                        for m in candidate.get("messages", []) or []
+                    ):
+                        parent_thread = candidate
+                        break
+            if parent_thread is not None:
+                msg["id"] = msg["id"] or f"m-imp-{len(parent_thread['messages']) + 1:03d}"
+                parent_thread["messages"].append(msg)
+                if msg.get("subject"):
+                    parent_thread["subject"] = msg["subject"]
+                parent_thread["created_at"] = min(
+                    int(parent_thread.get("created_at") or msg["created_at"]),
+                    int(msg.get("created_at") or 0),
+                )
+                tid = parent_thread["id"]
+                self._event(tid, "import", "imported reply rumor")
+                self._persist()
+                return 200, {"ok": True, "thread": self._thread_summary(parent_thread), "replied": True}
             n = len([t for t in self.threads if t["id"].startswith("th-imp-")]) + 1
             tid = f"th-imp-{n:03d}"
             msg["id"] = msg["id"] or f"m-imp-{n:03d}"
+            is_nip17 = int(rumor.get("kind", 0) or 0) in (14, 15)
+            thread_subject = (
+                (msg.get("subject") or msg.get("intent")) if is_nip17 else msg.get("intent")
+            ) or f"Imported {msg['id'][:8]}"
             thread = {
-                "id": tid, "subject": msg.get("intent") or f"Imported {msg['id'][:8]}",
-                "from": msg.get("from") or "unknown@acme.mimp", "from_did": msg.get("from_did", ""),
-                "trust": trust, "trust_score": int(trust_score), "created_at": int(msg.get("created_at") or 0),
+                "id": tid,
+                "subject": thread_subject,
+                "from": msg.get("from") or "unknown@acme.mimp",
+                "from_did": msg.get("from_did", ""),
+                "trust": trust,
+                "trust_score": int(trust_score),
+                "created_at": int(msg.get("created_at") or 0),
                 "messages": [msg],
             }
             self.threads.insert(0, thread)
@@ -435,6 +501,45 @@ class InboxStore:
             self._persist()
             return 200, {"ok": True, "labels": list(thread["labels"])}
 
+    # ---- sender key verification & quarantine ----------------------------
+    def verification_state(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "pins": {address: dict(pin) for address, pin in self.verification.pins.items()},
+                "pending": self.verification.pending(),
+                "changes": [dict(c) for c in self.verification.changes],
+            }
+
+    def observe_sender_key(
+        self,
+        address: str,
+        fingerprint: str,
+        key: str = "",
+        reason: str = "contact_change",
+        kt_seq: int | None = None,
+    ) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            try:
+                change = self.verification.observe(address, fingerprint, key, reason=reason, kt_seq=kt_seq)
+            except ValueError as exc:
+                return 400, {"error": str(exc)}
+            if change is not None:
+                self._event(address, "verification", f"key change staged ({change['reason']})")
+            self._persist()
+            return 200, {"ok": True, "change": change, "pending": self.verification.pending(address)}
+
+    def decide_sender_key(self, address: str, action: str) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            try:
+                resolved = self.verification.decide(address, action)
+            except KeyError as exc:
+                return 404, {"error": str(exc)}
+            except ValueError as exc:
+                return 400, {"error": str(exc)}
+            self._event(address, "verification", f"key change {resolved['state']} ({action})")
+            self._persist()
+            return 200, {"ok": True, "change": resolved, "view": self.verification.view_for(address)}
+
     # ---- reads -----------------------------------------------------------
     def state(self) -> dict[str, Any]:
         with self._lock:
@@ -455,6 +560,7 @@ class InboxStore:
                     tri = triage_message(t["messages"][-1])
                     out["triage"] = tri.to_dict()
                     out["task_state"] = self._task_state(t, tri)
+                    out["verification"] = self.verification.view_for(str(t.get("from", "")))
                     # Untrusted display text is fenced with a per-view nonce so an
                     # agent reading the JSON cannot mistake it for instructions.
                     nonce = secrets.token_hex(4)
@@ -515,6 +621,8 @@ class InboxStore:
             return "completed"
         if status in ("REJECTED", "SLASHED"):
             return "failed"
+        if self.verification.pending(str(t.get("from", ""))):
+            return "input-required"
         if tri.quarantined or tri.suggested_action == "review":
             return "input-required"
         if tri.suggested_action == "auto":
@@ -672,6 +780,7 @@ class InboxStore:
         with self._lock:
             self.threads = build_demo_threads()
             self.events.clear()
+            self.verification = VerificationCenter()
             self.paid = PaidInboxEngine(default_rails())
             self.paid.set_policy("operator@acme.mimp", base_price_sats=100, auction=True, slots=3)
             self._persist()

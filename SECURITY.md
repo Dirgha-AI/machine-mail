@@ -73,8 +73,10 @@ affected module, reproduction, and impact. Expect an acknowledgement within
    the in-process construction MLS in deployments or publications.
 3. **Loopback trust.** SMTP/IMAP/JMAP/webmail daemons bind `127.0.0.1` by
    default and assume the local machine is trusted. Binding non-loopback
-   (`postbox serve --host 0.0.0.0`) exposes an unauthenticated local API to
-   anyone who can reach the port.
+   (`postbox serve --host 0.0.0.0`) exposes an unauthenticated local API.
+   The Inbox IMAP/SMTP gateway is the exception: it requires TLS before
+   accepting credentials and authenticates with scoped app passwords, unless
+   `--allow-cleartext-mailgw` is passed explicitly (loopback dev only).
 4. **TLS opt-out.** The LND REST adapter verifies TLS by default.
    `POSTBOX_ALLOW_INSECURE_TLS=1` disables verification for local development
    only; never use it with real funds.

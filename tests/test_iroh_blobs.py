@@ -136,16 +136,15 @@ class TestIrohBlobTransport(unittest.TestCase):
                 hashes.append(transport.send_blob(sender_sock, payload))
             except BaseException as exc:  # surfaced in the main thread below
                 errors.append(exc)
-            finally:
-                sender_sock.close()
 
         thread = threading.Thread(target=send)
         thread.start()
         try:
             got = transport.recv_blob(receiver_sock, expected)
         finally:
-            receiver_sock.close()
             thread.join(timeout=10)
+            receiver_sock.close()
+            sender_sock.close()
             transport.close()
         self.assertFalse(thread.is_alive(), "blob transfer deadlocked")
         self.assertEqual(errors, [])

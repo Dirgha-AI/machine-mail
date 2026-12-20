@@ -289,6 +289,94 @@ class NostrInboxBridge:
             "relays": relay_results,
         }
 
+    def publish_nip17_message(
+        self,
+        recipient_nostr_pub: str,
+        content: str,
+        *,
+        subject: str = "",
+        reply_to: str = "",
+        created_at: int | None = None,
+        include_sender_copy: bool = True,
+    ) -> dict[str, Any]:
+        """Build a NIP-17 kind-14 rumor and publish its per-recipient gift wraps."""
+        from postboxd.nip17 import build_chat_rumor, wrap_rumor_to_recipients
+
+        try:
+            rumor = build_chat_rumor(
+                self.hal.nostr_pub_hex,
+                [recipient_nostr_pub],
+                content,
+                created_at=created_at,
+                reply_to=reply_to,
+                subject=subject,
+            )
+            wraps = wrap_rumor_to_recipients(
+                rumor,
+                self.hal._nostr_priv,
+                [recipient_nostr_pub],
+                include_sender_copy=include_sender_copy,
+            )
+        except Exception as exc:  # noqa: BLE001 - structured failure summary
+            return {
+                "ok": False,
+                "status": "WRAP_FAILED",
+                "error": f"{type(exc).__name__}: {exc}",
+                "published": 0,
+                "failed": 0,
+                "relays": [],
+                "wrap_ids": [],
+            }
+
+        relay_results: list[dict[str, Any]] = []
+        published = 0
+        failed = 0
+        for wrap in wraps:
+            for relay_url in self.relays:
+                try:
+                    res = PublicNostrWSClient(relay_url, timeout=self.timeout).publish_event(wrap)
+                    accepted = bool(res.get("accepted"))
+                    entry = {
+                        "relay": relay_url,
+                        "wrap_id": wrap["id"],
+                        "recipient": wrap["tags"][0][1] if wrap.get("tags") else "",
+                        "ok": accepted,
+                        "connected": bool(res.get("connected")),
+                        "accepted": accepted,
+                        "message": str(res.get("message", "")),
+                    }
+                except Exception as exc:  # noqa: BLE001
+                    accepted = False
+                    entry = {
+                        "relay": relay_url,
+                        "wrap_id": wrap["id"],
+                        "recipient": wrap["tags"][0][1] if wrap.get("tags") else "",
+                        "ok": False,
+                        "connected": False,
+                        "accepted": False,
+                        "message": f"{type(exc).__name__}: {exc}",
+                    }
+                if accepted:
+                    published += 1
+                else:
+                    failed += 1
+                relay_results.append(entry)
+        return {
+            "ok": published > 0 and failed == 0,
+            "status": "PUBLISHED" if published > 0 and failed == 0 else (
+                "PUBLISH_FAILED" if published == 0 else "PARTIAL"
+            ),
+            "kind": rumor["kind"],
+            "rumor_id": rumor["id"],
+            "wrap_ids": [w["id"] for w in wraps],
+            "recipient": recipient_nostr_pub,
+            "subject": subject,
+            "reply_to": reply_to,
+            "published": published,
+            "failed": failed,
+            "relays": relay_results,
+        }
+
 
 # ---------------------------------------------------------------------------
 # CLI

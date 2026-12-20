@@ -12,6 +12,14 @@ WEB_UI = r"""<!doctype html>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>Dirgha Mail — Inbox</title>
+<link rel="manifest" href="/manifest.webmanifest"/>
+<meta name="theme-color" content="#0a0a0b"/>
+<meta name="application-name" content="Dirgha Mail"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-title" content="Dirgha Mail"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<link rel="apple-touch-icon" href="/icon-192.png"/>
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png"/>
 <style>
 :root{
   --bg:#0a0a0b;--bg-elev:#0f0f11;--surface:#141416;--surface-2:#1a1a1d;--surface-3:#202024;
@@ -108,6 +116,16 @@ svg{display:block;flex:none}
 .b-bad{background:transparent;color:var(--text-2);box-shadow:inset 0 0 0 1px var(--border-strong)}
 .b-acc{background:rgba(255,255,255,.07);color:var(--text-2)}
 .b-mut{background:rgba(255,255,255,.05);color:var(--text-2)}
+.badge .ico{font-variant-emoji:text;margin-right:1px}
+.splitview{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.keybox{border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--bg-elev);min-width:0}
+.keybox.old{box-shadow:inset 3px 0 0 var(--border-strong)}
+.keybox.new{box-shadow:inset 3px 0 0 var(--text-2)}
+.keybox h4{margin:0 0 4px;font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--text-3);font-weight:600}
+.keybox .fp{font-family:var(--mono);font-size:11.5px;word-break:break-all;color:var(--text-2)}
+.keybox .who{font-size:12px;color:var(--text);margin-bottom:4px}
+.vactions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+@media (max-width: 720px){.splitview{grid-template-columns:1fr}}
 .flag{display:inline-block;font-size:10.5px;padding:2px 7px;border-radius:6px;background:rgba(255,255,255,.05);border:1px solid var(--border);color:var(--text-2);font-family:var(--mono)}
 
 /* reading pane */
@@ -228,6 +246,14 @@ function initials(s){const n=String(s||'?').split('@')[0].replace(/[^a-z0-9]+/gi
 function av(s,size){const z=size||32;return `<div class="avatar" style="width:${z}px;height:${z}px;flex-basis:${z}px;font-size:${Math.round(z*0.34)}px">${esc(initials(s))}</div>`}
 function badge(t){const cls=t==='VERIFIED_MACHINE'?'b-ok':t==='CLASS_ONLY'?'b-warn':t==='QUARANTINED'?'b-bad':'b-mut';return `<span class="badge ${cls}">${esc(t.replace(/_/g,' '))}</span>`}
 function stateBadge(s){const cls=s==='completed'?'b-ok':s==='failed'?'b-bad':s==='input-required'?'b-warn':'b-mut';return `<span class="badge ${cls}">${esc(s.replace(/-/g,' '))}</span>`}
+const VBADGE={verified:{w:'Verified',i:'✓',c:'b-ok'},failed:{w:'Failed',i:'✕',c:'b-bad'},unverified:{w:'Unverified',i:'?',c:'b-mut'},stale:{w:'Stale',i:'◷',c:'b-warn'}};
+function vBadge(state,detail){const b=VBADGE[state]||VBADGE.unverified;return `<span class="badge ${b.c}" role="status" aria-label="${esc(b.w+': '+(detail||b.w))}" title="${esc(detail||b.w)}"><span class="ico" aria-hidden="true">${b.i}</span>${esc(b.w)}</span>`}
+function quarantineHtml(p){if(!p)return '';return `<div class="msg" style="margin-top:8px">${esc(p.reason_text)}</div>
+ <div class="splitview" role="group" aria-label="Key change split view">
+  <div class="keybox old"><h4>Old key (pinned)</h4><div class="who">${esc(p.old.label||p.address||'unknown')}</div><div class="fp">${esc(p.old.short||'(none)')}</div>${p.old.key?`<div class="fp" style="margin-top:4px">${esc(p.old.key.slice(0,64))}</div>`:''}</div>
+  <div class="keybox new"><h4>New key (presented)</h4><div class="who">${esc(p.new.label||p.address||'unknown')}</div><div class="fp">${esc(p.new.short||'(none)')}</div>${p.new.key?`<div class="fp" style="margin-top:4px">${esc(p.new.key.slice(0,64))}</div>`:''}</div>
+ </div>
+ <div class="vactions"><button id="b-keep">Keep old key</button><button class="primary" id="b-accept">Accept new key</button></div>`}
 function toast(m){const t=el('toast');t.textContent=m;t.style.display='block';clearTimeout(window.__tt);window.__tt=setTimeout(()=>t.style.display='none',2400)}
 function fmtTime(ts){if(!ts)return '';const d=new Date(ts*1000);const now=new Date();return d.toDateString()===now.toDateString()?d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}):d.toLocaleDateString([], {month:'short',day:'numeric'})}
 const I={star:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9 6.8 19.6l1-5.8L3.5 9.7l5.9-.9z"/></svg>',starf:'<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9 6.8 19.6l1-5.8L3.5 9.7l5.9-.9z"/></svg>',back:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></svg>',reply:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14l-5-5 5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v3"/></svg>',archive:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>',trash:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/></svg>'};
@@ -287,6 +313,8 @@ function swarmHtml(sw){if(!sw||!sw.legs)return '<div class="msg">No swarm run ye
 async function openThread(id){SEL=id;document.getElementById('layout').classList.add('thread-open');const r=await fetch('/api/thread/'+encodeURIComponent(id));const t=await r.json();if(!t||t.error){el('pane').innerHTML='<div class="pane-inner"><div class="empty">Conversation not found</div></div>';return}
  renderList();const m=t.messages[t.messages.length-1];const tri=t.triage;const q=tri.quarantined;const fenced=m.fenced_markdown||m.human_markdown;
  const cur=STATE.threads.find(x=>x.id===id)||{};
+ const v=t.verification||{};
+ const vcard=v.badge?`<div class="card"><h3>Sender verification</h3><div class="msg" style="margin-top:0">${vBadge(v.badge.state,v.badge.detail)} ${esc(v.badge.detail||v.badge.description||'')}</div>${quarantineHtml(v.pending)}</div>`:'';
  const msgs=t.messages.map((mm,idx)=>{const last=idx===t.messages.length-1;const atts=(mm.attachments||[]).length?`<div class="msg">${mm.attachments.map(a=>`<a href="/api/attach/${esc(a.hash)}" style="color:var(--text-2);text-decoration:underline">${esc(a.filename)}</a> <span>(${esc(a.size)} B)</span>`).join(' · ')}</div>`:'';return `<div class="card"><h3>${last?'Latest message':'Earlier message'} ${idx+1} / ${t.messages.length} · display-only plane</h3>
   <div class="msg" style="margin-top:0"><b style="color:var(--text-2)">${esc(mm.from)}</b> ${badge(mm.trust)} · ${fmtTime(mm.created_at)}</div>
   <div class="prose ${last&&q?'q':''}" style="margin-top:8px">${esc(mm.fenced_markdown||mm.human_markdown||'')}</div>
@@ -303,6 +331,7 @@ async function openThread(id){SEL=id;document.getElementById('layout').classList
  </div>
  <div class="psubject">${esc(t.subject)}</div>
  <div class="senderline">${av(m.from,36)}<div><div class="who">${esc(m.from)} ${badge(t.trust)}</div><div class="meta mono">${esc(m.from_did||'no did:key · legacy sender')}</div></div><span class="time">${fmtTime(m.created_at)} · trust ${esc(t.trust_score)} · ${stateBadge(t.task_state)}</span></div>
+ ${vcard}
  ${msgs}
  <div class="card"><h3>Typed intent · capability-gated plane</h3>
   <pre>${esc(JSON.stringify(m.typed_intent,null,2))}</pre>
@@ -335,7 +364,10 @@ async function openThread(id){SEL=id;document.getElementById('layout').classList
  el('b-swarm').onclick=async()=>{const r=await fetch('/api/swarm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:id})});const j=await r.json();el('swarm-out').innerHTML=swarmHtml(j);toast('Swarm: '+j.status)};
  el('b-approve')&&el('b-approve').addEventListener('click',()=>act(id,'approve'));
  el('b-reject').addEventListener('click',()=>act(id,'reject'));
- el('b-slash').addEventListener('click',()=>act(id,'slash'));}
+ el('b-slash').addEventListener('click',()=>act(id,'slash'));
+ const decide=async action=>{const r=await fetch('/api/verification/decide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({address:v.address,action})});const j=await r.json();if(!r.ok){toast('Verification · '+(j.error||'error'));return}toast('Key change '+j.change.state);await load()};
+ el('b-keep')&&(el('b-keep').onclick=()=>decide('keep'));
+ el('b-accept')&&(el('b-accept').onclick=()=>decide('accept'));}
 async function act(id,action){const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:id,action})});const j=await r.json();if(!r.ok){toast('Gate · '+(j.error||'blocked'));return}toast(action+' · '+j.status);await load()}
 function move(d){const ts=visibleThreads();if(!ts.length)return;let i=ts.findIndex(t=>t.id===SEL);i=(i<0?0:i+d);if(i<0)i=0;if(i>=ts.length)i=ts.length-1;openThread(ts[i].id)}
 document.querySelectorAll('.nav').forEach(n=>n.onclick=()=>{FOLDER=n.dataset.f;syncNav();renderChrome();renderList();const ts=visibleThreads();if(ts.length)openThread(ts[0].id)});
@@ -356,6 +388,7 @@ fetch('/api/taxonomy').then(r=>r.json()).then(tx=>{el('legend').innerHTML='<span
 let __live=null;
 if(!location.search.includes('noevents')){try{const es=new EventSource('/api/events');es.onmessage=()=>{clearTimeout(__live);__live=setTimeout(()=>{if(!el('compose-ov').classList.contains('open'))load()},150)};}catch(e){}}
 load().then(()=>{try{const p=new URLSearchParams(location.search);const f=p.get('folder');const th=p.get('thread');if(f){FOLDER=f;syncNav();renderChrome();renderList()}if(th)openThread(th)}catch(e){}});
+if('serviceWorker' in navigator && location.protocol!=='file:'){navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(()=>{})}
 </script>
 </body>
 </html>

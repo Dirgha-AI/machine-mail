@@ -62,10 +62,11 @@ typed intents and one-click Approve / Reject / Slash actions. It ships a
 undo-send, reply threading, attachments, bulk actions, live SSE updates,
 light/dark theme), **SQLite persistence** (`--db inbox.db`), a **23-tool MCP
 server** (`python -m inbox mcp`) for agents, **Avatar teammates + bounded swarm
-triage**, a **Paid Inbox** (priority-access auctions with
-ledger/Cashu/Abundance/fiat-provider/x402 rails) and an
-**IMAP4rev1 + SMTP gateway** (ports 1143/1025; development surface: any
-non-empty login, no TLS) so LAN mail clients can connect on a trusted network.
+triage**, a **Paid Inbox** (Earn.com-style priority access with auctions and
+ledger/Cashu/Abundance/Stripe/Razorpay/Lemon Squeezy/Paddle/x402 rails) and an
+**IMAP4rev1 + SMTP gateway** (ports 1143/1025, STARTTLS + per-device app
+passwords) so K-9 Mail / Thunderbird can connect over the LAN, and an
+installable PWA for the console.
 Guides: [`docs/24-INBOX.md`](docs/24-INBOX.md) ·
 [`docs/25-INBOX-AGENTS-AVATARS.md`](docs/25-INBOX-AGENTS-AVATARS.md) ·
 [`docs/26-PAID-INBOX.md`](docs/26-PAID-INBOX.md) ·
@@ -95,6 +96,7 @@ Servers bind `127.0.0.1` by default; `--host 0.0.0.0` is for trusted LANs only
 - `docs/20` - spam, abuse and DDoS defense
 - `docs/21` - sender verification architecture
 - `docs/22` - grant pitches
+- `docs/31` - transport licence boundary and realism matrix
 - `docs/08` - MIMP wire specification
 - `docs/31` - threat model (assets, trust boundaries, STRIDE, accepted risks)
 - `docs/32` - independent audit RFP template and quote-request placeholders

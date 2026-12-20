@@ -26,6 +26,8 @@ until an independent review has been completed and its findings remediated.
 
 ## Pre-audit status (verified 2026-12-19)
 
+## Pre-audit status (verified 2026-12-19)
+
 - [x] Threat model written (`docs/31-THREAT-MODEL.md`)
 - [x] RFP scope and quote-request placeholders (`docs/32-AUDIT-RFP.md`)
 - [x] Internal self-audit fix log (`docs/33-SELF-AUDIT-FIX-LOG.md`)
@@ -38,3 +40,42 @@ until an independent review has been completed and its findings remediated.
 - [ ] Public repository and signed release tag - pending publication approval
 - [ ] Audit firm engaged and scope agreed - no vendor contacted yet
 - [ ] Findings remediated and re-verified; only then may "audited" be used
+
+**Out of scope (documented, not claimed):**
+
+- Pure-Python curve arithmetic is not constant-time; no side-channel resistance is claimed.
+- The built-in factory CA is a demo (`FACTORY_CA_IS_DEMO`); no real OEM attestation.
+- BLE/LoRa/Iroh transports are framing models / optional extras.
+- "MLS" groups use an epoch-key ratchet; real RFC 9420 lives only in the OpenMLS sidecar.
+- The IMAP/SMTP gateway requires TLS and app-password auth by default (docs/29); cleartext is an explicit dev-only opt-in.
+
+## 3. Known limitations to disclose
+
+See `SECURITY.md` and `docs/13-LANDSCAPE-AUDIT.md`. Key items: demo CA, no audit,
+timing side-channels, SQLite snapshot persistence, webhook secrets via environment.
+
+## 4. Suggested firms (permissive public-interest pricing preferred)
+
+- **Radically Open Security** (Netherlands, non-profit, common for NLnet grantees)
+- **Least Authority** (used by open-source privacy projects; also an NLnet grantee)
+- **Cure53** (audited NIP-44)
+- **Trail of Bits**, **Doyensec**, **Include Security** (commercial)
+
+## 5. Budget sketch
+
+| Item | Estimate |
+|---|---|
+| Crypto review (NIP-44/did:key/ratchet/UCAN) | 5–8 days |
+| Application security (HTTP/IMAP/SMTP/persistence/rails) | 4–6 days |
+| Report + remediation re-check | 2 days |
+| **Total** | ~11–16 days (typically €12k–€30k) |
+
+## 6. Pre-audit checklist
+
+- [x] Threat model written (this doc + SECURITY.md)
+- [x] Tests: 431+ passing, Windows + Linux (`dirgha-server`)
+- [x] Deterministic dependency-free core (stdlib only)
+- [x] `pip-audit`-free by construction (no runtime dependencies)
+- [ ] Public repository + reproducible tag (v0.4.0) — pending publication approval
+- [ ] Audit firm engaged and scope agreed
+- [ ] Findings remediated and re-verified; then and only then claim "audited"

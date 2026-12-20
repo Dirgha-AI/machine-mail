@@ -27,11 +27,20 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from postboxd.abundance_escrow import AbundanceEscrowEngine
+from postboxd.address_book import AddressBook
 from postboxd.bridges import LoopbackIMAPServer, LoopbackJMAPServer, LoopbackSMTPServer
 from postboxd.crypto_hal import HardwareEnclaveHAL
+from postboxd.discovery import validate_relay_url
 from postboxd.legacy_smtp_gateway import LegacySMTPGateway
+from postboxd.nip19 import encode_npub
 from postboxd.nostr_relay import LocalNostrRelayServer
 from postboxd.nostr_ws_client import RelaySyncDaemon
+from postboxd.onboarding import (
+    encode_onboarding_uri,
+    parse_onboarding_uri,
+    payload_from_node,
+    render_onboarding_qr,
+)
 from postboxd.qr_onboarding import InviteTokenManager
 from postboxd.teams import PostboxNode, ServerlessOrgMesh
 from postboxd.win_tpm_enclave import detect_native_hardware_enclave
@@ -391,6 +400,263 @@ def run_cli_join(
             return {"status": "REJECTED", "code": exc.code, "error": err_body}
 
 
+def _parse_relay_override(relays: str | list[str] | tuple[str, ...] | None) -> list[str] | None:
+    if relays is None:
+        return None
+    if isinstance(relays, str):
+        items = [r.strip() for r in relays.split(",") if r.strip()]
+    else:
+        items = [str(r).strip() for r in relays if str(r).strip()]
+    out: list[str] = []
+    for url in items:
+        try:
+            validate_relay_url(url)
+        except ValueError as exc:
+            raise ValueError(f"invalid relay URL {url!r}: {exc}") from exc
+        if url not in out:
+            out.append(url)
+    return out
+
+
+def _close_mesh_readonly(mesh: ServerlessOrgMesh) -> None:
+    """Close SQLite handles without writing state (status must not mutate the db dir)."""
+    for node in mesh.nodes.values():
+        try:
+            node.storage.close()
+        except Exception:
+            pass
+    try:
+        mesh.audit_storage.close()
+    except Exception:
+        pass
+
+
+def _load_status_mesh(
+    db_dir: str | Path | None,
+    org: str,
+    handle: str | None = None,
+) -> tuple[ServerlessOrgMesh | None, PostboxNode | None, Path | None, str | None]:
+    db_path = Path(db_dir).expanduser() if db_dir else None
+    if db_path is None or not (db_path / "mesh_state.json").exists():
+        return None, None, db_path, None
+    try:
+        mesh = ServerlessOrgMesh(org_domain=org, db_dir=db_path)
+    except Exception as exc:
+        return None, None, db_path, str(exc)
+    nodes = list(mesh.nodes.values())
+    node = None
+    if handle is not None:
+        node = mesh.nodes.get(f"{handle}@{mesh.org_domain}")
+        if node is None:
+            node = next((n for n in nodes if n.handle == handle), None)
+    if node is None and nodes:
+        node = nodes[0]
+    return mesh, node, db_path, None
+
+
+def build_status(
+    db_dir: str | Path | None = "./.postboxd_data",
+    org: str = "acme.mimp",
+    handle: str | None = None,
+    relays: str | list[str] | tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    """Build an honest local status snapshot: DIDs, relays, contacts, limits."""
+    override_relays = _parse_relay_override(relays)
+    mesh, node, db_path, error = _load_status_mesh(db_dir, org, handle)
+    identities: list[dict[str, Any]] = []
+    try:
+        if mesh is not None:
+            for n in mesh.nodes.values():
+                identities.append(
+                    {
+                        "handle": n.handle,
+                        "address": n.address,
+                        "role": n.role,
+                        "enclave_profile": n.hal.enclave_profile,
+                        "did_key": n.hal.did_key,
+                        "did_p256": n.hal.p256_did_key,
+                        "nostr_pubkey_hex": n.hal.nostr_pub_hex,
+                        "npub": encode_npub(n.hal.nostr_pub_hex),
+                    }
+                )
+            selected_identity = next(
+                (
+                    ident
+                    for ident in identities
+                    if node is not None and ident["address"] == node.address
+                ),
+                identities[0] if identities else None,
+            )
+            effective_org = mesh.org_domain
+        else:
+            selected_identity = None
+            effective_org = org
+    finally:
+        if mesh is not None:
+            _close_mesh_readonly(mesh)
+
+    contacts: list[dict[str, Any]] = []
+    self_relays: tuple[str, ...] = ()
+    if db_path is not None:
+        ab_path = db_path / "address_book.sqlite3"
+        if ab_path.exists():
+            ab = AddressBook(ab_path)
+            try:
+                contacts = [c.to_dict() for c in ab.list_contacts()]
+                self_relays = ab.get_self_relays()
+            finally:
+                ab.close()
+
+    if override_relays is not None:
+        configured_relays = override_relays
+        relay_source = "cli-override"
+    elif self_relays:
+        configured_relays = list(self_relays)
+        relay_source = "address-book"
+    else:
+        configured_relays = []
+        relay_source = "unset"
+
+    if error:
+        state = "ERROR"
+    elif identities:
+        state = "OK"
+    else:
+        state = "NO_STATE"
+
+    return {
+        "status": state,
+        "org": effective_org,
+        "db_dir": str(db_path) if db_path is not None else None,
+        "state_loaded": bool(identities),
+        "state_error": error,
+        "identity": selected_identity,
+        "identities": identities,
+        "identity_note": (
+            None
+            if selected_identity is not None
+            else f"no persisted node state at {db_path}; run `postbox init --db-dir ...` or `postbox serve`"
+        ),
+        "nip05": {
+            "configured": None,
+            "status": "not configured (NIP-05 resolver available; status performs no network lookup)",
+        },
+        "did_web": {
+            "configured": None,
+            "status": "not configured (did:web resolver available; status performs no network lookup)",
+        },
+        "relays": {
+            "source": relay_source,
+            "configured": configured_relays,
+            "read": configured_relays,
+            "write": configured_relays,
+            "bridge": "kind:10051 <-> NIP-65 (kind:10002) offline bridge available; not auto-published",
+        },
+        "contacts": {
+            "count": len(contacts),
+            "items": contacts,
+        },
+        "capabilities": {
+            "nip05_resolver": True,
+            "did_web_resolver": True,
+            "nip19_bech32": True,
+            "relay_list_bridge": True,
+            "qr_onboarding_payload": True,
+            "address_book_sqlite": True,
+        },
+        "honest_limits": [
+            "NIP-05 and did:web resolve only when explicitly invoked; status never performs network I/O.",
+            "did:web key extraction validates encoding/shape, not curve arithmetic or trust.",
+            "Relay list bridge is offline; publishing kind:10051/kind:10002 events requires a relay client.",
+            "QR onboarding payloads are unencrypted; share only over trusted channels.",
+        ],
+    }
+
+
+def format_status_text(status: dict[str, Any]) -> str:
+    lines: list[str] = []
+    lines.append(f"Postboxd status: {status.get('status')}")
+    lines.append(f"  Org            : {status.get('org')}")
+    lines.append(f"  DB dir         : {status.get('db_dir')}")
+    if status.get("state_error"):
+        lines.append(f"  State error    : {status['state_error']}")
+    identity = status.get("identity")
+    if identity:
+        lines.append(f"  Address        : {identity['address']}")
+        lines.append(f"  did:key        : {identity['did_key']}")
+        lines.append(f"  did:key (P256) : {identity['did_p256']}")
+        lines.append(f"  npub (NIP-19)  : {identity['npub']}")
+    else:
+        lines.append(f"  Identity       : {status.get('identity_note')}")
+    lines.append(f"  NIP-05         : {status['nip05']['status']}")
+    lines.append(f"  did:web        : {status['did_web']['status']}")
+    relays = status["relays"]
+    relay_text = ", ".join(relays["configured"]) if relays["configured"] else "none configured"
+    lines.append(f"  Relays ({relays['source']}): {relay_text}")
+    lines.append(f"  Relay bridge   : {relays['bridge']}")
+    contacts = status["contacts"]
+    lines.append(f"  Contacts       : {contacts['count']}")
+    for item in contacts["items"]:
+        ident = item.get("pubkey") or item.get("did") or item.get("key")
+        lines.append(
+            f"    - {ident} | did={item.get('did') or '-'} | "
+            f"relays={','.join(item.get('relays') or []) or '-'} | "
+            f"labels={','.join(item.get('labels') or []) or '-'}"
+        )
+    lines.append("  Honest limits  :")
+    for limit in status.get("honest_limits", []):
+        lines.append(f"    - {limit}")
+    return "\n".join(lines)
+
+
+def build_onboarding_info(
+    db_dir: str | Path | None = "./.postboxd_data",
+    org: str = "acme.mimp",
+    handle: str | None = None,
+    relays: str | list[str] | tuple[str, ...] | None = None,
+    nip05: str | None = None,
+    invite: str | None = None,
+    label: str | None = None,
+) -> dict[str, Any]:
+    override_relays = _parse_relay_override(relays)
+    mesh, node, db_path, error = _load_status_mesh(db_dir, org, handle)
+    if error:
+        raise ValueError(f"failed to load local state: {error}")
+    if mesh is None or node is None:
+        raise ValueError(
+            f"no persisted local identity at {db_path}; run `postbox init --db-dir ...` or `postbox serve`"
+        )
+    try:
+        self_relays: tuple[str, ...] = ()
+        if db_path is not None and (db_path / "address_book.sqlite3").exists():
+            ab = AddressBook(db_path / "address_book.sqlite3")
+            try:
+                self_relays = ab.get_self_relays()
+            finally:
+                ab.close()
+        relay_list = override_relays if override_relays is not None else list(self_relays)
+        payload = payload_from_node(
+            node,
+            relays=relay_list,
+            nip05=nip05,
+            invite=invite,
+            label=label or node.handle,
+        )
+        uri = encode_onboarding_uri(payload)
+        qr_svg = render_onboarding_qr(payload)
+        # Verify our own output round-trips before returning it.
+        reparsed = parse_onboarding_uri(uri)
+        return {
+            "status": "OK",
+            "address": node.address,
+            "uri": uri,
+            "qr_svg": qr_svg,
+            "payload": reparsed.to_dict(),
+        }
+    finally:
+        _close_mesh_readonly(mesh)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="postbox",
@@ -418,6 +684,7 @@ def main() -> None:
     p_serve.add_argument("--imap-port", type=int, default=1143)
     p_serve.add_argument("--http-port", type=int, default=8080)
     p_serve.add_argument("--relay-port", type=int, default=7777)
+    p_serve.add_argument("--relay-db", default=None, help="Optional SQLite path for persistent relay events and deletion tombstones (default in-memory)")
 
     p_join = sub.add_parser("join", help="Redeem a one-time invite URL or token from a headless machine")
     p_join.add_argument("invite", help="Invite URL (http://<host>:8080/join?t=inv_...) or token ID (inv_...)")
@@ -430,6 +697,32 @@ def main() -> None:
     p_service.add_argument("--org", default="acme.mimp")
     p_service.add_argument("--db-dir", default="./.postboxd_data")
     p_service.add_argument("--out-dir", default=None)
+
+    p_transports = sub.add_parser(
+        "transports", help="Show the transport capability matrix (availability + honesty labels)"
+    )
+    p_transports.add_argument("--json", action="store_true", help="Machine-readable output")
+    p_transports.add_argument(
+        "--blossom-url",
+        default=os.environ.get("BLOSSOM_SERVER_URL", ""),
+        help="Blossom server URL to probe (defaults to BLOSSOM_SERVER_URL)",
+    )
+
+    p_status = sub.add_parser("status", help="Show local DIDs, npub, relays, contacts and honest capability limits")
+    p_status.add_argument("--org", default="acme.mimp")
+    p_status.add_argument("--db-dir", default="./.postboxd_data")
+    p_status.add_argument("--handle", default=None)
+    p_status.add_argument("--relays", default="", help="Comma-separated relay URLs to display (does not persist)")
+    p_status.add_argument("--json", action="store_true", help="Print JSON instead of the human-readable summary")
+
+    p_onboard = sub.add_parser("onboard", help="Emit a QR onboarding payload URI and SVG for the local identity")
+    p_onboard.add_argument("--org", default="acme.mimp")
+    p_onboard.add_argument("--db-dir", default="./.postboxd_data")
+    p_onboard.add_argument("--handle", default=None)
+    p_onboard.add_argument("--relays", default="", help="Comma-separated relay hints for the payload")
+    p_onboard.add_argument("--nip05", default=None, help="Optional NIP-05 identifier to include")
+    p_onboard.add_argument("--invite", default=None, help="Optional invite token/URL to include")
+    p_onboard.add_argument("--label", default=None, help="Optional label (defaults to device handle)")
 
     args = parser.parse_args()
     if args.cmd == "init":
@@ -448,6 +741,15 @@ def main() -> None:
             out_dir=args.out_dir,
         )
         print(json.dumps(res, indent=2), flush=True)
+    elif args.cmd == "transports":
+        from postboxd.transport_registry import build_transport_registry
+
+        registry = build_transport_registry(blossom_url=args.blossom_url or None)
+        if args.json:
+            print(json.dumps(registry.to_dict(), indent=2), flush=True)
+        else:
+            for line in registry.render_lines():
+                print(line, flush=True)
     elif args.cmd == "join":
         res = run_cli_join(
             invite_url_or_token=args.invite,
@@ -458,6 +760,36 @@ def main() -> None:
         print(json.dumps(res, indent=2), flush=True)
         if res.get("status") != "ONBOARDED":
             sys.exit(1)
+    elif args.cmd == "status":
+        try:
+            status = build_status(
+                db_dir=args.db_dir,
+                org=args.org,
+                handle=args.handle,
+                relays=args.relays or None,
+            )
+        except ValueError as exc:
+            print(json.dumps({"status": "ERROR", "error": str(exc)}, indent=2), flush=True)
+            sys.exit(1)
+        if args.json:
+            print(json.dumps(status, indent=2, sort_keys=True), flush=True)
+        else:
+            print(format_status_text(status), flush=True)
+    elif args.cmd == "onboard":
+        try:
+            info = build_onboarding_info(
+                db_dir=args.db_dir,
+                org=args.org,
+                handle=args.handle,
+                relays=args.relays or None,
+                nip05=args.nip05,
+                invite=args.invite,
+                label=args.label,
+            )
+        except ValueError as exc:
+            print(json.dumps({"status": "ERROR", "error": str(exc)}, indent=2), flush=True)
+            sys.exit(1)
+        print(json.dumps(info, indent=2), flush=True)
     elif args.cmd == "serve":
         if args.db_dir and not os.environ.get("MIMP_STATE_KEY"):
             print(
@@ -479,7 +811,12 @@ def main() -> None:
         smtp_Host, smtp_p = LoopbackSMTPServer(mesh, args.host, args.smtp_port).start()
         imap_Host, imap_p = LoopbackIMAPServer(mesh, args.host, args.imap_port).start()
         http_Host, http_p = LoopbackJMAPServer(mesh, args.host, args.http_port).start()
-        rel_Host, rel_p = LocalNostrRelayServer(args.host, args.relay_port).start()
+        rel_Host, rel_p = LocalNostrRelayServer(
+            args.host,
+            args.relay_port,
+            db_path=args.relay_db or None,
+            admin_token=os.environ.get("MIMP_RELAY_ADMIN_TOKEN") or None,
+        ).start()
 
         relay_list = [r.strip() for r in args.relays.split(",") if r.strip()]
         if not relay_list:
