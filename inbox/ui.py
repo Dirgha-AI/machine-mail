@@ -142,6 +142,20 @@ svg{display:block;flex:none}
 .vactions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
 @media (max-width: 720px){.splitview{grid-template-columns:1fr}}
 .flag{display:inline-block;font-size:10.5px;padding:2px 7px;border-radius:6px;background:rgba(255,255,255,.05);border:1px solid var(--border);color:var(--text-2);font-family:var(--mono)}
+.msgsep{height:1px;background:var(--border);margin:14px 0;border:0}
+.triline{font-size:11.5px;color:var(--text-3);margin:2px 0 14px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.triline b{color:var(--text-2);font-weight:500}
+.fold{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);margin-bottom:12px;overflow:hidden}
+.fold>summary{display:flex;align-items:center;gap:8px;padding:11px 16px;cursor:pointer;list-style:none;user-select:none;color:var(--text-2);font-size:12px}
+.fold>summary::-webkit-details-marker{display:none}
+.fold>summary:hover{color:var(--text)}
+.fold .fold-t{font-weight:600;white-space:nowrap}
+.fold .fold-s{color:var(--text-3);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.fold[open]>summary{border-bottom:1px solid var(--border)}
+.fold .fold-caret{display:inline-flex;transition:transform .15s;color:var(--text-3)}
+.fold[open] .fold-caret{transform:rotate(180deg)}
+.fold .card{border:0;border-radius:0;margin:0}
+.fold .card+.card{border-top:1px solid var(--border)}
 
 /* reading pane */
 .pane{flex:1;overflow:auto;background:var(--bg)}
@@ -291,7 +305,7 @@ function quarantineHtml(p){if(!p)return '';return `<div class="msg" style="margi
 function toast(m){const t=el('toast');t.textContent=m;t.style.display='block';clearTimeout(window.__tt);window.__tt=setTimeout(()=>t.style.display='none',2400)}
 function fmtTime(ts){if(!ts)return '';const d=new Date(ts*1000);const now=new Date();return d.toDateString()===now.toDateString()?d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}):d.toLocaleDateString([], {month:'short',day:'numeric'})}
 function ic(p,s){return `<svg width="${s}" height="${s}" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="${p}"/></svg>`}
-const I={star:ic('M239.18,97.26A16.38,16.38,0,0,0,224.92,86l-59-4.76L143.14,26.15a16.36,16.36,0,0,0-30.27,0L90.11,81.23,31.08,86a16.46,16.46,0,0,0-9.37,28.86l45,38.83L53,211.75a16.38,16.38,0,0,0,24.5,17.82L128,198.49l50.53,31.08A16.4,16.4,0,0,0,203,211.75l-13.76-58.07,45-38.83A16.43,16.43,0,0,0,239.18,97.26Zm-15.34,5.47-48.7,42a8,8,0,0,0-2.56,7.91l14.88,62.8a.37.37,0,0,1-.17.48c-.18.14-.23.11-.38,0l-54.72-33.65a8,8,0,0,0-8.38,0L69.09,215.94c-.15.09-.19.12-.38,0a.37.37,0,0,1-.17-.48l14.88-62.8a8,8,0,0,0-2.56-7.91l-48.7-42c-.12-.1-.23-.19-.13-.5s.18-.27.33-.29l63.92-5.16A8,8,0,0,0,103,91.86l24.62-59.61c.08-.17.11-.25.35-.25s.27.08.35.25L153,91.86a8,8,0,0,0,6.75,4.92l63.92,5.16c.15,0,.24,0,.33.29S224,102.63,223.84,102.73Z',15),starf:ic('M234.29,114.85l-45,38.83L203,211.75a16.4,16.4,0,0,1-24.5,17.82L128,198.49,77.47,229.57A16.4,16.4,0,0,1,53,211.75l13.76-58.07-45-38.83A16.46,16.46,0,0,1,31.08,86l59-4.76,22.76-55.08a16.36,16.36,0,0,1,30.27,0l22.75,55.08,59,4.76a16.46,16.46,0,0,1,9.37,28.86Z',15),back:ic('M224,128a8,8,0,0,1-8,8H59.31l58.35,58.34a8,8,0,0,1-11.32,11.32l-72-72a8,8,0,0,1,0-11.32l72-72a8,8,0,0,1,11.32,11.32L59.31,120H216A8,8,0,0,1,224,128Z',16),reply:ic('M232,144a64.07,64.07,0,0,1-64,64H80a8,8,0,0,1,0-16h88a48,48,0,0,0,0-96H51.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32l48-48A8,8,0,0,1,85.66,45.66L51.31,80H168A64.07,64.07,0,0,1,232,144Z',15),archive:ic('M224,48H32A16,16,0,0,0,16,64V88a16,16,0,0,0,16,16v88a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V104a16,16,0,0,0,16-16V64A16,16,0,0,0,224,48ZM208,192H48V104H208ZM224,88H32V64H224V88ZM96,136a8,8,0,0,1,8-8h48a8,8,0,0,1,0,16H104A8,8,0,0,1,96,136Z',15),trash:ic('M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z',15)};
+const I={star:ic('M239.18,97.26A16.38,16.38,0,0,0,224.92,86l-59-4.76L143.14,26.15a16.36,16.36,0,0,0-30.27,0L90.11,81.23,31.08,86a16.46,16.46,0,0,0-9.37,28.86l45,38.83L53,211.75a16.38,16.38,0,0,0,24.5,17.82L128,198.49l50.53,31.08A16.4,16.4,0,0,0,203,211.75l-13.76-58.07,45-38.83A16.43,16.43,0,0,0,239.18,97.26Zm-15.34,5.47-48.7,42a8,8,0,0,0-2.56,7.91l14.88,62.8a.37.37,0,0,1-.17.48c-.18.14-.23.11-.38,0l-54.72-33.65a8,8,0,0,0-8.38,0L69.09,215.94c-.15.09-.19.12-.38,0a.37.37,0,0,1-.17-.48l14.88-62.8a8,8,0,0,0-2.56-7.91l-48.7-42c-.12-.1-.23-.19-.13-.5s.18-.27.33-.29l63.92-5.16A8,8,0,0,0,103,91.86l24.62-59.61c.08-.17.11-.25.35-.25s.27.08.35.25L153,91.86a8,8,0,0,0,6.75,4.92l63.92,5.16c.15,0,.24,0,.33.29S224,102.63,223.84,102.73Z',15),starf:ic('M234.29,114.85l-45,38.83L203,211.75a16.4,16.4,0,0,1-24.5,17.82L128,198.49,77.47,229.57A16.4,16.4,0,0,1,53,211.75l13.76-58.07-45-38.83A16.46,16.46,0,0,1,31.08,86l59-4.76,22.76-55.08a16.36,16.36,0,0,1,30.27,0l22.75,55.08,59,4.76a16.46,16.46,0,0,1,9.37,28.86Z',15),back:ic('M224,128a8,8,0,0,1-8,8H59.31l58.35,58.34a8,8,0,0,1-11.32,11.32l-72-72a8,8,0,0,1,0-11.32l72-72a8,8,0,0,1,11.32,11.32L59.31,120H216A8,8,0,0,1,224,128Z',16),reply:ic('M232,144a64.07,64.07,0,0,1-64,64H80a8,8,0,0,1,0-16h88a48,48,0,0,0,0-96H51.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32l48-48A8,8,0,0,1,85.66,45.66L51.31,80H168A64.07,64.07,0,0,1,232,144Z',15),archive:ic('M224,48H32A16,16,0,0,0,16,64V88a16,16,0,0,0,16,16v88a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V104a16,16,0,0,0,16-16V64A16,16,0,0,0,224,48ZM208,192H48V104H208ZM224,88H32V64H224V88ZM96,136a8,8,0,0,1,8-8h48a8,8,0,0,1,0,16H104A8,8,0,0,1,96,136Z',15),trash:ic('M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z',15),caret:ic('M205.66,117.66a8,8,0,0,1-11.32,0L136,59.31V216a8,8,0,0,1-16,0V59.31L61.66,117.66a8,8,0,0,1-11.32-11.32l72-72a8,8,0,0,1,11.32,0l72,72A8,8,0,0,1,205.66,117.66Z',14)};
 function inFolder(t){
   if(FOLDER==='trash')return t.deleted;
   if(t.deleted)return false;
@@ -345,12 +359,16 @@ el('chk-all').onchange=e=>{const vis=visibleThreads().map(t=>t.id);if(e.target.c
 el('bulk-approve').onclick=()=>bulk('approve');el('bulk-archive').onclick=()=>bulk('archive');el('bulk-trash').onclick=()=>bulk('trash');el('bulk-star').onclick=()=>bulk('star');el('bulk-clear').onclick=()=>{SELECTED.clear();renderList()};
 function avatarOptions(sel){const av=STATE.avatars||[];return `<option value="">Unassigned</option>`+av.map(a=>`<option value="${esc(a.id)}" ${a.id===sel?'selected':''}>${esc(a.name)} · ${esc(a.role)}</option>`).join('')}
 function swarmHtml(sw){if(!sw||!sw.legs)return '<div class="msg">No swarm run yet.</div>';return `<div class="msg">status <b style="color:var(--text-2)">${esc(sw.status)}</b> · policy says <b style="color:var(--text-2)">${esc(sw.policy_action)}</b></div>`+sw.legs.map(l=>`<div class="msg" style="margin-top:8px;border-left:2px solid var(--border-strong);padding-left:10px"><b style="color:var(--text-2)">${esc(l.avatar_name)}</b> → <b style="color:var(--text-2)">${esc(l.action)}</b> · score ${esc(l.score)} ${l.promoted?'<span class="badge b-ok">promoted</span>':''}<br>${esc(l.rationale)}</div>`).join('')}
-async function openThread(id){SEL=id;if(isNarrow())el('sidebar').classList.add('collapsed');document.getElementById('layout').classList.add('thread-open');const r=await fetch('/api/thread/'+encodeURIComponent(id));const t=await r.json();if(!t||t.error){el('pane').innerHTML='<div class="pane-inner"><div class="empty">Conversation not found</div></div>';return}
- renderList();const m=t.messages[t.messages.length-1];const tri=t.triage;const q=tri.quarantined;const fenced=m.fenced_markdown||m.human_markdown;
+async function openThread(id){SEL=id;if(isNarrow())el('sidebar').classList.add('collapsed');document.getElementById('layout').classList.add('thread-open');const r=await fetch('/api/thread/'+encodeURIComponent(id));const t=await r.json();if(SEL!==id)return;if(!t||t.error){el('pane').innerHTML='<div class="pane-inner"><div class="empty">Conversation not found</div></div>';return}
+ renderList();const m=t.messages[t.messages.length-1];const tri=t.triage;const q=tri.quarantined;
+  const cmd=((m.typed_intent||{}).command)||'';
+  const isPlain=!cmd||/^mail\.(compose|reply|forward)\.v1$/.test(cmd);
+  const TRI_WORD={PROGRAMMATIC_DETERMINISTIC:'routine',AGENTIC_LOCAL_LLM:'needs judgement',QUARANTINED:'quarantined'};
  const cur=STATE.threads.find(x=>x.id===id)||{};
  const v=t.verification||{};
- const vcard=v.badge?`<div class="card"><h3>Sender verification</h3><div class="msg" style="margin-top:0">${vBadge(v.badge.state,v.badge.detail)} ${esc(v.badge.detail||v.badge.description||'')}</div>${quarantineHtml(v.pending)}</div>`:'';
- const msgs=t.messages.map((mm,idx)=>{const last=idx===t.messages.length-1;const atts=(mm.attachments||[]).length?`<div class="msg">${mm.attachments.map(a=>`<a href="/api/attach/${esc(a.hash)}" style="color:var(--text-2);text-decoration:underline">${esc(a.filename)}</a> <span>(${esc(a.size)} B)</span>`).join(' · ')}</div>`:'';return `<div class="card"><h3>${last?'Latest message':'Earlier message'} ${idx+1} / ${t.messages.length} · display-only plane</h3>
+ const showVcard=!!(v.pending||(v.badge&&/unverified|failed|stale/i.test(v.badge.state||'')&&t.trust!=='VERIFIED_MACHINE'));
+ const vcard=showVcard?`<div class="card"><h3>Sender verification</h3><div class="msg" style="margin-top:0">${vBadge(v.badge.state,v.badge.detail)} ${esc(v.badge.detail||v.badge.description||'')}</div>${quarantineHtml(v.pending)}</div>`:'';
+ const msgs=t.messages.map((mm,idx)=>{const last=idx===t.messages.length-1;const atts=(mm.attachments||[]).length?`<div class="msg">${mm.attachments.map(a=>`<a href="/api/attach/${esc(a.hash)}" style="color:var(--text-2);text-decoration:underline">${esc(a.filename)}</a> <span>(${esc(a.size)} B)</span>`).join(' · ')}</div>`:'';const sep=idx?'<div class="msgsep" role="separator" aria-label="Earlier messages"></div>':'';return `${sep}<div class="card">
   <div class="msg" style="margin-top:0"><b style="color:var(--text-2)">${esc(mm.from)}</b> ${badge(mm.trust)} · ${fmtTime(mm.created_at)}</div>
   <div class="prose ${last&&q?'q':''}" style="margin-top:8px">${esc(mm.fenced_markdown||mm.human_markdown||'')}</div>
   ${last&&q?'<div class="msg" style="color:var(--text-2)">Quarantined · this text can never trigger an action.</div>':''}
@@ -365,20 +383,19 @@ async function openThread(id){SEL=id;if(isNarrow())el('sidebar').classList.add('
   <span style="display:inline-flex;align-items:center;gap:6px;margin-left:auto;color:var(--text-3)"><svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M243.31,136,144,36.69A15.86,15.86,0,0,0,132.69,32H40a8,8,0,0,0-8,8v92.69A15.86,15.86,0,0,0,36.69,144L136,243.31a16,16,0,0,0,22.63,0l84.68-84.68a16,16,0,0,0,0-22.63Zm-96,96L48,132.69V48h84.69L232,147.31ZM96,84A12,12,0,1,1,84,72,12,12,0,0,1,96,84Z"/></svg><select id="label-sel" title="Label" style="margin-left:0">${['','finance','ops','security','energy'].map(l=>`<option value="${l}" ${((cur.labels||[])[0]||'')===l?'selected':''}>${l?('Label: '+l):'No label'}</option>`).join('')}</select></span>
  </div>
  <div class="psubject">${esc(t.subject)}</div>
- <div class="senderline">${av(m.from,36)}<div><div class="who">${esc(m.from)} ${badge(t.trust)}</div><div class="meta mono">${esc(m.from_did||'no did:key · legacy sender')}</div></div><span class="time">${fmtTime(m.created_at)} · trust ${esc(t.trust_score)} · ${stateBadge(t.task_state)}</span></div>
+ <div class="senderline"${(m.from_did||'').trim()?` title="${esc(m.from_did)}"`:''}>${av(m.from,36)}<div><div class="who">${esc(m.from)} ${badge(t.trust)}</div><div class="meta">${(t.to||m.to)?`To: ${esc(t.to||m.to)} · `:''}trust ${esc(t.trust_score)}${isPlain?'':' '+stateBadge(t.task_state)}</div></div><span class="time">${fmtTime(m.created_at)}</span></div>
  ${vcard}
  ${msgs}
- <div class="card"><h3>Typed intent · capability-gated plane</h3>
+ ${!isPlain?`<div class="card"><h3>Requested action</h3>
   <pre>${esc(JSON.stringify(m.typed_intent,null,2))}</pre>
   <div class="msg">capability <span class="mono">${esc(m.capability||'none')}</span> · postage ${m.postage?`<span class="mono">${esc(m.postage.bond_id)} · ${esc(m.postage.amount_sats)} sats · ${esc(m.postage.state)}</span>`:'none'}</div>
   <div class="actions">
    <button class="primary" id="b-approve" ${q?'disabled':''}>Approve intent</button>
    <button id="b-reject">Reject · refund</button>
    <button class="danger" id="b-slash" ${m.postage?'':'disabled'}>Slash bond</button>
-  </div></div>
- <div class="card"><h3>Triage</h3><div class="msg" style="margin-top:0"><b style="color:var(--text-2)">${esc(tri.classification)}</b> · suggested <b style="color:var(--text-2)">${esc(tri.suggested_action)}</b></div>
-  <div style="margin-top:8px">${tri.flags.map(f=>`<span class="flag">${esc(f)}</span>`).join('')}</div>
-  <div class="msg">${esc(tri.rationale)}</div></div>
+  </div></div>`:''}
+ ${(!isPlain||q)?`<div class="triline" title="${esc(tri.rationale||'')}">Triage · <b>${esc(TRI_WORD[tri.classification]||tri.classification)}</b> · ${esc(tri.suggested_action)}${(tri.flags||[]).filter(f=>f!=='OK').map(f=>` <span class="flag">${esc(f)}</span>`).join('')}</div>`:''}
+ <details class="fold"><summary>${I.caret}<span class="fold-t">Priority &amp; routing</span><span class="fold-s">Paid inbox · reserve ${esc((STATE.price_policy||{}).base_price_sats||0)} sats · ${((STATE.price_policy||{}).auction)?'auction':'fixed price'} · ${t.assignee?'@'+esc((((STATE.avatars||[]).find(a=>a.id===t.assignee)||{}).name)||t.assignee):'Unassigned'}</span></summary>
  <div class="card"><h3>Paid inbox · priority access</h3>
   <div class="msg" style="margin-top:0">Reserve <b style="color:var(--text-2)">${esc((STATE.price_policy||{}).base_price_sats||0)} sats</b> · ${((STATE.price_policy||{}).auction)?'auction · '+esc((STATE.price_policy||{}).slots)+' slots':'fixed price'} · refund on reply ${((STATE.price_policy||{}).refund_on_reply)?'on':'off'}</div>
   ${cur.priority?`<div class="msg" style="color:var(--text-2)">In priority inbox · ${esc(cur.bid_amount)} sats</div>`:`<div class="actions"><input id="bid-amt" type="number" min="1" value="${esc((STATE.price_policy||{}).base_price_sats||100)}" style="width:110px;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:8px;padding:7px 10px;color:var(--text)"/><button class="primary" id="b-bid">Pay to prioritise</button><button id="b-close-auction">Close auction</button></div>`}</div>
@@ -386,7 +403,7 @@ async function openThread(id){SEL=id;if(isNarrow())el('sidebar').classList.add('
   <div class="actions" style="margin-top:0"><select id="assign-sel">${avatarOptions(t.assignee)}</select>
    <button id="b-assign">Assign</button>
    <button id="b-swarm" class="primary">Run swarm triage</button></div>
-  <div id="swarm-out" style="margin-top:10px">${swarmHtml(t.swarm)}</div></div></div>`;
+  <div id="swarm-out" style="margin-top:10px">${swarmHtml(t.swarm)}</div></div></details></div>`;
  el('b-back').onclick=()=>{document.getElementById('layout').classList.remove('thread-open')};
  el('b-reply').onclick=()=>{REPLY_THREAD=id;el('c-to').value=m.from;el('c-subj').value='Re: '+t.subject;el('c-body').value='';openCompose(true)};
  el('b-archive').onclick=async()=>{await fetch('/api/archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:id,archived:!(cur.archived)})});toast(cur.archived?'Unarchived':'Archived');SEL=null;await load()};
@@ -398,8 +415,8 @@ async function openThread(id){SEL=id;if(isNarrow())el('sidebar').classList.add('
  el('b-assign').onclick=async()=>{const r=await fetch('/api/assign',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:id,avatar_id:el('assign-sel').value})});const j=await r.json();toast(j.ok?'Assigned':'Error');await load()};
  el('b-swarm').onclick=async()=>{const r=await fetch('/api/swarm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:id})});const j=await r.json();el('swarm-out').innerHTML=swarmHtml(j);toast('Swarm: '+j.status)};
  el('b-approve')&&el('b-approve').addEventListener('click',()=>act(id,'approve'));
- el('b-reject').addEventListener('click',()=>act(id,'reject'));
- el('b-slash').addEventListener('click',()=>act(id,'slash'));
+ el('b-reject')&&el('b-reject').addEventListener('click',()=>act(id,'reject'));
+ el('b-slash')&&el('b-slash').addEventListener('click',()=>act(id,'slash'));
  const decide=async action=>{const r=await fetch('/api/verification/decide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({address:v.address,action})});const j=await r.json();if(!r.ok){toast('Verification · '+(j.error||'error'));return}toast('Key change '+j.change.state);await load()};
  el('b-keep')&&(el('b-keep').onclick=()=>decide('keep'));
  el('b-accept')&&(el('b-accept').onclick=()=>decide('accept'));}
@@ -420,7 +437,7 @@ function undoToast(msg,tid){const t=el('toast');t.innerHTML=esc(msg)+' <button i
 el('themebtn').onclick=()=>{const cur=document.documentElement.dataset.theme==='light'?'':'light';document.documentElement.dataset.theme=cur;try{localStorage.setItem('inbox-theme',cur)}catch(e){}};
 el('pol-save').onclick=async()=>{const r=await fetch('/api/price',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recipient:'laptop@dirgha.mail',base_price_sats:parseInt(el('pol-price').value||'0',10),auction:el('pol-auction').checked,slots:parseInt(el('pol-slots').value||'1',10)})});const j=await r.json();toast(r.ok?'Policy saved':'Policy error');await load()};
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&el('compose-ov').classList.contains('open'))closeCompose()});
-document.addEventListener('keydown',e=>{if(e.target&&(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'||e.target.tagName==='SELECT'))return;if(e.key==='/'){e.preventDefault();el('q').focus()}else if(e.key==='c'){openCompose()}else if(e.key==='j')move(1);else if(e.key==='k')move(-1);else if(e.key==='a'&&SEL){const b=el('b-approve');if(b&&!b.disabled)act(SEL,'approve')}else if(e.key==='r'&&SEL)act(SEL,'reject');else if(e.key==='s'&&SEL){const b=el('b-slash');if(b&&!b.disabled)act(SEL,'slash')}else if(e.key==='e'&&SEL){fetch('/api/trash',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:SEL,deleted:true})}).then(()=>{SEL=null;load()})}});
+document.addEventListener('keydown',e=>{if(e.target&&(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'||e.target.tagName==='SELECT'))return;if(e.key==='/'){e.preventDefault();el('q').focus()}else if(e.key==='c'){openCompose()}else if(e.key==='j')move(1);else if(e.key==='k')move(-1);else if(e.key==='a'&&SEL){const b=el('b-approve');if(b&&!b.disabled)act(SEL,'approve')}else if(e.key==='r'&&SEL){const b=el('b-reject');if(b)act(SEL,'reject')}else if(e.key==='s'&&SEL){const b=el('b-slash');if(b&&!b.disabled)act(SEL,'slash')}else if(e.key==='e'&&SEL){fetch('/api/trash',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread_id:SEL,deleted:true})}).then(()=>{SEL=null;load()})}});
 fetch('/api/taxonomy').then(r=>r.json()).then(tx=>{el('legend').innerHTML='<span><b style="color:var(--text-2)">Trust</b> '+Object.keys(tx.trust_levels).map(k=>`<span class="flag" title="${esc(tx.trust_levels[k])}">${esc(k)}</span>`).join(' ')+'</span><span><b style="color:var(--text-2)">States</b> '+Object.keys(tx.task_states).map(k=>`<span class="flag" title="${esc(tx.task_states[k])}">${esc(k)}</span>`).join(' ')+'</span>'}).catch(()=>{});
 let __live=null;
 if(!location.search.includes('noevents')){try{const es=new EventSource('/api/events');es.onmessage=()=>{clearTimeout(__live);__live=setTimeout(()=>{if(!el('compose-ov').classList.contains('open'))load()},150)};}catch(e){}}
