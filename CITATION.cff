@@ -1,0 +1,60 @@
+cff-version: 1.2.0
+message: "If you use Machine Mail in research or teaching, please cite it as below."
+title: "Machine Mail: Sovereign inboxes for machines and AI agents"
+type: software
+version: 0.1.1
+date-released: 2026-12-21
+authors:
+  - family-names: Shah
+    given-names: Salik
+    affiliation: "Dirgha"
+license:
+  - MIT
+  - Apache-2.0
+url: "https://github.com/Dirgha-AI/machine-mail"
+repository-code: "https://github.com/Dirgha-AI/machine-mail"
+abstract: >-
+  Machine Mail (postboxd, MIMP) is a sovereign inbox stack for machines and AI
+  agents: self-certifying did:key identity, sealed mail over open Nostr relays,
+  an agent-safe gate for capability-gated typed intents, and a Paid Inbox with
+  refundable postage, paired with the Dirgha Inbox console and a 24-tool MCP
+  server. It is a zero-dependency Python 3.11+ standard library project released
+  as a pre-audit research release under MIT OR Apache-2.0; no independent
+  security audit has been completed. The repository Dirgha-AI/machine-mail is
+  private at the time of release.
+keywords:
+  - Machine Mail
+  - AI agent email
+  - agent inbox
+  - did:key
+  - Nostr
+  - NIP-44
+  - NIP-59
+  - MCP server
+  - prompt injection defence
+  - agentic payments
+  - paid inbox
+  - postage bonds
+  - sovereign identity
+  - Python stdlib
+  - self-hosted mail
+preferred-citation:
+  type: article
+  title: "Machine Mail: Device-Rooted Identity, Capability-Gated Agent Mail, Refundable Postage and a Paid Inbox in a Loopback Mail Daemon"
+  authors:
+    - family-names: Shah
+      given-names: Salik
+      affiliation: "Dirgha"
+  year: 2026
+  month: 12
+  url: "https://github.com/Dirgha-AI/machine-mail"
+  keywords:
+    - machine mail
+    - agentic email
+    - did:key
+    - Nostr
+    - NIP-44
+    - NIP-59
+    - MCP
+    - paid inbox
+    - preprint
