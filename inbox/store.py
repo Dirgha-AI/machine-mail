@@ -45,6 +45,10 @@ class InboxStore:
         self.attachments = AttachmentStore(self.persistence)
         self.threads: list[dict] = []
         self.events: list[dict[str, Any]] = []
+        # Persisted outbound queue: one entry per message whose relay attempt
+        # failed transiently (see inbox.outbound.flush_outbox). Empty unless a
+        # relay is configured, so local-only inboxes carry no extra state.
+        self.outbox: list[dict[str, Any]] = []
         # Durable per-message UID counter: never reused, monotonic for the life
         # of the store, shared by every mailbox view (IMAP UIDs are per-account
         # unique in this gateway, so a message keeps one UID wherever it is shown).
@@ -86,6 +90,7 @@ class InboxStore:
             "org": self.org,
             "threads": self.threads,
             "events": self.events,
+            "outbox": self.outbox,
             # Highest-assigned UID + 1; restores the monotonic allocator across
             # restarts so trashed/deleted messages never hand their UID back.
             "next_uid": self._next_uid,
@@ -107,6 +112,7 @@ class InboxStore:
         self.org = snap.get("org", self.org)
         self.threads = snap.get("threads") or []
         self.events = snap.get("events") or []
+        self.outbox = list(snap.get("outbox") or [])
         self._next_uid = int(snap.get("next_uid") or 0)
         paid = snap.get("paid") or {}
         self.paid = PaidInboxEngine(default_rails())
@@ -282,6 +288,37 @@ class InboxStore:
                 self._event("expunge", "expunge", f"{removed} message(s) expunged")
                 self._persist()
             return removed
+
+    # ---- outbound delivery state ------------------------------------------
+    def set_delivery(self, thread_id: str, delivery: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        """Record the last relay attempt on a thread (``thread["delivery"]``)."""
+        with self._lock:
+            thread = next((t for t in self.threads if t["id"] == thread_id), None)
+            if thread is None:
+                return 404, {"error": "thread not found"}
+            thread["delivery"] = dict(delivery)
+            status = str(delivery.get("status") or "unknown")
+            self._event(thread_id, "delivery", f"relay {status} ({delivery.get('relay') or 'local'})")
+            self._persist()
+            return 200, {"ok": True, "delivery": dict(thread["delivery"])}
+
+    def queue_outbound(self, entry: dict[str, Any]) -> None:
+        """Add (or replace) one persisted outbox entry, keyed by thread id."""
+        with self._lock:
+            thread_id = str(entry.get("thread_id") or "")
+            if not thread_id:
+                return
+            self.outbox = [e for e in self.outbox if str(e.get("thread_id")) != thread_id]
+            self.outbox.append(dict(entry))
+            self._persist()
+
+    def dequeue_outbound(self, thread_id: str) -> None:
+        """Drop a thread's queued delivery attempt, if any."""
+        with self._lock:
+            kept = [e for e in self.outbox if str(e.get("thread_id")) != str(thread_id)]
+            if len(kept) != len(self.outbox):
+                self.outbox = kept
+                self._persist()
 
     # ---- live updates (Server-Sent Events subscribers) --------------------
     def subscribe(self) -> "queue.Queue[str]":
@@ -571,6 +608,20 @@ class InboxStore:
     # ---- attachments ------------------------------------------------------
     def attach(self, filename: str, mime: str, data_b64: str) -> tuple[int, dict[str, Any]]:
         return self.attachments.put_b64(filename, mime, data_b64)
+
+    def store_attachment(
+        self, filename: str, mime: str, data: bytes
+    ) -> tuple[int, dict[str, Any]]:
+        """Store raw attachment bytes (content-addressed) from an inbound MIME part."""
+        return self.attachments.put(filename, mime, data)
+
+    def get_attachment_bytes(self, content_hash: str) -> bytes | None:
+        """Decoded bytes for an attachment hash, or ``None`` when unknown."""
+        record = self.attachments.get(content_hash)
+        if record is None:
+            return None
+        data = record.get("data")
+        return data if isinstance(data, bytes) else None
 
     def _attachment_metas(self, hashes: list[str] | None) -> tuple[int, list[dict[str, Any]]]:
         metas: list[dict[str, Any]] = []
@@ -993,6 +1044,7 @@ class InboxStore:
             "labels": list(t.get("labels", [])),
             "attachments": len(last.get("attachments") or []),
             "snippet": (last.get("human_markdown", "") or "")[:90],
+            "delivery": t.get("delivery"),
         }
 
     # ---- actions (the gate) ---------------------------------------------

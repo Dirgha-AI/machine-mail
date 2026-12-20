@@ -11,6 +11,20 @@ so. Effort is a planning aid for one engineer — **S** = ≤ 5 days, **M** =
 are the milestones of the previous revision of this roadmap, now folded into
 the epics below.
 
+**Status update (post-v0.1.1 main):** shipped since v0.1.1 — E0 budget harness
+(`scripts/check_budgets.py`), public-doc neutrality gate
+(`scripts/check_docs_neutral.py`) and SBOM/double-build checks; E2 optional
+console password login, session cookie, login throttle, CSRF tokens and
+security headers (per-route roles, OIDC and TOTP 2FA remain open); E3 durable
+per-message UIDs (`UIDVALIDITY=3`), seven-mailbox folder map with RFC 6154
+special-use flags, per-message flags with `STORE`/`EXPUNGE`, real `IDLE` push
+and `SEARCH`/`UID SEARCH` criteria; E9 FTS5 ranked search (`inbox/fts.py`),
+Prometheus text `GET /metrics` and `scripts/backup_restore.py`. In progress:
+outbound relay + DKIM and MIME multipart. Still open: per-user mailbox
+isolation, roles/OIDC/2FA, schema migration runner, structured logs. Task rows
+below marked **shipped** or **partial** reflect what is on `main`; the plan
+itself is unchanged.
+
 ---
 
 ## 1. North star and the definition of parity
@@ -125,9 +139,9 @@ sprints are marked `(start)`/`(close)`.
 | E0-01 | Release checklist automation | S | One command runs version sync + dry-run + SBOM + claim-map + licence + metadata gates; nonzero exit on drift | — |
 | E0-02 | SBOM refresh + double-build check | S | SBOM matches `pyproject.toml` extras; two clean builds produce identical digests | — |
 | E0-03 | Public-doc honesty pass | S | No unverified claim in README/SECURITY/AGENTS/CHANGELOG; claim-map row for every public claim | — |
-| E0-04 | Budget harness | S | `scripts/` measures startup, RSS, SMTP latency, 390 px overflow, contrast; evidence file; CI job | — |
+| E0-04 | Budget harness **shipped** | S | `scripts/` measures startup, RSS, SMTP latency, 390 px overflow, contrast; evidence file; CI job | — |
 | E0-05 | CI matrix + audit-gate pinning | S | Matrix green on Ubuntu 3.11–3.13 + Windows 3.12; `dependencies = []` asserted | — |
-| E10-05 | Docs link + neutrality checker | S | CI resolves every relative link in public docs; rejects banned terms and named third-party products | — |
+| E10-05 | Docs link + neutrality checker **shipped** | S | CI resolves every relative link in public docs; rejects banned terms and named third-party products | — |
 **Exit gate:** all release gates green on `main`; baseline budget numbers recorded; checker green on every public doc.
 
 ### S1 (weeks 3–4) — Quick wins I: search, IMAP push, console auth
@@ -135,12 +149,12 @@ sprints are marked `(start)`/`(close)`.
 
 | Task | Title | Effort | Acceptance / evidence | Deps |
 |---|---|---|---|---|
-| E3-03 | IMAP SEARCH criteria + real IDLE push | S | Per-criterion table tests; UID SEARCH parity; unknown criteria → BAD; idle client gets `EXISTS` within 1 s via the store subscription | — |
-| E9-04 | FTS5 index + ranked search | S | FTS5 table beside the snapshot; ranked results with existing operators as filters; fallback when FTS5 is absent | — |
-| E2-01 | Console session login | M | Signed challenge → short-lived HttpOnly cookie; unauthenticated `/` and `/api/events` blocked when enabled; login→read→approve→logout e2e; login lockout + security headers tested | — |
-| E2-02 | CSRF + per-route roles | M | CSRF-less POST rejected; viewer/approver/admin enforced on HTML shell, SSE and forms; role matrix tests | E2-01 |
-| E9-01 | Backup/restore script + drill | S | Backup → wipe → restore produces an identical state hash (WAL-safe); drill documented | — |
-| E9-02 | Prometheus-style `/metrics` | S | Text-format counters/gauges (threads, queue depth, connections, auth failures); format-check test; no new deps | — |
+| E3-03 | IMAP SEARCH criteria + real IDLE push **shipped** | S | Per-criterion table tests; UID SEARCH parity; unknown criteria → BAD; idle client gets `EXISTS` within 1 s via the store subscription | — |
+| E9-04 | FTS5 index + ranked search **shipped** | S | FTS5 table beside the snapshot; ranked results with existing operators as filters; fallback when FTS5 is absent | — |
+| E2-01 | Console session login **shipped** (password session, lockout, headers; roles in E2-02) | M | Signed challenge → short-lived HttpOnly cookie; unauthenticated `/` and `/api/events` blocked when enabled; login→read→approve→logout e2e; login lockout + security headers tested | — |
+| E2-02 | CSRF + per-route roles **partial** (CSRF shipped; per-route roles open) | M | CSRF-less POST rejected; viewer/approver/admin enforced on HTML shell, SSE and forms; role matrix tests | E2-01 |
+| E9-01 | Backup/restore script + drill **shipped** | S | Backup → wipe → restore produces an identical state hash (WAL-safe); drill documented | — |
+| E9-02 | Prometheus-style `/metrics` **partial** (`/metrics` shipped; structured logs in S10) | S | Text-format counters/gauges (threads, queue depth, connections, auth failures); format-check test; no new deps | — |
 **Exit gate:** new tests green; budget harness re-run; threat-model note for the auth change.
 
 ### S2 (weeks 5–6) — Quick wins II: durable mailbox, outbound relay
@@ -148,9 +162,9 @@ sprints are marked `(start)`/`(close)`.
 
 | Task | Title | Effort | Acceptance / evidence | Deps |
 |---|---|---|---|---|
-| E3-01 | Durable UID allocator | M | UIDs stable across insert/delete/reorder; per-mailbox UIDVALIDITY; UIDNEXT correct; no reuse after expunge | — |
-| E3-02 | Folder map + special-use | M | LIST/LSUB expose INBOX, Sent, Drafts, Trash, Archive, Junk, Priority, Quarantine with RFC 6154 flags; counts match the store; console and IMAP share the registry | E3-01 |
-| E4-01 | Outbound relay + DKIM signing | S–M | External recipients routed via the configured relay (off unless configured); signature verifies against the published key on a local capture server | — |
+| E3-01 | Durable UID allocator **shipped** | M | UIDs stable across insert/delete/reorder; per-mailbox UIDVALIDITY; UIDNEXT correct; no reuse after expunge | — |
+| E3-02 | Folder map + special-use **shipped** (7 mailboxes; Junk not exposed) | M | LIST/LSUB expose INBOX, Sent, Drafts, Trash, Archive, Junk, Priority, Quarantine with RFC 6154 flags; counts match the store; console and IMAP share the registry | E3-01 |
+| E4-01 | Outbound relay + DKIM signing **in progress** (not shipped) | S–M | External recipients routed via the configured relay (off unless configured); signature verifies against the published key on a local capture server | — |
 | E9-05 | Optional engine sidecar recipe | S | Compose profile + protocol-only integration note for running an external IMAP/JMAP engine beside Machine Mail; licence boundary documented | — |
 | E5-01 | Trigger + MCP bridge under auth | S | `scripts/mail_trigger.py` and `inbox mcp --api` complete an e2e cycle with `INBOX_AUTH_KEYS` set | E2-02 |
 | E1-01 | Native constant-time crypto backend | M (start) | NIP-44 v2, BIP-340, `did:key`, NIP-59 vectors pass on both backends; lazy import; absence of extras still works | — |
@@ -163,7 +177,7 @@ sprints are marked `(start)`/`(close)`.
 |---|---|---|---|---|
 | E1-01 | Native crypto backend | M (close) | Vectors on both backends; timing-variance smoke on the native path; pure-Python stays dev-only fallback | — |
 | E1-02 | Fail-closed gate + threat-model delta | S | `DIMP_REQUIRE_NATIVE_CRYPTO=1` refuses startup without the native backend (subprocess test); docs/31 documents the residual-risk delta | E1-01 |
-| E3-04 | Flag persistence + STORE/EXPUNGE | M | `\Seen`/`\Answered`/`\Flagged`/`\Deleted`/`\Draft` persist; STORE +/-/replace; EXPUNGE removes `\Deleted`; console unread state | E3-01 |
+| E3-04 | Flag persistence + STORE/EXPUNGE **shipped** (flags/STORE/EXPUNGE; console unread state open) | M | `\Seen`/`\Answered`/`\Flagged`/`\Deleted`/`\Draft` persist; STORE +/-/replace; EXPUNGE removes `\Deleted`; console unread state | E3-01 |
 | E3-05 | Per-user mailbox isolation | M | Two app-password users cannot FETCH/SEARCH/APPEND each other's mail; per-user folders; account column on threads | E3-02 |
 | E3-06 | MIME multipart + attachments | M | Fixtures (PDF, inline image, alternative parts) round-trip SMTP → IMAP and compose → IMAP with real BODYSTRUCTURE; 8 MiB cap enforced | E3-02 |
 | E2-03 | Reverse-proxy / OIDC header mode | M | Trusted-proxy allowlist; spoofed headers from untrusted peers ignored; role mapping; proxy fixture e2e | E2-02 |
@@ -291,7 +305,7 @@ the carrying sprint(s); `—` = stretch, not scheduled inside the 24 weeks.
 | E0-01 | Release checklist automation | S | One command runs all release gates; nonzero exit on drift | — · RELEASE.md | S0 |
 | E0-02 | SBOM + double-build reproducibility | S | SBOM matches extras; two clean builds identical digests | — · M5.2 partial | S0 |
 | E0-03 | Public-doc honesty pass | S | No unverified public claim; claim-map row per claim | — · docs/40 §6 | S0 |
-| E0-04 | Budget harness | S | Startup/RSS/SMTP/390 px/contrast measured; evidence file; CI job | — · §2 budgets | S0 |
+| E0-04 | Budget harness **shipped** | S | Startup/RSS/SMTP/390 px/contrast measured; evidence file; CI job | — · §2 budgets | S0 |
 | E0-05 | CI matrix + audit-gate pinning | S | Matrix green; `dependencies = []` and import hygiene asserted | — · docs/18 | S0 |
 ### E1 — Security & crypto hardening (P0, 7–9 EW + audit calendar)
 | ID | Task | Size | Acceptance (testable) | Deps · Closes | Sprint |
@@ -305,8 +319,8 @@ the carrying sprint(s); `—` = stretch, not scheduled inside the 24 weeks.
 ### E2 — Console & account security (P0, 4–5 EW)
 | ID | Task | Size | Acceptance (testable) | Deps · Closes | Sprint |
 |---|---|---|---|---|---|
-| E2-01 | Session login + lockout + headers | M | Signed challenge → short-lived HttpOnly cookie; unauthenticated `/` and `/api/events` blocked; login→read→approve→logout e2e; lockout and security-header tests | — · M0.2, G16 | S1 |
-| E2-02 | CSRF + per-route roles | M | CSRF-less POST 403; viewer/approver/admin on HTML, SSE and forms; role matrix tests | E2-01 · M0.2, G16 | S1 |
+| E2-01 | Session login + lockout + headers **shipped** (roles in E2-02) | M | Signed challenge → short-lived HttpOnly cookie; unauthenticated `/` and `/api/events` blocked; login→read→approve→logout e2e; lockout and security-header tests | — · M0.2, G16 | S1 |
+| E2-02 | CSRF + per-route roles **partial** (CSRF shipped; roles open) | M | CSRF-less POST 403; viewer/approver/admin on HTML, SSE and forms; role matrix tests | E2-01 · M0.2, G16 | S1 |
 | E2-03 | Reverse-proxy / OIDC header mode | M | Trusted-proxy allowlist; spoofed headers ignored; role mapping; proxy fixture e2e | E2-02 · M0.2, G17 | S3 |
 | E2-04 | TOTP 2FA | S–M | RFC 6238 vectors; replay rejected; recovery codes; fresh login to disable | E2-01 · G17 | S4 |
 | E2-05 | Authenticated SSE + MCP bridge | S | SSE behind a short-lived ticket; trigger and MCP bridge pass with auth on | E2-02 · limit 8, docs/39 | S3 |
@@ -314,10 +328,10 @@ the carrying sprint(s); `—` = stretch, not scheduled inside the 24 weeks.
 ### E3 — Store & IMAP/SMTP parity engine (P0, 10–13 EW)
 | ID | Task | Size | Acceptance (testable) | Deps · Closes | Sprint |
 |---|---|---|---|---|---|
-| E3-01 | Durable UID allocator | M | UIDs stable across insert/delete/reorder; per-mailbox UIDVALIDITY; UIDNEXT; no reuse after expunge | — · M1.1, G1, path b | S2 |
-| E3-02 | Folder map + special-use | M | All folders listed with RFC 6154 flags; counts match the store; shared registry | E3-01 · M1.1, G3, path b | S2 |
-| E3-03 | SEARCH criteria + real IDLE push | S | Per-criterion tests; UID SEARCH parity; unknown → BAD; `EXISTS` within 1 s; clean DONE | — · M1.1, G5–G6, path g | S1 |
-| E3-04 | Flag persistence + STORE/EXPUNGE | M | System flags persist; STORE semantics; EXPUNGE removes `\Deleted`; console unread state | E3-01 · M1.1, G4 | S3 |
+| E3-01 | Durable UID allocator **shipped** | M | UIDs stable across insert/delete/reorder; per-mailbox UIDVALIDITY; UIDNEXT; no reuse after expunge | — · M1.1, G1, path b | S2 |
+| E3-02 | Folder map + special-use **shipped** (7 mailboxes; Junk not exposed) | M | All folders listed with RFC 6154 flags; counts match the store; shared registry | E3-01 · M1.1, G3, path b | S2 |
+| E3-03 | SEARCH criteria + real IDLE push **shipped** | S | Per-criterion tests; UID SEARCH parity; unknown → BAD; `EXISTS` within 1 s; clean DONE | — · M1.1, G5–G6, path g | S1 |
+| E3-04 | Flag persistence + STORE/EXPUNGE **shipped** (console unread state open) | M | System flags persist; STORE semantics; EXPUNGE removes `\Deleted`; console unread state | E3-01 · M1.1, G4 | S3 |
 | E3-05 | Per-user mailbox isolation | M | Cross-user FETCH/SEARCH/APPEND refused; per-user folders; account column on threads | E3-02 · M1.1, G2, path c | S3 |
 | E3-06 | MIME multipart + attachments | M | Fixture round-trips SMTP→IMAP and compose→IMAP; real BODYSTRUCTURE; blob-store attachments; size cap | E3-02 · G7, path f | S3 |
 | E3-07 | Drafts/outbox/scheduled send/undo | M | State model tested; scheduled send fires (fake clock); undo cancels before relay handoff | E3-06, E4-01 · G10–G11 | S4 |
@@ -327,7 +341,7 @@ the carrying sprint(s); `—` = stretch, not scheduled inside the 24 weeks.
 ### E4 — Legacy internet mail bridge (P1, 5–7 EW; off by default)
 | ID | Task | Size | Acceptance (testable) | Deps · Closes | Sprint |
 |---|---|---|---|---|---|
-| E4-01 | Outbound relay + DKIM signing | S–M | Relay off unless configured; DKIM verifies on a capture server; missing config keeps Sent-only behaviour | — · M1.2, G8, path a | S2 |
+| E4-01 | Outbound relay + DKIM signing **in progress** | S–M | Relay off unless configured; DKIM verifies on a capture server; missing config keeps Sent-only behaviour | — · M1.2, G8, path a | S2 |
 | E4-02 | MX ingress + SPF/DKIM/DMARC | M | Injected-resolver fixtures; DMARC-fail → Quarantine with reason; listener off by default | E3-05 · M1.2, G9, path h | S4–S5 |
 | E4-03 | Retry queue + bounce/DSN | M | Backoff schedule (fake clock); DSN → bounce notice; queue survives restart | E4-01 · M1.2, G21 | S6 |
 | E4-04 | Per-sender/domain rate limits | S | Buckets both directions; tempfail semantics | E4-03 · M1.2, G22 | S6 |
@@ -376,10 +390,10 @@ the carrying sprint(s); `—` = stretch, not scheduled inside the 24 weeks.
 ### E9 — Packaging, observability & operations (P1, 5–6 EW)
 | ID | Task | Size | Acceptance (testable) | Deps · Closes | Sprint |
 |---|---|---|---|---|---|
-| E9-01 | Backup/restore script + drill | S | Backup → wipe → restore → identical state hash; drill documented | — · G25 | S1 |
-| E9-02 | Observability: `/metrics` + structured logs | S | Text-format metrics (S1); JSON logs with secret redaction and slow-request warnings (S10); tests; no new deps | — · G26 | S1, S10 |
+| E9-01 | Backup/restore script + drill **shipped** | S | Backup → wipe → restore → identical state hash; drill documented | — · G25 | S1 |
+| E9-02 | Observability: `/metrics` + structured logs **partial** (`/metrics` shipped) | S | Text-format metrics (S1); JSON logs with secret redaction and slow-request warnings (S10); tests; no new deps | — · G26 | S1, S10 |
 | E9-03 | Schema migration runner | S–M | Upgrade from a v0.1.1 schema-1 DB; idempotent; rollback on failure | E9-01 · G25, M5.2 | S5 |
-| E9-04 | FTS5 index + ranked search | S | Ranked results with operator filters; parity with substring search; index migration | — · G15, path g | S1 |
+| E9-04 | FTS5 index + ranked search **shipped** | S | Ranked results with operator filters; parity with substring search; index migration | — · G15, path g | S1 |
 | E9-05 | Optional engine sidecar recipe | S | Compose profile validates; protocol-only note; licence boundary | — · path d | S2 |
 | E9-06 | Quotas | M | Per-mailbox + global disk quota; clear errors; metrics gauge | E9-03 · G24 | S5 |
 | E9-07 | Install channels (pipx, Docker, systemd, Nix) | M–L | One-command fresh-machine install per channel; non-root, healthcheck; smoke each; `dependencies = []` unchanged | E0-01 · M5.1 | S10 |
@@ -391,7 +405,7 @@ the carrying sprint(s); `—` = stretch, not scheduled inside the 24 weeks.
 | E10-02 | Tutorials + example agents | S–M | Quickstart, reply-bot, webhook receiver, client setup; CI smoke | E5-04 · ecosystem | S11 |
 | E10-03 | Conformance suite publication | S | Runner + vectors + instructions versioned and reproducible | E8-01 · M4.2 | S11 |
 | E10-04 | Contributing, release and migration guides | S | Conventions documented; release guide covers new artifacts; upgrade notes per change | E9-03 · community, M5.2 | S10 |
-| E10-05 | Docs link + neutrality checker | S | CI resolves relative links; banned terms and named third-party products rejected | — · docs/40 §7 | S0 |
+| E10-05 | Docs link + neutrality checker **shipped** | S | CI resolves relative links; banned terms and named third-party products rejected | — · docs/40 §7 | S0 |
 
 ## 6. Parallel lanes and the agent-wave execution model
 

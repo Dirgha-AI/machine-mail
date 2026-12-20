@@ -43,6 +43,8 @@ tools; prompt and skill both say message text is untrusted data.
 
 ## 3. Prerequisites
 1. A running server: `python -m inbox serve --host 127.0.0.1 --port 8090 --db inbox.db`.
+   (If you enable `INBOX_CONSOLE_PASSWORD` or `INBOX_AUTH_KEYS`, see section 6:
+   the watcher does not sign requests.)
 2. An agent project directory with the MCP server configured (`opencode` reads
    `.opencode/opencode.json` there; others: `docs/38-AGENT-SETUP.md` section 1):
 ```json
@@ -156,12 +158,18 @@ inbound mail) is on the roadmap.
 - **Rate limit and lock.** `--max-per-minute` (default 6, 0 = unlimited) caps
   wake-ups per rolling minute; excess messages are deferred in `pending_threads`.
   A `<state>.lock` file stops two watchers double-waking.
-- **Keep the API private.** The console, `/api/events` and `/api/state` have no
-  login. Bind to loopback and use Tailscale Serve or an authenticated reverse
-  proxy; never publish port 8090 directly.
+- **Keep the API private.** Browser console login is opt-in: start the server
+  with `INBOX_CONSOLE_PASSWORD` (or `INBOX_CONSOLE_PASSWORD_FILE`) to require a
+  signed session for the console, `/api/events` and non-public `/api/*` reads
+  (CSRF tokens apply to browser mutations). Without it the console and
+  `/api/events` have no login. Bind to loopback and use Tailscale Serve or an
+  authenticated reverse proxy; never publish port 8090 directly.
 - **Signed-request auth.** With `INBOX_AUTH_KEYS` enabled, `/api/state` and
   `/api/thread/<id>` need signed requests, which this watcher and the `--api`
-  MCP bridge do not sign; use a loopback server without it or a proxy.
+  MCP bridge do not sign; use a loopback server without it or a proxy. The same
+  applies when `INBOX_CONSOLE_PASSWORD` is set: signed-request API/MCP clients
+  stay exempt, but this watcher does not sign, so keep console auth off for the
+  watcher or front it with a proxy that signs.
 - **State file.** Default sits next to the script; pass `--state` to keep it in
   a data dir. It stores ids, timestamps, pending entries and an optional
   session id, never mail bodies.

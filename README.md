@@ -15,7 +15,7 @@
 
 | **What it is** | **Who it's for** | **What's inside** | **What it costs** | **Status** |
 |---|---|---|---|---|
-| A sovereign inbox stack: `postboxd` (MIMP engine), **Dirgha Inbox** (`python -m inbox`, console and server) and a 24-tool MCP server. | Developers, operators and researchers who want an agent or device to have its own mail identity without renting a human mailbox. | `did:key` identity, NIP-44/NIP-59 sealed mail over Nostr, an agent-safe gate, swarm triage, Paid Inbox, an IMAP/SMTP gateway, a PWA console and Docker files. | Nothing: MIT OR Apache-2.0, Python 3.11+ standard library only. Nostr-only use runs on free public relays. | v0.1.1 research preview. Not independently audited yet. |
+| A sovereign inbox stack: `postboxd` (MIMP engine), **Dirgha Inbox** (`python -m inbox`, console and server) and a 24-tool MCP server. | Developers, operators and researchers who want an agent or device to have its own mail identity without renting a human mailbox. | `did:key` identity, NIP-44/NIP-59 sealed mail over Nostr, an agent-safe gate, swarm triage, Paid Inbox, an FTS5-ranked console search, a 7-mailbox IMAP/SMTP gateway, optional console login, Prometheus `/metrics`, backup/restore, a PWA console and Docker files. | Nothing: MIT OR Apache-2.0, Python 3.11+ standard library only. Nostr-only use runs on free public relays. | v0.1.1 research preview. Not independently audited yet. |
 
 **Keywords:** Machine Mail, AI agent email, agent inbox, did:key, Nostr, NIP-59, NIP-44, MCP server, prompt injection defence, agentic payments, paid inbox, postage bonds, sovereign identity, Python stdlib, self-hosted mail.
 
@@ -36,11 +36,15 @@ More views: [Mobile (390 px PWA)](docs/screenshots/inbox-mobile.png) · [Quarant
 ```bash
 python -m inbox serve --port 8090
 # open http://127.0.0.1:8090/
+# optional browser login: INBOX_CONSOLE_PASSWORD=change-me python -m inbox serve --port 8090
 ```
 
 No install step and no third-party packages: zero runtime dependencies on Python 3.11+.
 
-- `--db inbox.db` persists to SQLite (WAL).
+- `--db inbox.db` persists to SQLite (WAL), with a derived FTS5 search index beside the snapshot.
+- Optional console login: set `INBOX_CONSOLE_PASSWORD` (or `INBOX_CONSOLE_PASSWORD_FILE`) to require a session cookie; sessions last `INBOX_CONSOLE_TTL_HOURS` (default 12). Unset keeps the original no-login loopback behaviour.
+- `GET /metrics` returns Prometheus text counters/gauges (public like `/healthz`); `GET /api/search?q=&limit=` returns ranked `results` plus legacy `threads`.
+- Backup and restore: `python scripts/backup_restore.py backup --db inbox.db --out backup.tar.gz`, then `verify`, `restore` (stop the server before overwriting) or `inspect --json`.
 - The IMAP/SMTP gateway is disabled automatically when no TLS certificate is supplied (`--no-mailgw` disables it explicitly).
 - Docker: `docker compose up --build`. Compose files are provided; treat the first build as unverified until you run it.
 - Development install from a local checkout: `python -m pip install -e .`. Optional extras (lazily imported, never required): `crypto`, `pgp`, `iroh`, `serial` — see [docs/17-ADR-OPTIONAL-EXTRAS.md](docs/17-ADR-OPTIONAL-EXTRAS.md) and [docs/18-PACKAGING-AND-CI.md](docs/18-PACKAGING-AND-CI.md).
@@ -60,12 +64,12 @@ Exact demo commands and a 4-minute walkthrough: [DEMO_RUNBOOK.md](DEMO_RUNBOOK.m
 - **Identity** — `did:key` (secp256k1 + P-256), NIP-44 v2, NIP-59-style sealed envelopes, Double Ratchet, UCAN capabilities and key transparency (Merkle inclusion, signed checkpoints, consistency proofs, witness cosignatures, split-view detection). NIP-44 v2, `did:key` and NIP-01 are verified against official vectors; RFC 9162 Merkle proofs are tested across tree sizes and tamper cases. Hardware enclaves: Windows CNG live; Linux TPM and macOS modelled.
 - **Relay transport** — local Nostr relay (NIP-01/09/11/40/42/45/65, optional NIP-86 admin; NIP-77 is a hook only), WebSocket client and live bridge (`inbox/nostr_sync.py`: pull/publish kind-1059 gift wraps, NIP-17 kind-14 DMs) with per-DID admission and spam policy. A live public-relay round trip was verified on 2026-12-20 (`wss://relay.primal.net`, imported as `VERIFIED_MACHINE`).
 - **Agent-safe gate** — nonce-fenced untrusted text is display-only; capability-gated typed intents run only for verified machines whose capability covers the command. Approving or rejecting refunds a locked postage bond; Slash forfeits it.
-- **Dirgha Inbox console** — monochrome, Gmail-style: folders, search operators, labels, stars, archive, trash, undo-send, reply threading, attachments, bulk actions, live SSE, light/dark themes and an installable PWA with DakYak icons.
+- **Dirgha Inbox console** — monochrome, Gmail-style: folders, SQLite FTS5 ranked full-text search (`GET /api/search?q=&limit=`), search operators, labels, stars, archive, trash, undo-send, reply threading, attachments, bulk actions, live SSE, light/dark themes and an installable PWA with DakYak icons. Optional browser login (`INBOX_CONSOLE_PASSWORD` or `INBOX_CONSOLE_PASSWORD_FILE`; session TTL `INBOX_CONSOLE_TTL_HOURS`, default 12 h) adds a signed HttpOnly session cookie, CSRF tokens on cookie-authenticated mutations and security headers; off by default.
 - **Swarm triage** — deterministic classification, four Avatar teammates (Triage, Sentinel, Ledger, Ops), bounded swarm triage (legs propose, host evaluates, best promoted) and Avatar budgets.
 - **Paid Inbox** — price policy, fixed price and a ranked priority-slot auction (highest bids win, winners pay their own bid), escrow states `ESCROWED → PRIORITY / REFUNDED / SLASHED`, earnings and withdrawals. Rails: local ledger, Cashu NUT-10 bonds, Abundance tUSD8 escrow (optional LND HODL path), Stripe/Razorpay/Lemon Squeezy/Paddle signed webhooks and an x402 challenge, with replay-safe settlement. See [docs/26-PAID-INBOX.md](docs/26-PAID-INBOX.md).
 - **MCP & agents** — a **24-tool MCP** server (stdio and `POST /mcp`), A2A agent card, ACP bridge, scoped tool tokens, signed receipts and an untrusted-text injection guard.
-- **Mail clients & mobile** — a TLS-required IMAP4rev1 + SMTP gateway with scoped app passwords; `inbox k9-setup` prints the setup card, generates a self-signed P-256 certificate and probes free ports. Verified on K-9 Mail on Android (2026-12-21: INBOX synced, Sent available, replies arrive as new UIDs); Thunderbird desktop has not been run. The console is also an installable PWA. See [docs/29-ANDROID-AND-EXTERNAL-MAIL.md](docs/29-ANDROID-AND-EXTERNAL-MAIL.md) and [docs/37-HTTPS-AND-PHONE-DEMO.md](docs/37-HTTPS-AND-PHONE-DEMO.md).
-- **Deploy & storage** — Dockerfile and docker-compose, a zero-cost runbook ([docs/30-FREE-DEPLOYMENT.md](docs/30-FREE-DEPLOYMENT.md)), SQLite WAL persistence (`--db`), SHA-256 content-addressed attachments with an 8 MiB cap, and optional signed-request auth via `INBOX_AUTH_KEYS` (roles viewer/approver/admin). Measured footprint on 2026-12-21: ~27 MB working set, ~1.3 s to first healthy response, demo DB ~96 KB — it runs on any free 512 MB VM.
+- **Mail clients & mobile** — a TLS-required IMAP4rev1 + SMTP gateway with scoped app passwords and seven mailboxes (INBOX, Sent `\Sent`, Drafts `\Drafts`, Trash `\Trash`, Archive `\Archive`, Priority, Quarantine); durable per-message UIDs (`UIDVALIDITY=3`, monotonic `UIDNEXT`, never reused), per-message flags (`\Seen`, `\Answered`, `\Flagged`, `\Deleted`; new mail arrives UNSEEN), `STORE`/`EXPUNGE`, `SEARCH`/`UID SEARCH` criteria, `APPEND` per mailbox and real `IDLE` push. Verified on K-9 Mail on Android (2026-12-21: INBOX synced, Sent available, unread state shown, replies arrive as new UIDs); Thunderbird desktop has not been run. The console is also an installable PWA. See [docs/29-ANDROID-AND-EXTERNAL-MAIL.md](docs/29-ANDROID-AND-EXTERNAL-MAIL.md) and [docs/37-HTTPS-AND-PHONE-DEMO.md](docs/37-HTTPS-AND-PHONE-DEMO.md).
+- **Deploy & storage** — Dockerfile and docker-compose, a zero-cost runbook ([docs/30-FREE-DEPLOYMENT.md](docs/30-FREE-DEPLOYMENT.md)), SQLite WAL persistence (`--db`) with a derived FTS5 index, SHA-256 content-addressed attachments with an 8 MiB cap, Prometheus text `GET /metrics` (public like `/healthz`), deterministic tar.gz backup/restore (`scripts/backup_restore.py`: `backup`, `verify`, `restore`, `inspect`; manifest + SHA-256, restore requires the server stopped before overwriting) and optional signed-request auth via `INBOX_AUTH_KEYS` (roles viewer/approver/admin). Measured footprint on 2026-12-21: ~27 MB working set, ~1.3 s to first healthy response, demo DB ~96 KB — it runs on any free 512 MB VM.
 
 **Honest caveats**
 
@@ -73,7 +77,7 @@ Exact demo commands and a 4-minute walkthrough: [DEMO_RUNBOOK.md](DEMO_RUNBOOK.m
 - The built-in factory CA is a demo (`FACTORY_CA_IS_DEMO`); pure-Python curve arithmetic is not constant-time.
 - BLE/LoRa/Iroh are framing models or optional extras; MLS lives in an OpenMLS sidecar, and in-process group epochs are a ratchet, not RFC 9420. NIP-59 third-party wire interop has not been tested yet.
 - Legacy internet mail needs a domain + MX/DKIM gateway. There is no native Android APK yet — use the PWA or the K-9 gateway.
-- IMAP exposes only INBOX and Sent with positional UIDs and no per-user mailbox isolation yet (ROADMAP M1.1). `INBOX_AUTH_KEYS` protects API/MCP clients only, not the browser console.
+- IMAP exposes seven mailboxes with durable per-message UIDs, flags, SEARCH and IDLE, but there is no per-user mailbox isolation yet (ROADMAP M1.1). The browser console has no login unless `INBOX_CONSOLE_PASSWORD` is set (no per-route roles, OIDC or 2FA yet); `INBOX_AUTH_KEYS` protects signed API/MCP clients. There is no outbound SMTP relay or MIME multipart round-trip yet.
 
 ## How it works
 
@@ -131,7 +135,7 @@ No. It is a pre-audit research release (v0.1.1). The core works end to end, but 
 Not out of the box. Legacy internet mail to or from `@gmail.com` needs a domain plus an MX/DKIM gateway; that bridge is optional and not the core rail. In the demo, composing to a local `@dirgha.mail` recipient delivers to the Inbox, while external recipients are saved in the local Sent folder (no outbound SMTP).
 
 **Does it work with K-9 Mail or Thunderbird?**
-K-9 Mail on Android is verified (2026-12-21) through the TLS-required IMAP/SMTP gateway: INBOX synced, Sent available, replies arrive as new UIDs. Thunderbird desktop has not been run; the same gateway and `inbox k9-setup` card cover it, protocol-tested only. The gateway currently exposes only INBOX and Sent, with positional UIDs and no per-user mailbox isolation yet (ROADMAP M1.1).
+K-9 Mail on Android is verified (2026-12-21) through the TLS-required IMAP/SMTP gateway: INBOX synced, Sent available, unread state shown, replies arrive as new UIDs. Thunderbird desktop has not been run; the same gateway and `inbox k9-setup` card cover it, protocol-tested only. The gateway exposes seven mailboxes (INBOX, Sent, Drafts, Trash, Archive, Priority, Quarantine) with durable UIDs (`UIDVALIDITY=3`), per-message flags, `STORE`/`EXPUNGE`, `SEARCH` criteria and `IDLE` push; per-user mailbox isolation is not implemented yet (ROADMAP M1.1).
 
 **What does it cost?**
 The software is free under MIT OR Apache-2.0, has zero runtime dependencies and runs on a spare machine or a free 512 MB VM. Nostr-only operation uses free public relays. Optional costs are a domain for legacy email or live payment rails. No blockchain token is required or issued.
@@ -151,11 +155,11 @@ Run `python -m inbox mcp` for MCP over stdio, or `python -m inbox mcp --api http
 
 - **No independent security audit has been completed** — the scope and budget template is in [docs/32-AUDIT-RFP.md](docs/32-AUDIT-RFP.md).
 - **Crypto:** pure-Python curve arithmetic is not constant-time; the built-in factory CA is a demo (`FACTORY_CA_IS_DEMO`). Windows CNG is the only live hardware-enclave path.
-- **Auth:** `INBOX_AUTH_KEYS` signed requests protect API/MCP clients only; the browser console and SSE stream are not behind session auth yet. Do not expose the console to the public internet until [ROADMAP M0.2](ROADMAP.md) lands.
+- **Auth:** `INBOX_AUTH_KEYS` signed requests protect API/MCP clients. Browser console login is opt-in: set `INBOX_CONSOLE_PASSWORD` (or `INBOX_CONSOLE_PASSWORD_FILE`) to require a signed HttpOnly session cookie, CSRF tokens (`X-CSRF-Token`) and security headers; it is off by default and has no per-route roles, OIDC or 2FA yet. Set a password or use Tailscale/reverse-proxy auth before exposing the console beyond loopback.
 - **Payments:** rails are mock-tested with no live provider keys; refund-on-reply and slash are escrow-engine policy methods not yet called by the store/compose reply path.
-- **Mail gateway:** TLS-required with scoped app passwords, but only INBOX and Sent, positional UIDs, no per-user mailbox isolation yet ([ROADMAP M1.1](ROADMAP.md)). Legacy internet mail needs a domain + MX/DKIM gateway.
+- **Mail gateway:** TLS-required with scoped app passwords, seven mailboxes, durable per-message UIDs (`UIDVALIDITY=3`), per-message flags, `STORE`/`EXPUNGE`, `SEARCH` criteria and real `IDLE` push. Per-user mailbox isolation is not implemented yet ([ROADMAP M1.1](ROADMAP.md)). Legacy internet mail needs a domain + MX/DKIM gateway.
 - **Transports and groups:** NIP-77 is a hook only; BLE/LoRa/Iroh are framing models or optional extras; MLS is an OpenMLS sidecar (in-process epochs are a ratchet, not RFC 9420).
-- **Tests and CI:** 1,150 test functions across 88 test modules. CI matrix: Ubuntu 3.11 / 3.12 / 3.13 + Windows 3.12 + audit gates — last verified green on `main` at `dcef8eb`.
+- **Tests and CI:** 1,290 test functions across 95 test modules. CI matrix: Ubuntu 3.11 / 3.12 / 3.13 + Windows 3.12 + audit gates + public-doc neutrality and budget gates (`scripts/check_docs_neutral.py`, `scripts/check_budgets.py`).
 
 ## Repository map
 
@@ -163,13 +167,13 @@ Run `python -m inbox mcp` for MCP over stdio, or `python -m inbox mcp --api http
 |---|---|
 | `inbox/` | Dirgha Inbox console, store, triage, gate, Avatars/swarm, Paid Inbox, Nostr bridge, MCP server, auth, IMAP/SMTP gateway, PWA, `k9_setup.py` |
 | `postboxd/` | MIMP engine: crypto (secp256k1/P-256/NIP-44/NIP-59), Double Ratchet, Nostr relay, firewall/UCAN, postage, key transparency, email interop, OpenMLS sidecar client |
-| `tests/` | 88 test modules, 1,150 test functions |
+| `tests/` | 95 test modules, 1,290 test functions |
 | `docs/` | 34 design, audit, deployment and research documents, plus `claim-evidence-map.tsv` and `sbom.cdx.json` |
 | `docs/assets/`, `docs/screenshots/` | README banner and console screenshots |
 | `paper/` | v0.1.1 preprint: `paper.md`, `paper.pdf`, `paper.html`, `evidence/` |
 | `rust/mls-sidecar/` | OpenMLS sidecar (JSON-lines stdio) |
 | `Dockerfile`, `docker-compose.yml` | Container deployment |
-| `scripts/` | Release dry-run, SBOM, claim-map, metadata and licence gates, paper build |
+| `scripts/` | Release dry-run, SBOM, claim-map, metadata and licence gates, backup/restore, budget and doc-neutrality gates, mail trigger, paper build |
 | `skills/machine-mail/SKILL.md` | Agent skill for reading, triaging, replying and acting over MCP |
 | Root files | `README.md`, `AGENTS.md`, `llms.txt`, `CITATION.cff`, `SECURITY.md`, `CONTRIBUTING.md`, `DEMO_RUNBOOK.md`, `ROADMAP.md`, `CHANGELOG.md`, `RELEASE.md`, `NOTICE` |
 

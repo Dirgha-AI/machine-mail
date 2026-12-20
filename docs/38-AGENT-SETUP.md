@@ -51,6 +51,18 @@ python -m inbox serve --port 8090 --db inbox.db
   (1143, `0` disables), `--smtp-port` (1025, `0` disables), `--no-mailgw`,
   `--tls-cert`, `--tls-key`, `--implicit-tls`, `--allow-cleartext-mailgw`
   (dev only), `--mailgw-dev-login` (dev only).
+- Optional browser login: set `INBOX_CONSOLE_PASSWORD` (or
+  `INBOX_CONSOLE_PASSWORD_FILE=<path>`) before `serve` to require a session for
+  the console and `/api/events`; session lifetime is `INBOX_CONSOLE_TTL_HOURS`
+  (default 12 h). `GET /` without a session shows a 401 login page; `POST /login`
+  sets a signed HttpOnly SameSite=Strict cookie (Secure behind TLS or
+  `X-Forwarded-Proto`); cookie-authenticated mutations need `X-CSRF-Token`
+  (signed-request API/MCP clients and provider webhooks stay exempt); failed
+  logins are throttled (10 per 60 s); `POST /logout` clears the session;
+  security headers include CSP. Unset keeps the previous no-login behaviour.
+  `/healthz`, `/metrics`, the manifest, service worker and icons stay public.
+- Endpoints: `GET /metrics` returns Prometheus text counters/gauges;
+  `GET /api/search?q=&limit=` returns ranked FTS5 `results` plus legacy `threads`.
 
 ### Wire MCP to the live server
 
@@ -170,10 +182,11 @@ python -m inbox serve --host 0.0.0.0 --port 8090 --db inbox-k9-demo.db \
 ```
 
 Use the exact ports from the card if a fallback was chosen. `--host 0.0.0.0`
-exposes the console on all interfaces with no login; on the tailnet that is
-private to your devices, but do not use it on untrusted networks. If you only
-need the phone on the gateway, bind to the Tailscale IP or keep the firewall
-closed to everything except the tailnet.
+exposes the console on all interfaces: set `INBOX_CONSOLE_PASSWORD` (or
+`INBOX_CONSOLE_PASSWORD_FILE`) if you want the browser login, or rely on the
+tailnet being private to your devices. Do not use it on untrusted networks. If
+you only need the phone on the gateway, bind to the Tailscale IP or keep the
+firewall closed to everything except the tailnet.
 
 In K-9 Mail on Android: **Add account → Manual setup → IMAP** (do not use
 auto-detect), fill in the card's server, port, security (SSL/TLS), username and
@@ -245,14 +258,17 @@ builds `cf tunnels quick-start http://localhost:8090` is an alternative. These
 commands were not run on the validation machine (`cloudflared` was not
 installed on 2026-12-20); verify at setup time.
 
-> **SECURITY WARNING — the console is PUBLIC while the tunnel runs.** Anyone
-> with the `https://*.trycloudflare.com` URL can open the console and click
-> actions for as long as the tunnel process is alive. The tunnel adds no login.
-> `INBOX_AUTH_KEYS` signed-request auth protects API/MCP clients only, **not the
-> browser UI or SSE stream**: `/`, the PWA assets and `/api/events` stay open,
-> and a browser cannot sign requests. Treat the URL as a public door.
+> **SECURITY WARNING — the console is PUBLIC while the tunnel runs unless you
+> set a console password.** Anyone with the `https://*.trycloudflare.com` URL
+> can open the console and click actions for as long as the tunnel process is
+> alive. The tunnel adds no login. `INBOX_AUTH_KEYS` signed-request auth
+> protects API/MCP clients only, **not the browser UI or SSE stream**. Start
+> `serve` with `INBOX_CONSOLE_PASSWORD` (or `INBOX_CONSOLE_PASSWORD_FILE`) set
+> to require a console session for `/` and `/api/events` (CSRF tokens on browser
+> mutations, security headers, `INBOX_CONSOLE_TTL_HOURS` default 12); without it
+> the console is a public door. Treat the URL with care.
 >
-> - Keep the tunnel up only for the minutes needed.
+> - Keep the tunnel up only for the minutes needed; set the console password first.
 > - Never paste the URL into chat, screenshots or public posts.
 > - Stop it immediately with Ctrl+C and confirm the URL no longer responds.
 > - Use a throwaway DB, never real mail; back up SQLite before and after.
@@ -313,12 +329,17 @@ claim that the app is production-hardened.
 3. **Run the server** bound to loopback behind the proxy:
    `python -m inbox serve --host 127.0.0.1 --port 8090 --db /var/lib/machine-mail/inbox.db --tls-cert ... --tls-key ...`.
    For IMAP/SMTP, bind the gateway to the interface the proxy/clients reach (the
-   gateway shares `--host` with the console; the console has no built-in login).
-4. **Reverse proxy with auth:** the browser console and SSE stream are not
-   behind session auth yet ([ROADMAP M0.2](../ROADMAP.md) — "Browser console
-   auth"). Put the console behind Caddy `basic_auth` / nginx `auth_basic` or an
-   SSO proxy until M0.2 lands. `INBOX_AUTH_KEYS` protects `/api/*` and `/mcp`
-   only.
+   gateway shares `--host` with the console; set
+   `INBOX_CONSOLE_PASSWORD` / `INBOX_CONSOLE_PASSWORD_FILE` if you want the
+   built-in browser login).
+4. **Console auth:** set `INBOX_CONSOLE_PASSWORD` (or `INBOX_CONSOLE_PASSWORD_FILE`)
+   for the built-in password session (signed HttpOnly cookie, CSRF tokens on
+   browser mutations, security headers, 12 h default TTL), or put the console
+   behind Caddy `basic_auth` / nginx `auth_basic` / an SSO proxy. Per-route
+   roles, OIDC header mode and TOTP 2FA are still pending (ROADMAP E2).
+   `INBOX_AUTH_KEYS` protects signed `/api/*` and `/mcp` clients only.
+   `GET /metrics` stays public like `/healthz`; firewall it at the proxy if it
+   should not be public.
 5. **Firewall:** allow 80/443 for the proxy, 993/143/465/587 only if you expose
    the mail gateway to real clients (the gateway's default ports are 1143/1025;
    map them with the proxy or firewall), and keep 8090 closed externally.
@@ -418,15 +439,15 @@ validation machine — verify on yours).
 | Phone cannot connect to IMAP/SMTP | Host firewall or wrong network path | Allow inbound TCP on the chosen ports (Private profile on Windows); confirm the phone is on the same tailnet (Tailscale connected) or LAN, and that `--host 0.0.0.0` or the Tailscale IP was used. Test with `Test-NetConnection <host-ip> -Port <port>`. |
 | K-9 rejects the certificate | Self-signed cert not trusted | Accept the warning on first connect, or import `inbox-k9-cert.pem` as an Android user CA. `--self-check` proves the gateway and app password work independent of the phone. |
 | K-9 login fails with the right password | Wrong scope, expired TTL, or lockout | Re-run `k9-setup --rotate` (default TTL 7 days), or `python -m inbox app-password list --db <db>`. Five failed logins lock the account for five minutes. |
-| K-9 mailbox looks stale / wrong messages after a DB change | IMAP exposes INBOX and Sent with positional UIDs and a fixed UIDVALIDITY (`2`); there is no per-user mailbox isolation yet (ROADMAP M1.1) | Remove and re-add the account in K-9 (or clear its app data) to resync, and make sure the server and K-9 point at the same `--db`. Do not run two servers against the same DB expecting separate mailboxes. |
+| K-9 mailbox looks stale / wrong messages after a DB change | IMAP now has durable UIDs (`UIDVALIDITY=3`, monotonic `UIDNEXT`, never reused) and seven mailboxes, but there is still no per-user mailbox isolation (ROADMAP M1.1) | Confirm the server and K-9 point at the same `--db`. If a client cached an older UIDVALIDITY, remove and re-add the account (or clear its app data) to resync. Do not run two servers against the same DB expecting separate mailboxes. |
 | Console loads but PWA install is unavailable | Plain HTTP on a LAN IP is not a secure context | Use Tailscale Serve (`https://<machine>.<tailnet>.ts.net`) or a Cloudflare tunnel; `localhost` also works. |
 | Tunnel URL loads but the console never live-refreshes | Quick tunnels do not stream SSE | Open the URL with `?noevents=1`; actions still refresh after each click. Use Tailscale for live SSE. |
 | `tailscale serve` fails or shows no cert | MagicDNS / HTTPS certificates not enabled on the tailnet | Enable both in the Tailscale admin DNS page, then re-run `tailscale serve --bg 8090`. |
 | `tailscale serve` serves nothing | Tailscale version syntax differs | Run `tailscale serve --help`; use `tailscale serve --bg 8090` (target is a port, partial URL or full URL, backend must be `http://127.0.0.1`). |
 | Agent sees demo threads but not the live inbox | MCP started without `--api` (own in-memory store) | Use `python -m inbox mcp --api http://127.0.0.1:8090`, or set `INBOX_API_URL`. |
 | `inbox_act` approve returns 403 | Gate refuses: unverified sender, quarantined thread, or capability mismatch | Expected. Report the reason; never try to bypass the gate. Only `VERIFIED_MACHINE`, non-quarantined threads with a matching capability can be approved. |
-| API returns 401 after setting `INBOX_AUTH_KEYS` | Signed requests now required for `/api/*` and `/mcp` | Sign requests (NIP-98-style `Authorization: Nostr <base64 event>`) or unset the env var for local demo use. The browser console is still open by design until ROADMAP M0.2. |
-| Domain/HTTPS setup | Reverse proxy or DNS not pointed at the host | Point the `A`/`AAAA` record first, wait for propagation, then obtain the cert (Caddy does both automatically). Put console auth in the proxy until M0.2 lands. |
+| API returns 401 after setting `INBOX_AUTH_KEYS` | Signed requests now required for `/api/*` and `/mcp` | Sign requests (NIP-98-style `Authorization: Nostr <base64 event>`) or unset the env var for local demo use. Browser console login is separate and opt-in via `INBOX_CONSOLE_PASSWORD`. |
+| Domain/HTTPS setup | Reverse proxy or DNS not pointed at the host | Point the `A`/`AAAA` record first, wait for propagation, then obtain the cert (Caddy does both automatically). Set `INBOX_CONSOLE_PASSWORD` or put console auth in the proxy; roles/OIDC/2FA remain roadmap work. |
 | `python -m inbox` says module not found | Not in the repo root and `PYTHONPATH` unset | `cd` to the repo root or set `PYTHONPATH=<path-to-machine-mail>`. |
 
 ---
@@ -449,6 +470,13 @@ server (SSE or polling) and resumes a dedicated persistent session (for example
   --smtp-port --no-mailgw --tls-cert --tls-key --implicit-tls
   --allow-cleartext-mailgw --mailgw-dev-login`), `k9-setup` (all flags above),
   `mcp` (`--api --db`), `nostr-sync`, `app-password create|list|revoke`.
+- Console auth env vars (`INBOX_CONSOLE_PASSWORD`, `INBOX_CONSOLE_PASSWORD_FILE`,
+  `INBOX_CONSOLE_TTL_HOURS`), `/login`, `/logout`, `/metrics` and
+  `/api/search?q=` were checked against `inbox/auth.py` and `inbox/server.py`
+  (covered by `tests/test_console_auth.py`, `tests/test_fts_metrics.py`). The
+  gateway's seven mailboxes, durable UIDs, flags, SEARCH and IDLE were checked
+  against `inbox/mailgw.py` and covered by `tests/test_mailgw_folders_uids.py`
+  and `tests/test_mailgw_search_idle.py`.
 - Tailscale Serve syntax follows `docs/37` (validated against Tailscale docs and
   client 1.104.7 `--help`); K-9 Mail on Android was verified on 2026-12-21.
 - Cloudflare quick-tunnel commands and flags come from Cloudflare docs and were

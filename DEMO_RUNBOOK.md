@@ -24,10 +24,14 @@ empty.
 py -m inbox serve --port 8090 --db inbox.db --no-mailgw
 # console: http://127.0.0.1:8090/
 # health:  http://127.0.0.1:8090/healthz
+# optional login: set INBOX_CONSOLE_PASSWORD=change-me before `serve`
+#   (or INBOX_CONSOLE_PASSWORD_FILE=<path>); INBOX_CONSOLE_TTL_HOURS defaults to 12
 ```
 
 Demo URLs: `?thread=th-002` (CNC approve), `?thread=th-003` (blocked legacy invoice),
 `?thread=th-004` (prompt injection + Slash bond), `?folder=quarantined`.
+`GET /metrics` exposes Prometheus text (public like `/healthz`);
+`GET /api/search?q=spindle&limit=20` returns ranked `results` plus legacy `threads`.
 
 ---
 
@@ -62,10 +66,16 @@ includes `--implicit-tls` and the probed ports (on Windows, SMTP 1025 can be
 blocked and falls back to 14670). Note the printed line starts with `python`;
 replace that with `py` on Windows.
 
-The gateway exposes **INBOX** (every message as its own UID in chronological
-order) and a **Sent** mailbox advertised with the `\Sent` special-use flag;
-replies submitted over SMTP to the local mailbox appear in INBOX as new UIDs.
-Bind `--host 0.0.0.0` only on a trusted home LAN or tailnet.
+The gateway exposes **seven mailboxes** in `LIST`: `INBOX`, `Sent` (`\Sent`),
+`Drafts` (`\Drafts`), `Trash` (`\Trash`), `Archive` (`\Archive`), `Priority` and
+`Quarantine`. Every message is its own durable UID (`UIDVALIDITY=3`, monotonic
+`UIDNEXT`, UIDs never reused); new mail arrives UNSEEN and non-PEEK reads set
+`\Seen`. `STORE` persists `\Seen`/`\Answered`/`\Flagged`/`\Deleted`, `EXPUNGE`
+removes `\Deleted`, `SEARCH`/`UID SEARCH` evaluate criteria, and `IDLE` pushes
+`* n EXISTS` when mail arrives. Replies submitted over SMTP to the local
+mailbox appear in INBOX as new UIDs; K-9 shows the Sent folder and unread
+state. Bind `--host 0.0.0.0` only on a trusted home LAN or tailnet, and set
+`INBOX_CONSOLE_PASSWORD` if the console on that interface should require login.
 
 ---
 
@@ -148,10 +158,12 @@ Open `https://<machine-name>.<tailnet-name>.ts.net` on the phone → Chrome menu
 
 `cloudflared` is not installed by default. If you install it,
 `cloudflared tunnel --url http://localhost:8090` gives a public HTTPS URL with no
-account, but while it runs **anyone with the URL can open the console**:
-`INBOX_AUTH_KEYS` protects API/MCP clients only, not the browser UI. SSE live
-updates do not stream over quick tunnels (use `?noevents=1`). Stop the tunnel
-immediately after the phone check.
+account, but while it runs anyone with the URL can open the console unless you
+started `serve` with `INBOX_CONSOLE_PASSWORD` (or `INBOX_CONSOLE_PASSWORD_FILE`)
+set. `INBOX_AUTH_KEYS` protects signed API/MCP clients, not the browser UI
+unless console login is enabled. SSE live updates do not stream over quick
+tunnels (use `?noevents=1`). Use a throwaway DB and stop the tunnel immediately
+after the phone check.
 
 ---
 

@@ -20,9 +20,13 @@ Related: `docs/29-ANDROID-AND-EXTERNAL-MAIL.md`
   (`--tls-cert` / `--tls-key`, STARTTLS by default) plus a per-device app password,
   and the phone must be able to reach the host machine on the IMAP/SMTP ports (LAN or
   tailnet, not the HTTP tunnel).
-- **The HTTP console has no TLS and no browser login.** Keep it on loopback
-  (`--host 127.0.0.1`) and put Tailscale Serve (private) or a quick tunnel (public
-  while running) in front. Never port-forward 8090.
+- **The HTTP console has no TLS; browser login is off by default.** Set
+  `INBOX_CONSOLE_PASSWORD` (or `INBOX_CONSOLE_PASSWORD_FILE`) before starting
+  `serve` to require login for the browser console (`/` and `/api/events`),
+  with CSRF tokens and security headers; session lifetime is
+  `INBOX_CONSOLE_TTL_HOURS` (default 12). Keep the server on loopback
+  (`--host 127.0.0.1`) and put Tailscale Serve (private) or a quick tunnel
+  (public while running) in front. Never port-forward 8090.
 
 ---
 
@@ -45,8 +49,9 @@ py -m inbox serve --port 8090 --db demo.db --no-mailgw
   ```
 
   The gateway binds the same `--host` as the console. To let the phone reach it,
-  pass `--host 0.0.0.0` (trusted home LAN / tailnet only: the HTTP console has no
-  login on that interface) and open port 1143 / 1025 to the phone's network only.
+  pass `--host 0.0.0.0` (trusted home LAN / tailnet only: set
+  `INBOX_CONSOLE_PASSWORD` if you want the browser console protected on that
+  interface) and open port 1143 / 1025 to the phone's network only.
   On some Windows machines port 1025 can fall inside the Hyper-V excluded range
   (`docs/30` §1); if the startup log says `SMTP gateway : disabled (...)`, pass
   `--smtp-port 2525` (or any free port) and use that port in K-9.
@@ -132,15 +137,19 @@ cloudflared tunnel --url http://localhost:8090
 cf tunnels quick-start http://localhost:8090
 ```
 
-> **SECURITY WARNING — the console is PUBLIC while the tunnel runs.**
-> Anyone who has the `https://*.trycloudflare.com` URL can open the Dirgha Inbox
-> console and click actions for as long as the tunnel process is running. The
-> tunnel adds no login of its own. `INBOX_AUTH_KEYS` signed-request auth protects
-> API/MCP clients only, **NOT the browser UI or the web console**: the console
-> shell (`/`), the PWA assets and `/api/events` (SSE) stay open, and a browser
-> cannot sign requests. Treat the URL as a public door.
+> **SECURITY WARNING — the console is PUBLIC while the tunnel runs unless you
+> set a console password.** Anyone who has the `https://*.trycloudflare.com`
+> URL can open the Dirgha Inbox console and click actions for as long as the
+> tunnel process is running. The tunnel adds no login of its own.
+> `INBOX_AUTH_KEYS` signed-request auth protects API/MCP clients only, **not
+> the browser UI**. The app has an optional browser login: start `serve` with
+> `INBOX_CONSOLE_PASSWORD` (or `INBOX_CONSOLE_PASSWORD_FILE`) set and the
+> console shell (`/`) and `/api/events` (SSE) require a login session, browser
+> mutations carry a CSRF token, and security headers are sent; `INBOX_CONSOLE_TTL_HOURS`
+> defaults to 12. Without it the console is a public door.
 >
-> - Start the tunnel only for the minutes needed to test the phone.
+> - Start the tunnel only for the minutes needed to test the phone, and set
+>   `INBOX_CONSOLE_PASSWORD` first.
 > - Never paste the URL into chat, screenshots or public posts.
 > - **Stop the tunnel immediately after testing:** press Ctrl+C in the
 >   `cloudflared` terminal. The URL stops working when the process exits. Confirm
@@ -172,10 +181,10 @@ Notes:
 | What it is | The Dirgha Inbox console installed as an app; same UI as the desktop console | A stock Android mail client reading the machine inbox over IMAP/SMTP |
 | Network path | HTTPS URL from Tailscale Serve (private) or a quick tunnel (public while running) | Direct to the host's TLS gateway on the LAN or tailnet IP; the HTTP tunnel does not carry IMAP/SMTP |
 | Server flags | `--host 127.0.0.1` + `tailscale serve --bg 8090` (or loopback + quick tunnel) | `--host 0.0.0.0` on a trusted network, `--db`, `--tls-cert`, `--tls-key`; `--smtp-port 2525` if 1025 is excluded |
-| Auth | None in the console UI (private tailnet, or public while the tunnel runs) | Per-device app password: `py -m inbox app-password create --db inbox.db --user laptop@dirgha.mail --label "K-9 on Pixel" --scope imap,smtp --ttl-days 90` |
+| Auth | Optional browser login: set `INBOX_CONSOLE_PASSWORD` (or `INBOX_CONSOLE_PASSWORD_FILE`) on `serve`, or rely on the private tailnet; off by default | Per-device app password: `py -m inbox app-password create --db inbox.db --user laptop@dirgha.mail --label "K-9 on Pixel" --scope imap,smtp --ttl-days 90` |
 | Client setup | Open the `https://` URL in Chrome -> menu -> Add to Home Screen / Install app | Add account -> Manual setup: IMAP 1143 STARTTLS, SMTP 1025 (or your `--smtp-port`) STARTTLS, username `laptop@dirgha.mail`, normal password = app password, accept the self-signed certificate warning |
 | Full steps | This document, section 3 or 4 | **see docs/29-ANDROID-AND-EXTERNAL-MAIL.md** for the K-9 setup steps and the `k9-setup` command |
-| Live updates | SSE over Tailscale Serve; no SSE over a quick tunnel (`?noevents=1`) | IMAP IDLE-ish per `docs/29`; the client polls |
+| Live updates | SSE over Tailscale Serve; no SSE over a quick tunnel (`?noevents=1`) | Real IMAP `IDLE` push per `docs/29` (seven mailboxes, durable UIDs, flags) |
 | Offline | App shell only; mail content is never cached (`inbox/pwa.py` service worker) | Standard mail-client behaviour; treat the phone as holding a local copy of demo mail |
 
 Honest limits: there is no native Android APK and no background push
@@ -231,6 +240,10 @@ Desktop:
   `serve --host --port --db --no-mailgw --imap-port --smtp-port --tls-cert
   --tls-key`, `app-password create --db --user --label --scope --ttl-days`;
   `/healthz` exists in `inbox/server.py`.
+- **Optional console login:** `INBOX_CONSOLE_PASSWORD` / `INBOX_CONSOLE_PASSWORD_FILE`
+  and `INBOX_CONSOLE_TTL_HOURS` are read by `inbox/auth.py` (`ConsoleAuth.from_env`)
+  and enforced in `inbox/server.py` (login/logout, session cookie, CSRF, security
+  headers). Covered by `tests/test_console_auth.py`.
 - **Phone run:** K-9 Mail on Android was verified on 2026-12-21 over Tailscale
-  (INBOX synced after trusting the self-signed cert). The PWA phone install
-  steps remain manual.
+  (INBOX synced after trusting the self-signed cert, Sent listed, unread state
+  shown, replies arrive as new UIDs). The PWA phone install steps remain manual.

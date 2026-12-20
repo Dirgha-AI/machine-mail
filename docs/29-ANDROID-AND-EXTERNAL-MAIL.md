@@ -1,12 +1,12 @@
 # Android, desktop and external mail clients (IMAP/SMTP gateway)
 
-**Date:** 2026-12-19
+**Date:** 2026-12-19 (updated 2026-12-21 for durable UIDs, seven mailboxes, flags, SEARCH and IDLE)
 
 The gateway is a protocol-level surface: it speaks standard IMAP4rev1 and SMTP so
 existing mail clients work. Tests use real stdlib clients and scripted protocol
 sessions; **a physical K-9 Mail on Android device was verified on 2026-12-21**
-(INBOX synced over Tailscale with the self-signed cert trusted, after the K-9
-compatibility patch in `inbox/mailgw.py`). Thunderbird desktop has not been run.
+(INBOX synced over Tailscale with the self-signed cert trusted, Sent listed,
+unread state shown). Thunderbird desktop has not been run.
 That distinction is kept everywhere below.
 
 ## 1. Surfaces
@@ -16,7 +16,7 @@ That distinction is kept everywhere below.
 | Surface | Default | Notes |
 |---|---|---|
 | Web console + JSON API + SSE | `http://127.0.0.1:8090/` | browser / agents / installable PWA |
-| **IMAP4rev1** | `127.0.0.1:1143` | clients read `INBOX` and `Sent` (`\Sent`); every message is its own UID in chronological order; APPEND, IDLE-ish |
+| **IMAP4rev1** | `127.0.0.1:1143` | seven mailboxes: `INBOX`, `Sent` (`\Sent`), `Drafts` (`\Drafts`), `Trash` (`\Trash`), `Archive` (`\Archive`), `Priority`, `Quarantine`; durable per-message UIDs (`UIDVALIDITY=3`, monotonic `UIDNEXT`, never reused); per-message flags, `STORE`/`EXPUNGE`/`CLOSE`, `SEARCH`/`UID SEARCH`, `APPEND` per mailbox, real `IDLE` push |
 | **SMTP submission** | `127.0.0.1:1025` | clients send into the compose path |
 
 Flags: `--host 0.0.0.0` to expose on the LAN, `--imap-port 0` / `--smtp-port 0`
@@ -123,25 +123,37 @@ through the host firewall when prompted.
 
 Account settings → **Server Settings** and **Outgoing Server (SMTP)** use the
 same values as the table above (server, port `1143`/`1025`, STARTTLS, normal
-password, app password). `Inbox` advertises two mailboxes via `LIST`: `INBOX`,
-with every message of non-deleted threads as its own UID in chronological
-order, and `Sent`, marked with the RFC 6154 `\Sent` special-use flag, with the
-messages of threads in the sent folder. `SELECT`/`STATUS`/`FETCH`/`SEARCH`/
-`STORE` are mailbox-scoped, and `APPEND` honours the target mailbox (`Sent`
-files into the sent folder without an `INBOX` duplicate). SMTP `DATA` is parsed
-as real RFC 5322 (decoded `From`/`To` addr-spec, RFC 2047 subject,
-quoted-printable/base64 UTF-8 body, HTML stripped) and submitted through the
-same compose path: a local `@dirgha.mail` recipient lands in `INBOX`, an
-external recipient in `Sent`, and an identical resubmit within 10 s is
-deduplicated. Durable UIDs, full folders/flags/IDLE and per-user mailbox
-isolation remain future work (ROADMAP M1.1).
+password, app password). `LIST` advertises seven mailboxes with RFC 6154
+special-use attributes: `INBOX`, `Sent` (`\Sent`), `Drafts` (`\Drafts`),
+`Trash` (`\Trash`), `Archive` (`\Archive`), `Priority` and `Quarantine`
+(Queue views derive from thread fields; a thread can appear in INBOX and a
+cross-cutting view). Every message has its own durable UID: UIDs are persisted,
+`UIDVALIDITY` is 3, `UIDNEXT` is monotonic and UIDs are never reused after
+expunge or trash. Per-message flags `\Seen`, `\Answered`, `\Flagged` and
+`\Deleted` persist (new mail arrives UNSEEN; a non-PEEK read sets `\Seen`);
+`STORE` supports `FLAGS`, `+FLAGS`, `-FLAGS` with `.SILENT`, `EXPUNGE` removes
+`\Deleted` messages and `CLOSE` selects no mailbox without expunging. `SEARCH`
+and `UID SEARCH` evaluate RFC 3501 criteria (`ALL`, `SEEN`/`UNSEEN`,
+`ANSWERED`/`UNANSWERED`, `FLAGGED`/`UNFLAGGED`, `DELETED`/`UNDELETED`,
+`DRAFT`/`UNDRAFT`, `FROM`/`TO`/`SUBJECT`/`BODY`/`TEXT`/`HEADER`,
+`SINCE`/`BEFORE`/`ON`, `LARGER`/`SMALLER`, `UID`, `KEYWORD`/`UNKEYWORD`,
+`NOT`, `OR`, groups and literals). `IDLE` is a real push: a client gets
+`* n EXISTS` when new mail arrives in the selected mailbox (30-minute cap).
+`APPEND` honours the target mailbox (Sent, Drafts, Trash, Archive, Priority,
+Quarantine or INBOX). SMTP `DATA` is parsed as real RFC 5322 (decoded
+`From`/`To` addr-spec, RFC 2047 subject, quoted-printable/base64 UTF-8 body,
+HTML stripped) and submitted through the same compose path: a local
+`@dirgha.mail` recipient lands in `INBOX`, an external recipient in `Sent`,
+and an identical resubmit within 10 s is deduplicated. Per-user mailbox
+isolation remains future work (ROADMAP M1.1).
 
 ## 5. What has actually been tested
 
 Covered by `tests/test_mailgw_tls_auth.py`, `tests/test_inbox_mailgw.py`,
 `tests/test_mailauth.py`, `tests/test_mailgw_k9_compat.py`,
-`tests/test_mailgw_k9_reply.py` and `tests/test_mailgw_k9_sent.py` (protocol
-level, real stdlib clients):
+`tests/test_mailgw_k9_reply.py`, `tests/test_mailgw_k9_sent.py`,
+`tests/test_mailgw_folders_uids.py` and `tests/test_mailgw_search_idle.py`
+(protocol level, real stdlib clients):
 
 - cleartext login refused before STARTTLS on IMAP and SMTP; capability hides
   `AUTH=PLAIN` and shows `LOGINDISABLED`;
@@ -160,6 +172,15 @@ level, real stdlib clients):
 - SMTP `DATA` parsed as RFC 5322 (`tests/test_mailgw_k9_reply.py`): RFC 2047
   subject, quoted-printable/base64 UTF-8 bodies, decoded `From`/`To` addr-spec,
   `RCPT TO` fallback when `To` is missing, and HTML-only bodies stripped;
+- durable UIDs, folders, flags, SEARCH and IDLE
+  (`tests/test_mailgw_folders_uids.py`, `tests/test_mailgw_search_idle.py`):
+  seven mailboxes in `LIST` with special-use attributes; `UIDVALIDITY=3`,
+  monotonic `UIDNEXT` and no UID reuse after expunge/trash; per-message
+  `\Seen`/`\Answered`/`\Flagged`/`\Deleted` with `STORE` +/- and `.SILENT`;
+  `EXPUNGE`/`CLOSE`; non-PEEK read sets `\Seen`; `SEARCH`/`UID SEARCH`
+  criteria, `NOT`/`OR`/groups/literals and unknown criteria rejected;
+  `APPEND` to each mailbox; real `IDLE` delivering `* n EXISTS` on new mail
+  in the selected mailbox;
 - K-9 wire compatibility (`tests/test_mailgw_k9_compat.py`): `STATUS`, `ID`,
   `NAMESPACE`, `CAPABILITY` special-use, `SELECT` flags, `ENVELOPE`,
   `BODYSTRUCTURE` and header-field fetches;
@@ -173,20 +194,20 @@ level, real stdlib clients):
 
 **Device-verified (2026-12-21):** K-9 Mail on Android (Samsung) connected over
 Tailscale, trusted the self-signed certificate (installed as a user CA), synced
-the INBOX, saw the Sent folder advertised via `\Sent`, and replies sent from
-K-9 appeared as new UIDs. The K-9 compatibility patch in `inbox/mailgw.py` adds
-`STATUS`, `ID`, `NAMESPACE`, `ENVELOPE`, `BODYSTRUCTURE` and header-field
-fetches; the follow-up fixes expose every message as its own UID in
-chronological order, parse SMTP `DATA` as RFC 5322 so decoded headers and
-bodies reach the store, and let `APPEND` target `Sent` without an INBOX
-duplicate. **Not tested:** Thunderbird desktop. The deterministic settings card is
+the INBOX, saw the Sent folder advertised via `\Sent`, showed unread state
+from the per-message flags, and replies sent from K-9 appeared as new UIDs. The
+K-9 compatibility patch in `inbox/mailgw.py` adds `STATUS`, `ID`, `NAMESPACE`,
+`ENVELOPE`, `BODYSTRUCTURE` and header-field fetches; the follow-up fixes
+expose every message as its own durable UID, parse SMTP `DATA` as RFC 5322 so
+decoded headers and bodies reach the store, and let `APPEND` target each
+mailbox (including `Sent`) without an INBOX duplicate. **Not tested:** Thunderbird desktop. The deterministic settings card is
 `docs/screenshots/mailgw-settings-card.html`; rendering it to a PNG is an open
 manual step.
 
 ## 6. Android PWA / wrapper
 
 The web console is installable: `/manifest.webmanifest`, `/sw.js` (cache
-`inbox-shell-v2`), and the DakYak mascot PNG icons `/icon-192.png`,
+`inbox-shell-v3`), and the DakYak mascot PNG icons `/icon-192.png`,
 `/icon-512.png` and `/icon-512-maskable.png` are served by `inbox/server.py`
 (`inbox/pwa.py`). Console UI icons are Phosphor (MIT), vendored inline in
 `inbox/ui.py`.

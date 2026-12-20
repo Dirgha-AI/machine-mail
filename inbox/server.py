@@ -31,6 +31,7 @@ from .ui import LOGIN_PAGE, WEB_UI
 
 MAX_BODY = 64 * 1024
 MAX_ATTACH_BODY = 12 * 1024 * 1024  # base64 of an 8 MiB attachment plus JSON overhead
+MAX_JMAP_BODY = 1000000  # matches "maxSizeRequest" in the JMAP session resource
 _START = time.time()
 
 # GET paths served without signed-request auth: the console shell, health,
@@ -46,6 +47,18 @@ CONSOLE_PUBLIC_GET_PATHS = frozenset(
     {"/healthz", "/metrics", "/manifest.webmanifest", "/sw.js",
      "/icon-192.png", "/icon-512.png", "/icon-512-maskable.png"}
 )
+
+# Machine-readable protocol paths: unauthenticated requests get a JSON 401
+# instead of the HTML sign-in page.
+JMAP_GET_PATHS = frozenset({"/.well-known/jmap"})
+
+# POST paths that are read-only: a valid console session is enough, because a
+# cross-site form cannot send application/json and the handler mutates nothing.
+CSRF_EXEMPT_POST_PATHS = frozenset({"/jmap"})
+
+# POST paths that read only: any authenticated signed key may call them, so a
+# "viewer" role can run JMAP queries (which travel over POST by design).
+READ_ONLY_POST_PATHS = frozenset({"/jmap"})
 
 CSRF_META_PLACEHOLDER = '<meta name="csrf-token" content=""/>'
 
@@ -216,7 +229,10 @@ class _Handler(BaseHTTPRequestHandler):
         if role is None:
             return 401, None
         if not policy.can(role, method, path):
-            return 403, None
+            # JMAP queries travel over POST but are read-only, so any
+            # authenticated role (viewer included) may call them.
+            if not (method == "POST" and path in READ_ONLY_POST_PATHS):
+                return 403, None
         return 200, pubkey
 
     def _authorize(self, method: str, body: bytes) -> bool:
@@ -388,7 +404,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if self._session() is None:
                     code, _ = self._signed_auth("GET", b"")
                     if code != 200:
-                        if path.startswith("/api/"):
+                        if path.startswith("/api/") or path in JMAP_GET_PATHS:
                             if code == 403:
                                 self._json(403, {"error": "forbidden"})
                             else:
@@ -401,6 +417,20 @@ class _Handler(BaseHTTPRequestHandler):
             if auth is not None and auth.enabled and path not in PUBLIC_GET_PATHS:
                 if not self._authorize("GET", b""):
                     return
+        if path == "/.well-known/jmap":
+            # Read-only JMAP session resource (RFC 8620 section 2).
+            from .jmap import session_resource
+
+            self._json(200, session_resource(store))
+            return
+        if path == "/jmap":
+            self._bytes(
+                405,
+                json.dumps({"error": "use POST for JMAP method calls", "apiUrl": "/jmap"}).encode("utf-8"),
+                "application/json; charset=utf-8",
+                {"Allow": "POST"},
+            )
+            return
         if path == "/":
             self._html(200, WEB_UI)
             return
@@ -538,7 +568,12 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(429, {"error": "rate limited"})
             return
         path = urlparse(self.path).path
-        limit = MAX_ATTACH_BODY if path == "/api/attach" else MAX_BODY
+        if path == "/api/attach":
+            limit = MAX_ATTACH_BODY
+        elif path == "/jmap":
+            limit = MAX_JMAP_BODY
+        else:
+            limit = MAX_BODY
         length = int(self.headers.get("Content-Length", "0") or 0)
         if length > limit:
             self._json(413, {"error": "body too large"})
@@ -558,7 +593,9 @@ class _Handler(BaseHTTPRequestHandler):
             if not path.startswith("/api/webhooks/"):
                 session = self._session()
                 if session is not None:
-                    if not console.verify_csrf(session, self.headers.get("X-CSRF-Token", "")):
+                    if path not in CSRF_EXEMPT_POST_PATHS and not console.verify_csrf(
+                        session, self.headers.get("X-CSRF-Token", "")
+                    ):
                         self._json(403, {"error": "csrf required"})
                         return
                 else:
@@ -601,6 +638,13 @@ class _Handler(BaseHTTPRequestHandler):
                 rumor, trust=str(body.get("trust", "UNVERIFIED_LEGACY")), trust_score=int(body.get("trust_score", 350))
             )
             self._json(code, res)
+            return
+        if path == "/jmap":
+            # Read-only JMAP subset: one POST carries every method call.
+            from .jmap import handle_jmap_request
+
+            code, payload = handle_jmap_request(store, body)
+            self._json(code, payload)
             return
         if path == "/mcp":
             # MCP JSON-RPC over HTTP (streamable-HTTP style request/response).

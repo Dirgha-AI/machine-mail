@@ -35,10 +35,12 @@ import ssl
 import threading
 import time
 from dataclasses import dataclass
-from email.utils import formatdate, getaddresses, parseaddr
+from email.utils import getaddresses, parseaddr
 from typing import Any, Callable, Protocol
 
+from .attachments import MAX_ATTACHMENT_BYTES
 from .demo import QUARANTINED
+from .outbound import OutboundRelay, deliver_outbound, render_message
 from .store import InboxStore
 from .triage import triage_message
 
@@ -267,11 +269,15 @@ def _extract_body(parsed: email.message.Message) -> str:
     return raw if isinstance(raw, str) else ""
 
 
-def _message_parts(raw: bytes) -> tuple[str, str, str, str]:
-    """Parse an RFC 5322 message into (from addr-spec, to addr-spec, subject, text).
+def _message_payload(raw: bytes) -> tuple[str, str, str, str, list[dict[str, Any]]]:
+    """Parse an RFC 5322 message into (from, to, subject, text, attachment specs).
 
     Only the message itself is parsed here (never SMTP envelope lines). Missing
     From/To headers yield empty strings; callers apply their own fallbacks.
+    Every non-multipart part that declares ``Content-Disposition: attachment``
+    or carries a filename becomes an attachment spec ``{filename, mime, data}``
+    with the transfer encoding already decoded; parts above the attachment size
+    cap are skipped rather than failing the whole message.
     """
     parsed = email.parser.BytesParser(policy=email.policy.default).parsebytes(raw)
     sender = _addr_spec(parsed, "From")
@@ -280,7 +286,64 @@ def _message_parts(raw: bytes) -> tuple[str, str, str, str]:
     subject = _unfold(str(subject_header)) if subject_header is not None else ""
     if not subject:
         subject = "(no subject)"
-    return sender, to_addr, subject, _extract_body(parsed)
+    attachments: list[dict[str, Any]] = []
+    for part in parsed.walk():
+        if part.is_multipart():
+            continue
+        disposition = (part.get_content_disposition() or "").lower()
+        filename = part.get_filename()
+        if disposition != "attachment" and not filename:
+            continue
+        try:
+            data = part.get_payload(decode=True)
+        except Exception:  # noqa: BLE001 - bad CTE/charset is not fatal to the message
+            data = None
+        if not isinstance(data, bytes) or not data or len(data) > MAX_ATTACHMENT_BYTES:
+            continue
+        attachments.append(
+            {
+                "filename": filename or "attachment.bin",
+                "mime": part.get_content_type() or "application/octet-stream",
+                "data": data,
+            }
+        )
+    return sender, to_addr, subject, _extract_body(parsed), attachments
+
+
+def _message_parts(raw: bytes) -> tuple[str, str, str, str]:
+    """Backwards-compatible view of :func:`_message_payload` (no attachments)."""
+    sender, to_addr, subject, text, _attachments = _message_payload(raw)
+    return sender, to_addr, subject, text
+
+
+def _store_attachments(store: InboxStore, specs: list[dict[str, Any]]) -> list[str]:
+    """Persist decoded attachment bytes as content-addressed blobs; return hashes.
+
+    A blob the store rejects (empty, over the size cap) is skipped; the message
+    body still lands, so one bad part cannot lose the whole mail.
+    """
+    hashes: list[str] = []
+    for spec in specs:
+        try:
+            code, meta = store.store_attachment(
+                str(spec.get("filename") or "attachment.bin"),
+                str(spec.get("mime") or "application/octet-stream"),
+                spec.get("data") or b"",
+            )
+        except Exception:  # noqa: BLE001 - never lose the message over a bad part
+            continue
+        if code == 200 and meta.get("hash"):
+            hashes.append(str(meta["hash"]))
+    return hashes
+
+
+def _is_local_address(address: str, org: str) -> bool:
+    """True when ``address`` is inside the store's own domain (``@org``)."""
+    addr = (address or "").strip().strip("<>").lower()
+    if "@" not in addr:
+        return False
+    domain = (org or "").strip().lower()
+    return bool(domain) and addr.rsplit("@", 1)[1] == domain
 
 
 def _smtp_path(argument: str) -> str:
@@ -469,21 +532,14 @@ def _imap_internaldate(entry: dict[str, Any]) -> str:
     )
 
 
-def _rfc822(entry: dict[str, Any]) -> bytes:
-    t, m = entry["thread"], entry["msg"]
-    from_addr = m.get("from") or t.get("from") or "unknown@dirgha.mail"
-    to_addr = m.get("to") or t.get("to") or "laptop@dirgha.mail"
-    headers = [
-        f"From: {from_addr}",
-        f"To: {to_addr}",
-        f"Subject: {t.get('subject', '')}",
-        f"Date: {formatdate(_entry_timestamp(entry), usegmt=True)}",
-        f"Message-ID: <{m.get('id', 'msg')}@dirgha.mail>",
-        "MIME-Version: 1.0",
-        "Content-Type: text/plain; charset=utf-8",
-    ]
-    body = (m.get("human_markdown") or "").replace("\r\n", "\n").replace("\n", "\r\n")
-    return ("\r\n".join(headers) + "\r\n\r\n" + body + "\r\n").encode("utf-8")
+def _render(entry: dict[str, Any], store: InboxStore | None = None):
+    """Rendered bytes + structure for one IMAP entry (see inbox.outbound)."""
+    return render_message(entry["thread"], entry["msg"], store)
+
+
+def _rfc822(entry: dict[str, Any], store: InboxStore | None = None) -> bytes:
+    """RFC 5322 bytes for an entry; multipart when the message has attachments."""
+    return _render(entry, store).raw
 
 
 # ---- IMAP string/envelope helpers (all output is bytes: wire-exact) ------
@@ -554,8 +610,35 @@ def _envelope(entry: dict[str, Any], raw: bytes) -> bytes:
     return b"(" + b" ".join(fields) + b")"
 
 
-def _bodystructure(entry: dict[str, Any], raw: bytes) -> bytes:
-    """Minimal single-part BODYSTRUCTURE for the rendered text body."""
+def _imap_params(params: dict[str, str]) -> bytes:
+    """IMAP body-fld-param list (``("NAME" "x.pdf")``) or NIL when empty."""
+    if not params:
+        return b"NIL"
+    items = [
+        _imap_quote(str(key).upper()) + b" " + _imap_quote(str(value))
+        for key, value in params.items()
+    ]
+    return b"(" + b" ".join(items) + b")"
+
+
+def _bodystructure(entry: dict[str, Any], raw: bytes, rendered: Any = None) -> bytes:
+    """BODYSTRUCTURE: single-part text as before, multipart for attachments."""
+    if rendered is not None and getattr(rendered, "multipart", False):
+        fields: list[bytes] = []
+        for part in rendered.parts:
+            item = [
+                _imap_quote(part.maintype),
+                _imap_quote(part.subtype),
+                _imap_params(part.params),
+                b"NIL",  # body id
+                b"NIL",  # body description
+                _imap_quote(part.encoding),
+                str(part.size).encode("ascii"),
+            ]
+            if part.maintype.upper() == "TEXT":
+                item.append(str(part.lines or 0).encode("ascii"))
+            fields.append(b"(" + b" ".join(item) + b")")
+        return b"(" + b" ".join(fields) + b' "MIXED")'
     _head, _sep, body = raw.partition(b"\r\n\r\n")
     size = len(body)
     lines = body.count(b"\n")
@@ -706,7 +789,9 @@ def _parse_fetch_item(token: str) -> dict[str, Any] | None:
         elif section_u.startswith("HEADER.FIELDS"):
             sec = "headerfields"
         elif re.fullmatch(r"[0-9]+(\.[0-9]+)*", section_u):
-            sec = "text"  # single-part text body: MIME part == the body
+            # Numeric MIME part: on a single-part message the part IS the body;
+            # on a multipart message it addresses rendered.parts[index - 1].
+            sec = "part"
         else:
             return None
         fields = _parse_field_list(section) if sec in ("headerfields", "headerfieldsnot") else None
@@ -716,6 +801,7 @@ def _parse_fetch_item(token: str) -> dict[str, Any] | None:
             "label": label.encode("utf-8"),
             "fields": fields,
             "partial": partial,
+            "part": int(section_u.split(".")[0]) if sec == "part" else None,
             # BODY[...] (no .PEEK) is a read: RFC 3501 says it sets \Seen.
             "peek": core_u == "BODY.PEEK",
         }
@@ -734,9 +820,13 @@ def _parse_fetch_items(items: str) -> list[dict[str, Any]]:
     return specs
 
 
-def _fetch_response(seq: int, entry: dict[str, Any], specs: list[dict[str, Any]]) -> bytes | None:
+def _fetch_response(
+    seq: int, entry: dict[str, Any], specs: list[dict[str, Any]],
+    store: InboxStore | None = None,
+) -> bytes | None:
     """One ``* n FETCH (...)`` response with only the requested items, in order."""
-    raw = _rfc822(entry)
+    rendered = _render(entry, store)
+    raw = rendered.raw
     head, _sep, body = raw.partition(b"\r\n\r\n")
     parts: list[bytes] = []
     for spec in specs:
@@ -754,7 +844,7 @@ def _fetch_response(seq: int, entry: dict[str, Any], specs: list[dict[str, Any]]
         elif kind == "envelope":
             parts.append(b"ENVELOPE " + _envelope(entry, raw))
         elif kind == "bodystructure":
-            parts.append(b"BODYSTRUCTURE " + _bodystructure(entry, raw))
+            parts.append(b"BODYSTRUCTURE " + _bodystructure(entry, raw, rendered))
         else:  # literal
             section = spec["section"]
             if section == "full":
@@ -765,7 +855,16 @@ def _fetch_response(seq: int, entry: dict[str, Any], specs: list[dict[str, Any]]
                 data = _header_fields_block(head, spec["fields"] or [])
             elif section == "headerfieldsnot":
                 data = _header_fields_block(head, spec["fields"] or [], exclude=True)
-            else:  # "text"
+            elif section == "part":
+                index = int(spec.get("part") or 1)
+                if rendered.multipart:
+                    if 1 <= index <= len(rendered.part_raw):
+                        data = rendered.part_raw[index - 1]
+                    else:
+                        data = b""
+                else:
+                    data = body  # single-part: BODY[n] is the body itself
+            else:  # "text" / RFC822.TEXT: the MIME body (all parts when multipart)
                 data = body
             start, count = spec["partial"] or (0, None)
             if start:
@@ -992,11 +1091,12 @@ class _SearchParser:
 class _SearchTarget:
     """Lazily rendered message used by SEARCH evaluation (one per entry)."""
 
-    __slots__ = ("entry", "uid", "_raw", "_parsed", "_text", "_body")
+    __slots__ = ("entry", "uid", "store", "_raw", "_parsed", "_text", "_body")
 
-    def __init__(self, entry: dict[str, Any], uid: int) -> None:
+    def __init__(self, entry: dict[str, Any], uid: int, store: InboxStore | None = None) -> None:
         self.entry = entry
         self.uid = uid
+        self.store = store
         self._raw: bytes | None = None
         self._parsed: email.message.Message | None = None
         self._text: str | None = None
@@ -1005,7 +1105,7 @@ class _SearchTarget:
     @property
     def raw(self) -> bytes:
         if self._raw is None:
-            self._raw = _rfc822(self.entry)
+            self._raw = _rfc822(self.entry, self.store)
         return self._raw
 
     @property
@@ -1445,10 +1545,14 @@ class _IMAPHandler(_MailHandler):
             return
         folder = _APPEND_FOLDER.get(mailbox, "inbox")
         try:
-            sender, to_addr, subject, text = _message_parts(data)
+            sender, to_addr, subject, text, attachment_specs = _message_payload(data)
             sender = sender or f"laptop@{store.org}"
             to_addr = to_addr or f"laptop@{store.org}"
-            code, payload = store.compose(sender, to_addr, subject, text, folder=folder)
+            hashes = _store_attachments(store, attachment_specs)
+            code, payload = store.compose(
+                sender, to_addr, subject, text, folder=folder,
+                attachments=hashes or None,
+            )
             if code != 200:
                 self._no(tag, f"APPEND failed: {payload.get('error', 'rejected')}")
                 return
@@ -1528,7 +1632,9 @@ class _IMAPHandler(_MailHandler):
         ids: list[str] = []
         for seq, entry in enumerate(entries, start=1):
             try:
-                matched = _search_match(criteria, _SearchTarget(entry, entry["uid"]), max_uid)
+                matched = _search_match(
+                    criteria, _SearchTarget(entry, entry["uid"], store), max_uid
+                )
             except Exception:  # noqa: BLE001 - one odd message must not kill SEARCH
                 matched = False
             if matched:
@@ -1696,7 +1802,7 @@ class _IMAPHandler(_MailHandler):
         for seq, entry in self._selected_entries(store, spec, uid_mode):
             if sets_seen:
                 self._mark_seen(store, entry)
-            chunk = _fetch_response(seq, entry, specs)
+            chunk = _fetch_response(seq, entry, specs, store)
             if chunk:
                 self.wfile.write(chunk)
         self.wfile.flush()
@@ -1949,8 +2055,9 @@ class _SMTPHandler(_MailHandler):
                 return
             data_lines.append(dl)
         raw_msg = b"".join(data_lines)
+        reply = b"250 2.0.0 OK queued in Inbox\r\n"
         try:
-            sender, to_addr, subject, text = _message_parts(raw_msg)
+            sender, to_addr, subject, text, attachment_specs = _message_payload(raw_msg)
             # Header values win; the SMTP envelope is only a fallback when
             # the RFC 5322 message omits From/To. Envelope lines are never
             # parsed as message headers.
@@ -1958,11 +2065,61 @@ class _SMTPHandler(_MailHandler):
                 sender = mail_from or f"laptop@{store.org}"
             if not to_addr:
                 to_addr = (rcpt_to[0] if rcpt_to else "") or f"laptop@{store.org}"
-            store.compose(sender, to_addr, subject, text)
-            self.wfile.write(b"250 2.0.0 OK queued in Inbox\r\n")
+            hashes = _store_attachments(store, attachment_specs)
+            code, payload = store.compose(
+                sender, to_addr, subject, text, attachments=hashes or None
+            )
+            if code != 200:
+                raise ValueError(payload.get("error") or "rejected")
+            delivery = None
+            if not payload.get("deduped"):
+                # A deduped submit (same client resending within 10 s) must not
+                # put a second copy on the wire; retries of a queued message go
+                # through flush_outbox instead.
+                delivery = self._relay_external(
+                    store, payload["thread"]["id"], rcpt_to, to_addr
+                )
+            if delivery is not None:
+                if delivery["status"] == "failed":
+                    reply = b"250 2.0.0 OK stored in Sent; relay failed (see delivery status)\r\n"
+                elif delivery["status"] == "queued":
+                    reply = b"250 2.0.0 OK stored in Sent; relay deferred, queued for retry\r\n"
+                else:
+                    reply = b"250 2.0.0 OK stored in Sent and relayed\r\n"
         except Exception as exc:  # noqa: BLE001 - malformed message is a client error
-            self.wfile.write(f"554 rejected: {exc}\r\n".encode())
+            reply = f"554 rejected: {exc}\r\n".encode()
+        self.wfile.write(reply)
         self.wfile.flush()
+
+    def _relay_external(
+        self,
+        store: InboxStore,
+        thread_id: str,
+        rcpt_to: list[str],
+        to_addr: str,
+    ) -> dict[str, Any] | None:
+        """Relay a freshly stored message when the recipient is external.
+
+        Returns the delivery record, or ``None`` when this gateway has no relay
+        configured (the historical local-only behaviour) or every recipient is
+        inside the store's own domain (local delivery stays in INBOX).
+        """
+        relay = getattr(self.server, "outbound_relay", None)
+        if relay is None:
+            return None
+        recipients = [r for r in (rcpt_to or []) if r] or ([to_addr] if to_addr else [])
+        external = [r for r in recipients if not _is_local_address(r, store.org)]
+        if not external:
+            return None
+        thread = next(
+            (t for t in list(store.threads) if str(t.get("id")) == str(thread_id)),
+            None,
+        )
+        if thread is None or not thread.get("messages"):
+            return None
+        message = thread["messages"][-1]
+        delivery = deliver_outbound(store, thread, message, relay, recipients=external)
+        return delivery
 
 
 # ---------------------------------------------------------------------------
@@ -2022,8 +2179,27 @@ class IMAPGateway(_Gateway):
         super().__init__(store, host, port, **kwargs)
 
 
+#: Sentinel: "read the environment" for ``SMTPGateway(outbound_relay=...)``.
+_UNSET: Any = object()
+
+
 class SMTPGateway(_Gateway):
     handler = _SMTPHandler
 
-    def __init__(self, store: InboxStore, host: str = "127.0.0.1", port: int = 1025, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        store: InboxStore,
+        host: str = "127.0.0.1",
+        port: int = 1025,
+        *,
+        outbound_relay: Any = _UNSET,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(store, host, port, **kwargs)
+        # Opt-in outbound relay. By default the environment decides; passing
+        # ``outbound_relay=None`` explicitly disables relaying even when the
+        # environment configures one (useful for a throwaway test gateway).
+        if outbound_relay is _UNSET:
+            outbound_relay = OutboundRelay.from_env()
+        self._server.outbound_relay = outbound_relay  # type: ignore[attr-defined]
+        self.outbound_relay = outbound_relay

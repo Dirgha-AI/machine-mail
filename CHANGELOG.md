@@ -1,5 +1,18 @@
 # Changelog - Postboxd (`MIMP`)
 
+## [Unreleased]
+
+Waves R1 + R2 on main after v0.1.1. No version bump; final release notes await the next tag.
+
+- **Search (FTS5):** `inbox/fts.py` adds a derived SQLite FTS5 table (`threads_fts`, rebuilt from a corpus fingerprint, never part of the snapshot) with bm25 ranking and an in-memory scan fallback when FTS5 is absent; `store.search_fts()` backs `GET /api/search?q=&limit=`, which now returns ranked `results: [{id, subject, from, snippet, score}]` alongside legacy `threads`.
+- **Metrics:** public `GET /metrics` returns Prometheus text (up, uptime, threads/messages/verified/quarantined/events totals, MCP tools total 24, Python info), like `/healthz`.
+- **Backup and restore:** `scripts/backup_restore.py` (`backup --db --out`, `verify --archive`, `restore --archive --db [--force]`, `inspect --json`) writes deterministic `.tar.gz` archives with a manifest and SHA-256; restore verifies the archive and requires the server to be stopped before overwriting a database.
+- **IMAP gateway — durable mailboxes:** persistent per-message UIDs (persisted `next_uid`, `UIDVALIDITY=3`, monotonic `UIDNEXT`, UIDs never reused); seven mailboxes in `LIST` with RFC 6154 special-use attributes (INBOX, Sent `\Sent`, Drafts `\Drafts`, Trash `\Trash`, Archive `\Archive`, Priority, Quarantine); per-message flags (`\Seen`, `\Answered`, `\Flagged`, `\Deleted`; new mail arrives UNSEEN; non-PEEK read sets `\Seen`), `STORE` (`FLAGS`/`+FLAGS`/`-FLAGS`, `.SILENT`), `EXPUNGE`, `CLOSE` (no expunge) and `APPEND` per mailbox.
+- **IMAP gateway — SEARCH and IDLE:** `SEARCH`/`UID SEARCH` evaluates RFC 3501 criteria (`ALL`, `SEEN`/`UNSEEN`, `ANSWERED`/`UNANSWERED`, `FLAGGED`/`UNFLAGGED`, `DELETED`/`UNDELETED`, `DRAFT`/`UNDRAFT`, `FROM`/`TO`/`SUBJECT`/`BODY`/`TEXT`/`HEADER`, `SINCE`/`BEFORE`/`ON`, `LARGER`/`SMALLER`, `UID`, `KEYWORD`/`UNKEYWORD`, `NOT`, `OR`, groups, literals); real `IDLE` push sends `* n EXISTS` on new mail per mailbox (30-minute cap).
+- **Console auth (optional):** enabled by `INBOX_CONSOLE_PASSWORD` (or `INBOX_CONSOLE_PASSWORD_FILE`), session TTL `INBOX_CONSOLE_TTL_HOURS` (default 12); `GET /` without a session returns 401 login page; `POST /login` (form or JSON, login CSRF) sets an HMAC-signed HttpOnly SameSite=Strict cookie (Secure behind TLS/`X-Forwarded-Proto`); failed logins throttled (10 per 60 s); CSRF token meta plus `X-CSRF-Token` on cookie-authenticated mutations (signed-request API/MCP clients and webhooks exempt); `POST /logout`; `/api/events` SSE requires a session; `/healthz`, `/metrics`, manifest, service worker and icons stay public; CSP and security headers sent. Disabled by default, preserving the previous behaviour.
+- **CI gates:** `scripts/check_budgets.py` (0 runtime deps, 24 MCP tools, single inline console with no external resources, startup < 2 s, import warn < 800 ms, RSS < 35 MB, loopback SMTP median < 300 ms; `--soft`/`--strict`/`--json`) and `scripts/check_docs_neutral.py` (public-doc neutrality with narrow allowlist) run in a new `gates` job in `.github/workflows/tests.yml`; see `docs/18-PACKAGING-AND-CI.md` §5.
+- **Tests:** 1,290 test functions across 95 test modules, including `tests/test_fts_metrics.py`, `tests/test_mailgw_search_idle.py`, `tests/test_mailgw_folders_uids.py`, `tests/test_console_auth.py`, `tests/test_backup_restore.py` and `tests/test_budget_gates.py`.
+
 ## [`v0.1.1`] - 2026-12-21
 
 Post-release fixes and console polish on top of v0.1.0.
