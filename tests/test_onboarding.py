@@ -28,7 +28,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 
 class TestOnboardingPayload(unittest.TestCase):
     def setUp(self) -> None:
-        self.hal = HardwareEnclaveHAL(handle="onboard-node", enclave_profile="TPM2.0", org_domain="acme.mimp")
+        self.hal = HardwareEnclaveHAL(handle="onboard-node", enclave_profile="TPM2.0", org_domain="dirgha.mail")
         self.npub = encode_npub(self.hal.nostr_pub_hex)
 
     def test_roundtrip_full_payload(self) -> None:
@@ -37,7 +37,7 @@ class TestOnboardingPayload(unittest.TestCase):
             npub=self.npub,
             relays=["wss://relay.example", "ws://127.0.0.1:7777"],
             nip05="onboard@example.com",
-            address="onboard-node@acme.mimp",
+            address="onboard-node@dirgha.mail",
             invite="inv_abc123",
             label="edge box",
         )
@@ -104,7 +104,7 @@ class TestOnboardingPayload(unittest.TestCase):
             did=self.hal.did_key,
             npub=self.npub,
             relays=["wss://relay.example", "ws://127.0.0.1:7777"],
-            address="onboard-node@acme.mimp",
+            address="onboard-node@dirgha.mail",
             label="onboard-node",
         )
         uri = encode_onboarding_uri(payload)
@@ -118,19 +118,19 @@ class TestOnboardingPayload(unittest.TestCase):
             generate_qr_svg("x" * 272)
 
     def test_payload_from_node(self) -> None:
-        node = PostboxNode("onboard-node", "acme.mimp", "TPM2.0", role="admin")
+        node = PostboxNode("onboard-node", "dirgha.mail", "TPM2.0", role="admin")
         payload = payload_from_node(node, relays=["wss://relay.example"])
         self.assertEqual(payload.did, node.hal.did_key)
         self.assertEqual(payload.npub, encode_npub(node.hal.nostr_pub_hex))
-        self.assertEqual(payload.address, "onboard-node@acme.mimp")
+        self.assertEqual(payload.address, "onboard-node@dirgha.mail")
 
 
 class TestCliStatusAndOnboard(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
-        mesh = ServerlessOrgMesh(org_domain="acme.mimp", db_dir=self.tmp)
-        node = PostboxNode("status-node", "acme.mimp", "TPM2.0", role="admin")
+        mesh = ServerlessOrgMesh(org_domain="dirgha.mail", db_dir=self.tmp)
+        node = PostboxNode("status-node", "dirgha.mail", "TPM2.0", role="admin")
         mesh.register_node(node)
         mesh.save_to_disk()
         mesh.close()
@@ -153,7 +153,7 @@ class TestCliStatusAndOnboard(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_build_status_shows_identity_relays_contacts(self) -> None:
-        status = build_status(db_dir=self.tmp, org="acme.mimp")
+        status = build_status(db_dir=self.tmp, org="dirgha.mail")
         self.assertEqual(status["status"], "OK")
         self.assertTrue(status["state_loaded"])
         self.assertEqual(status["identity"]["did_key"], self.did)
@@ -174,14 +174,14 @@ class TestCliStatusAndOnboard(unittest.TestCase):
 
     def test_build_status_relay_override_and_no_state(self) -> None:
         status = build_status(
-            db_dir=self.tmp, org="acme.mimp", relays="wss://cli.example,ws://127.0.0.1:7777"
+            db_dir=self.tmp, org="dirgha.mail", relays="wss://cli.example,ws://127.0.0.1:7777"
         )
         self.assertEqual(status["relays"]["source"], "cli-override")
         self.assertEqual(
             status["relays"]["configured"], ["wss://cli.example", "ws://127.0.0.1:7777"]
         )
         missing = self.tmp / "does-not-exist"
-        status2 = build_status(db_dir=missing, org="acme.mimp")
+        status2 = build_status(db_dir=missing, org="dirgha.mail")
         self.assertEqual(status2["status"], "NO_STATE")
         self.assertFalse(status2["state_loaded"])
         self.assertIsNone(status2["identity"])
@@ -192,21 +192,21 @@ class TestCliStatusAndOnboard(unittest.TestCase):
     def test_build_onboarding_info(self) -> None:
         info = build_onboarding_info(
             db_dir=self.tmp,
-            org="acme.mimp",
+            org="dirgha.mail",
             relays="wss://self.example",
             nip05="_@example.com",
         )
         self.assertEqual(info["status"], "OK")
-        self.assertEqual(info["address"], "status-node@acme.mimp")
+        self.assertEqual(info["address"], "status-node@dirgha.mail")
         self.assertIn("<svg", info["qr_svg"])
         parsed = parse_onboarding_uri(info["uri"])
         self.assertEqual(parsed.did, self.did)
         self.assertEqual(parsed.npub, self.npub)
         self.assertEqual(parsed.relays, ("wss://self.example",))
         self.assertEqual(parsed.nip05, "_@example.com")
-        self.assertEqual(info["payload"]["address"], "status-node@acme.mimp")
+        self.assertEqual(info["payload"]["address"], "status-node@dirgha.mail")
         with self.assertRaises(ValueError):
-            build_onboarding_info(db_dir=self.tmp / "missing", org="acme.mimp")
+            build_onboarding_info(db_dir=self.tmp / "missing", org="dirgha.mail")
 
     def test_cli_status_and_onboard_subprocess(self) -> None:
         proc = subprocess.run(

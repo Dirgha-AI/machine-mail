@@ -36,10 +36,10 @@ from postboxd.win_tpm_enclave import get_platform_p256_signer, verify_p256_signa
 
 class TestV05EmailStack(unittest.TestCase):
     def setUp(self) -> None:
-        self.mesh = ServerlessOrgMesh(org_domain="acme.mimp")
-        self.admin_laptop = PostboxNode("salik-laptop", "acme.mimp", "WindowsCNG-ECDSA-P256", role="admin")
-        self.linux_server = PostboxNode("db-prod-01", "acme.mimp", "TPM2.0", role="server")
-        self.ai_agent = PostboxNode("inbox-agent-01", "acme.mimp", "WindowsCNG-ECDSA-P256", role="agent")
+        self.mesh = ServerlessOrgMesh(org_domain="dirgha.mail")
+        self.admin_laptop = PostboxNode("salik-laptop", "dirgha.mail", "WindowsCNG-ECDSA-P256", role="admin")
+        self.linux_server = PostboxNode("db-prod-01", "dirgha.mail", "TPM2.0", role="server")
+        self.ai_agent = PostboxNode("inbox-agent-01", "dirgha.mail", "WindowsCNG-ECDSA-P256", role="agent")
 
         for n in (self.admin_laptop, self.linux_server, self.ai_agent):
             self.mesh.register_node(n)
@@ -133,9 +133,9 @@ class TestV05EmailStack(unittest.TestCase):
     def test_03_end_to_end_smtp_to_agent_receipt_to_imap(self) -> None:
         """
         Full Pure-Email Closed Loop:
-          1. Admin sends email via `smtplib.SMTP('127.0.0.1', port)` to `db-prod-01@acme.mimp`.
+          1. Admin sends email via `smtplib.SMTP('127.0.0.1', port)` to `db-prod-01@dirgha.mail`.
           2. Server verifies UCAN + CaMeL firewall, signs a `kind: 1402` health receipt using
-             real Windows CNG `ECDSA-P256`, and sends it back to `salik-laptop@acme.mimp`.
+             real Windows CNG `ECDSA-P256`, and sends it back to `salik-laptop@dirgha.mail`.
           3. Admin fetches the signed reply via standard `imaplib.IMAP4('127.0.0.1', port)`.
         """
         msg = EmailMessage()

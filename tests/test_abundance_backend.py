@@ -33,7 +33,7 @@ from postboxd.abundance_backend import (
 )
 from postboxd.abundance_escrow import AbundanceEscrowEngine, AbundanceHodlClient
 
-RECIPIENT = "operator@acme.mimp"
+RECIPIENT = "laptop@dirgha.mail"
 API_KEY = "test-api-key"
 BEARER = "test-bearer-token"
 CSRF = "test-csrf-token"
@@ -585,7 +585,7 @@ class TestAbundanceRailPersistence(_DaemonCase):
 class TestNoFakeInvoice(unittest.TestCase):
     def test_standalone_engine_does_not_fabricate_bolt11_invoice(self) -> None:
         mesh = mock.MagicMock()
-        mesh.org_domain = "acme.mimp"
+        mesh.org_domain = "dirgha.mail"
         mesh.nodes = {}
         mesh.dispatch_email.return_value = {"claimed_by": None}
         engine = AbundanceEscrowEngine(
@@ -595,8 +595,8 @@ class TestNoFakeInvoice(unittest.TestCase):
             bucky_daemon_url=None,
         )
         job = engine.create_hodl_job(
-            requester_addr="requester@acme.mimp",
-            target_addr="worker@acme.mimp",
+            requester_addr="requester@dirgha.mail",
+            target_addr="worker@dirgha.mail",
             subject="no invoice test",
             amount_sats=1000,
         )

@@ -13,8 +13,8 @@ from postboxd.teams import PostboxNode, ServerlessOrgMesh
 
 class TestStateAtRest(unittest.TestCase):
     def _make_mesh(self, db_dir: Path) -> tuple[ServerlessOrgMesh, PostboxNode]:
-        mesh = ServerlessOrgMesh(org_domain="acme.mimp", db_dir=db_dir)
-        node = PostboxNode("edge-01", "acme.mimp", "TPM2.0", role="server")
+        mesh = ServerlessOrgMesh(org_domain="dirgha.mail", db_dir=db_dir)
+        node = PostboxNode("edge-01", "dirgha.mail", "TPM2.0", role="server")
         mesh.register_node(node)
         mesh.save_to_disk()
         return mesh, node
@@ -33,8 +33,8 @@ class TestStateAtRest(unittest.TestCase):
             mesh, node = self._make_mesh(Path(tmp))
             did = node.did_key
             mesh.close()
-            restored = ServerlessOrgMesh(org_domain="acme.mimp", db_dir=Path(tmp))
-            self.assertEqual(restored.nodes["edge-01@acme.mimp"].did_key, did)
+            restored = ServerlessOrgMesh(org_domain="dirgha.mail", db_dir=Path(tmp))
+            self.assertEqual(restored.nodes["edge-01@dirgha.mail"].did_key, did)
             restored.close()
 
     def test_encrypted_at_rest_roundtrip_and_wrong_key(self) -> None:
@@ -48,10 +48,10 @@ class TestStateAtRest(unittest.TestCase):
                 mesh.close()
             with mock.patch.dict(os.environ, {"MIMP_STATE_KEY": "wrong key"}):
                 with self.assertRaises(ValueError):
-                    ServerlessOrgMesh(org_domain="acme.mimp", db_dir=Path(tmp))
+                    ServerlessOrgMesh(org_domain="dirgha.mail", db_dir=Path(tmp))
             with mock.patch.dict(os.environ, {"MIMP_STATE_KEY": "correct horse battery staple"}):
-                restored = ServerlessOrgMesh(org_domain="acme.mimp", db_dir=Path(tmp))
-                self.assertEqual(restored.nodes["edge-01@acme.mimp"].did_key, did)
+                restored = ServerlessOrgMesh(org_domain="dirgha.mail", db_dir=Path(tmp))
+                self.assertEqual(restored.nodes["edge-01@dirgha.mail"].did_key, did)
                 restored.close()
 
 

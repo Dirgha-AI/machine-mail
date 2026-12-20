@@ -28,14 +28,14 @@ class TestAppPasswordStore(unittest.TestCase):
 
     def test_create_returns_secret_once_and_stores_only_a_hash(self) -> None:
         record, secret = self.store.create(
-            "operator@acme.mimp", label="phone", scopes=("imap", "smtp"), ttl_days=30
+            "laptop@dirgha.mail", label="phone", scopes=("imap", "smtp"), ttl_days=30
         )
         self.assertTrue(secret.startswith("mmap_"))
         self.assertIn(record.id, secret)
         self.assertNotIn(secret, json.dumps(record.to_record()))
         self.assertNotEqual(record.hash_hex, secret)
         self.assertNotIn("secret", record.to_record())
-        self.assertIsNotNone(self.store.verify("operator@acme.mimp", secret, "imap"))
+        self.assertIsNotNone(self.store.verify("laptop@dirgha.mail", secret, "imap"))
 
     def test_scope_is_enforced(self) -> None:
         _record, secret = self.store.create("u@example.test", scopes=("imap",))

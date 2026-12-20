@@ -52,14 +52,14 @@ class TestSearchOperators(unittest.TestCase):
         self.assertEqual({t["id"] for t in self.store.search("is:quarantined")}, {"th-003", "th-004"})
         self.assertEqual([t["id"] for t in self.store.search("is:starred")], ["th-001"])
         code, meta = self.store.attach("a.txt", "text/plain", base64.b64encode(b"x").decode())
-        self.store.compose("operator@acme.mimp", "ops@acme.mimp", "With file", "b", attachments=[meta["hash"]])
+        self.store.compose("laptop@dirgha.mail", "ops@dirgha.mail", "With file", "b", attachments=[meta["hash"]])
         has = self.store.search("has:attachment")
         self.assertEqual(len(has), 1)
         self.assertEqual(has[0]["subject"], "With file")
         # is:priority
-        self.store.set_price_policy("operator@acme.mimp", base_price_sats=10, auction=True, slots=1)
-        self.store.place_bid("th-005", "drone-04@acme.mimp", "operator@acme.mimp", 20)
-        self.store.close_auction("operator@acme.mimp")
+        self.store.set_price_policy("laptop@dirgha.mail", base_price_sats=10, auction=True, slots=1)
+        self.store.place_bid("th-005", "drone-04@dirgha.mail", "laptop@dirgha.mail", 20)
+        self.store.close_auction("laptop@dirgha.mail")
         self.assertEqual([t["id"] for t in self.store.search("is:priority")], ["th-005"])
 
 
@@ -110,7 +110,7 @@ class TestHealthAndMCPHttp(unittest.TestCase):
     def test_import_rumor_http_and_mcp(self) -> None:
         rumor = {
             "id": "rumor-abc", "created_at": 1_700_000_000,
-            "tags": [["from", "db-01@acme.mimp"], ["from_did", "did:key:zQ3shX"], ["intent", "server.health.ping"]],
+            "tags": [["from", "db-01@dirgha.mail"], ["from_did", "did:key:zQ3shX"], ["intent", "server.health.ping"]],
             "content": json.dumps({"human_markdown": "disk ok", "typed_intent": {"command": "server.health.ping", "args": {}}}),
         }
         code, res = self._post("/api/import", {"rumor": rumor})

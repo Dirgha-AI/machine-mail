@@ -4,9 +4,9 @@ Phase 2C: Bidirectional Legacy Email Gateway Bridge (`postboxd/legacy_smtp_gatew
 Bridges sovereign `@<org>.mimp` device/agent inboxes with external legacy email addresses
 (`@gmail.com`, `@outlook.com`, `@company.com`) in both directions:
 
-1. OUTBOUND (`<device>@acme.mimp` -> `user@gmail.com`):
+1. OUTBOUND (`<device>@dirgha.mail` -> `user@gmail.com`):
    - Triggered automatically whenever `dispatch_email` sees an external non-`.mimp` recipient.
-   - Maps `From: <device>@acme.mimp` -> `<device>@<bridge_public_domain>` (e.g. `acme-mail.org`).
+   - Maps `From: <device>@dirgha.mail` -> `<device>@<bridge_public_domain>` (e.g. `acme-mail.org`).
    - Attaches the sender device's cryptographic `X-MIMP-P256-Attestation` header and a human-readable
      silicon verification footer.
    - Computes an RFC 6376 `DKIM-Signature` (`v=1; a=ed25519-sha256; ...`) over the canonical headers
@@ -14,7 +14,7 @@ Bridges sovereign `@<org>.mimp` device/agent inboxes with external legacy email 
    - Delivers via an optional upstream SMTP relay (`smtplib.SMTP`) and records the full signed
      RFC 5322 wire message in the Outbound Legacy Spool.
 
-2. INBOUND (`user@gmail.com` -> `<device>@acme-mail.org` -> `<device>@acme.mimp`):
+2. INBOUND (`user@gmail.com` -> `<device>@acme-mail.org` -> `<device>@dirgha.mail`):
    - Parses incoming external RFC 5322 emails (or webhook/fetch payloads).
    - Enforces the **Legacy Quarantine Invariant (`CaMeL` Rule)**:
        External SMTP emails lack a `.mimp` hardware enclave and Org UCAN capability token.
@@ -102,7 +102,7 @@ class LegacySMTPGateway:
         }
 
     # -----------------------------------------------------------------------
-    # 1. OUTBOUND: `<device>@acme.mimp` -> `external@gmail.com`
+    # 1. OUTBOUND: `<device>@dirgha.mail` -> `external@gmail.com`
     # -----------------------------------------------------------------------
 
     def send_outbound_to_legacy(
@@ -207,7 +207,7 @@ class LegacySMTPGateway:
         return record
 
     # -----------------------------------------------------------------------
-    # 2. INBOUND: `external@gmail.com` -> `<device>@acme.mimp`
+    # 2. INBOUND: `external@gmail.com` -> `<device>@dirgha.mail`
     # -----------------------------------------------------------------------
 
     def receive_inbound_from_legacy(

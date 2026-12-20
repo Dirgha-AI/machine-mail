@@ -50,7 +50,7 @@ class TestDidKeyEncoding(unittest.TestCase):
         self.assertEqual(_b58decode(_b58encode(b"\x00\x00abc")), b"\x00\x00abc")
 
     def test_hal_didkeys_are_spec_shaped(self) -> None:
-        hal = HardwareEnclaveHAL(handle="did-test", enclave_profile="TPM2.0", org_domain="acme.mimp")
+        hal = HardwareEnclaveHAL(handle="did-test", enclave_profile="TPM2.0", org_domain="dirgha.mail")
         self.assertTrue(hal.did_key.startswith("did:key:zQ3sh"), hal.did_key)
         self.assertTrue(hal.p256_did_key.startswith("did:key:zDn"), hal.p256_did_key)
 

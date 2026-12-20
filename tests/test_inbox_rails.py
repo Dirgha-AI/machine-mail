@@ -24,7 +24,7 @@ from inbox.paid import (
 from inbox.server import InboxHTTPServer
 from inbox.store import InboxStore
 
-RECIPIENT = "operator@acme.mimp"
+RECIPIENT = "laptop@dirgha.mail"
 
 
 class _MockAbundance:
@@ -165,10 +165,10 @@ class TestStoreRails(unittest.TestCase):
     def test_store_bid_on_cashu_and_fiat(self) -> None:
         store = InboxStore()
         store.set_price_policy(RECIPIENT, base_price_sats=50, auction=False)
-        code, bid = store.place_bid("th-001", "ops@acme.mimp", RECIPIENT, 60, rail="cashu")
+        code, bid = store.place_bid("th-001", "ops@dirgha.mail", RECIPIENT, 60, rail="cashu")
         self.assertEqual(code, 200)
         self.assertEqual(bid["state"], PRIORITY)
-        code, fiat_bid = store.place_bid("th-005", "drone-04@acme.mimp", RECIPIENT, 70, rail="fiat")
+        code, fiat_bid = store.place_bid("th-005", "drone-04@dirgha.mail", RECIPIENT, 70, rail="fiat")
         self.assertEqual(code, 200)
         self.assertEqual(fiat_bid["state"], ESCROWED)  # awaits webhook
         self.assertEqual(fiat_bid["receipt"]["state"], "INVOICE_OPEN")

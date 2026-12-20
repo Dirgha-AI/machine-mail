@@ -39,7 +39,7 @@ class FakeRelayClient:
 
 class TestRelayListBridge(unittest.TestCase):
     def setUp(self) -> None:
-        self.hal = HardwareEnclaveHAL(handle="relay-list-node", enclave_profile="TPM2.0", org_domain="acme.mimp")
+        self.hal = HardwareEnclaveHAL(handle="relay-list-node", enclave_profile="TPM2.0", org_domain="dirgha.mail")
 
     def test_build_and_parse_nip65_roundtrip(self) -> None:
         relays = [
@@ -123,7 +123,7 @@ class TestRelayListBridge(unittest.TestCase):
         policy = policy_event_from_relay_list(
             self.hal._nostr_priv,
             self.hal.nostr_pub_hex,
-            "relay-list-node@acme.mimp",
+            "relay-list-node@dirgha.mail",
             relays,
             did=self.hal.did_key,
             p256_pub=self.hal.p256_pub_hex,
@@ -134,7 +134,7 @@ class TestRelayListBridge(unittest.TestCase):
         self.assertEqual(policy["kind"], 10051)
         self.assertTrue(curve_verify(policy["pubkey"], policy["id"], policy["sig"], "secp256k1"))
         parsed = parse_policy_event(policy, verify=True)
-        self.assertEqual(parsed.address, "relay-list-node@acme.mimp")
+        self.assertEqual(parsed.address, "relay-list-node@dirgha.mail")
         self.assertEqual(parsed.did, self.hal.did_key)
         self.assertEqual(parsed.p256_pub, self.hal.p256_pub_hex)
         self.assertEqual(parsed.enclave_profile, "TPM2.0")
@@ -149,7 +149,7 @@ class TestRelayListBridge(unittest.TestCase):
             "created_at": 1_700_000_000,
             "kind": 10051,
             "tags": [
-                ["d", "legacy@acme.mimp"],
+                ["d", "legacy@dirgha.mail"],
                 ["did", self.hal.did_key],
                 ["relay", "tcp://127.0.0.1:7777"],
                 ["relay", "wss://relay.example"],
@@ -182,7 +182,7 @@ class TestRelayListBridge(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "INVALID_ADDRESS")
         with self.assertRaises(RelayListError) as ctx:
             policy_event_from_relay_list(
-                self.hal._nostr_priv, "ab" * 32, "node@acme.mimp", []
+                self.hal._nostr_priv, "ab" * 32, "node@dirgha.mail", []
             )
         self.assertEqual(ctx.exception.code, "PUBKEY_MISMATCH")
 
@@ -193,7 +193,7 @@ class TestRelayListBridge(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(client.published, [ev])
         policy = policy_event_from_relay_list(
-            self.hal._nostr_priv, self.hal.nostr_pub_hex, "node@acme.mimp", ["wss://relay.example"]
+            self.hal._nostr_priv, self.hal.nostr_pub_hex, "node@dirgha.mail", ["wss://relay.example"]
         )
         ok, reason = publish_policy_event(client, policy)
         self.assertTrue(ok)

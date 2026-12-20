@@ -88,7 +88,7 @@ def init_production_node(
 
 
 def build_production_mesh(
-    org: str = "acme.mimp",
+    org: str = "dirgha.mail",
     db_dir: str | Path | None = None,
     default_handle: str = "local-node",
     default_enclave: str = "TPM2.0",
@@ -117,7 +117,7 @@ def build_production_mesh(
 
 
 def generate_service_manifests(
-    org: str = "acme.mimp",
+    org: str = "dirgha.mail",
     db_dir: str | Path = "./.postboxd_data",
     out_dir: str | Path | None = None,
     http_port: int = 8080,
@@ -200,7 +200,7 @@ Register-ScheduledTask -TaskName "PostboxdMIMP" -Action $Action -Trigger $Trigge
 
 
 def build_default_seeded_mesh(
-    org: str = "acme.mimp",
+    org: str = "dirgha.mail",
     db_dir: str | Path | None = None,
 ) -> ServerlessOrgMesh:
     mesh = ServerlessOrgMesh(org_domain=org, db_dir=db_dir)
@@ -288,7 +288,7 @@ def build_default_seeded_mesh(
         intent="text.message",
         human_markdown=(
             "Morning digest from inbox-agent-01:\n"
-            "1. All 6 enrolled @acme.mimp devices verified their X.509 P-256 silicon certificates.\n"
+            "1. All 6 enrolled @dirgha.mail devices verified their X.509 P-256 silicon certificates.\n"
             "2. CaMeL Dual-Plane Firewall active on all incoming external NIP-59 Gift Wraps.\n"
             "3. Local loopback SMTP (:1025), IMAP (:1143), and JMAP (:8080) bridges healthy."
         ),
@@ -301,7 +301,7 @@ def build_default_seeded_mesh(
         subject="Synced SSH & UCAN Capability Keys from Android StrongBox",
         intent="text.message",
         human_markdown=(
-            "Sent directly peer-to-peer from salik-phone@acme.mimp.\n"
+            "Sent directly peer-to-peer from salik-phone@dirgha.mail.\n"
             "Co-signed by Android Keystore StrongBox P-256 hardware key."
         ),
         typed_intent={"schema": "mimp.key.sync.v1", "device": "Pixel-9-Pro", "enclave": "AndroidStrongBox"},
@@ -312,15 +312,15 @@ def build_default_seeded_mesh(
         to_addr=f"work-queue@{org}",
         subject="Job #801: Compress & Archive Weekly Audit Logs to Iroh Blob Store",
         intent="task.anycast.v1",
-        human_markdown="Dispatched to work-queue@acme.mimp. Fastest idle worker node claims the lock.",
+        human_markdown="Dispatched to work-queue@dirgha.mail. Fastest idle worker node claims the lock.",
         typed_intent={"job_id": "JOB-801", "task": "archive_logs", "compression": "zstd"},
     )
 
-    # Seed bidirectional Legacy SMTP Gateway examples (@acme.mimp <-> @gmail.com)
+    # Seed bidirectional Legacy SMTP Gateway examples (@dirgha.mail <-> @gmail.com)
     mesh.dispatch_email(
         sender_addr=f"salik-laptop@{org}",
         to_addr="partner@gmail.com",
-        subject="Hardware-Attested Architecture Brief from salik-laptop@acme.mimp",
+        subject="Hardware-Attested Architecture Brief from salik-laptop@dirgha.mail",
         intent="text.message",
         human_markdown="Outbound email from a .mimp device to Gmail with RFC 6376 DKIM + P-256 silicon footer.",
         typed_intent={},
@@ -460,7 +460,7 @@ def _load_status_mesh(
 
 def build_status(
     db_dir: str | Path | None = "./.postboxd_data",
-    org: str = "acme.mimp",
+    org: str = "dirgha.mail",
     handle: str | None = None,
     relays: str | list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
@@ -615,7 +615,7 @@ def format_status_text(status: dict[str, Any]) -> str:
 
 def build_onboarding_info(
     db_dir: str | Path | None = "./.postboxd_data",
-    org: str = "acme.mimp",
+    org: str = "dirgha.mail",
     handle: str | None = None,
     relays: str | list[str] | tuple[str, ...] | None = None,
     nip05: str | None = None,
@@ -719,7 +719,7 @@ def main() -> None:
     )
 
     p_serve = sub.add_parser("serve", help="Run local SMTP, IMAP, JMAP/Webmail & Nostr Relay servers")
-    p_serve.add_argument("--org", default="acme.mimp")
+    p_serve.add_argument("--org", default="dirgha.mail")
     p_serve.add_argument("--db-dir", default=None, help="Directory for durable SQLite & team epoch state persistence")
     p_serve.add_argument("--demo", action="store_true", help="Seed the 7-device showcase org instead of clean production mode")
     p_serve.add_argument("--handle", default="local-node", help="Local device handle when initializing clean production mode")
@@ -750,7 +750,7 @@ def main() -> None:
     )
 
     p_status = sub.add_parser("status", help="Show local DIDs, npub, relays, contacts, factory-CA state and hardware-backend capability matrix")
-    p_status.add_argument("--org", default="acme.mimp")
+    p_status.add_argument("--org", default="dirgha.mail")
     p_status.add_argument("--db-dir", default="./.postboxd_data")
     p_status.add_argument("--handle", default=None)
     p_status.add_argument("--relays", default="", help="Comma-separated relay URLs to display (does not persist)")
@@ -760,7 +760,7 @@ def main() -> None:
 
     p_service = sub.add_parser("service", help="Generate OS background service manifests (systemd, launchd, Windows Task)")
     p_service.add_argument("action", nargs="?", default="install", choices=["install", "status"])
-    p_service.add_argument("--org", default="acme.mimp")
+    p_service.add_argument("--org", default="dirgha.mail")
     p_service.add_argument("--db-dir", default="./.postboxd_data")
     p_service.add_argument("--out-dir", default=None)
 
@@ -775,7 +775,7 @@ def main() -> None:
     )
 
     p_onboard = sub.add_parser("onboard", help="Emit a QR onboarding payload URI and SVG for the local identity")
-    p_onboard.add_argument("--org", default="acme.mimp")
+    p_onboard.add_argument("--org", default="dirgha.mail")
     p_onboard.add_argument("--db-dir", default="./.postboxd_data")
     p_onboard.add_argument("--handle", default=None)
     p_onboard.add_argument("--relays", default="", help="Comma-separated relay hints for the payload")

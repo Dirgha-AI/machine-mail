@@ -146,7 +146,7 @@ class TestHTTPServer(unittest.TestCase):
         code, raw = self._get("/api/state")
         self.assertEqual(code, 200)
         state = json.loads(raw)
-        self.assertEqual(state["org"], "acme.mimp")
+        self.assertEqual(state["org"], "dirgha.mail")
         self.assertEqual(state["stats"]["threads"], 6)
         code, raw = self._get("/api/thread/th-001")
         self.assertEqual(code, 200)
@@ -178,11 +178,11 @@ class TestBridge(unittest.TestCase):
         rumor = {
             "id": "abc123",
             "created_at": 1_700_000_000,
-            "tags": [["from", "db-01@acme.mimp"], ["from_did", "did:key:zQ3shX"], ["intent", "server.health.ping"]],
+            "tags": [["from", "db-01@dirgha.mail"], ["from_did", "did:key:zQ3shX"], ["intent", "server.health.ping"]],
             "content": json.dumps({"human_markdown": "ok", "typed_intent": {"command": "server.health.ping", "args": {}}}),
         }
         m = from_mimp_rumor(rumor)
-        self.assertEqual(m["from"], "db-01@acme.mimp")
+        self.assertEqual(m["from"], "db-01@dirgha.mail")
         self.assertEqual(m["from_did"], "did:key:zQ3shX")
         self.assertEqual(m["intent"], "server.health.ping")
         self.assertEqual(m["human_markdown"], "ok")

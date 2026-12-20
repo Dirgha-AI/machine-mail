@@ -34,10 +34,10 @@ class TestPersistence(unittest.TestCase):
     def test_all_mutations_survive_restart(self) -> None:
         s = InboxStore(db_path=self.db)
         # compose + reply
-        code, composed = s.compose("operator@acme.mimp", "ops@acme.mimp", "Persisted", "hello")
+        code, composed = s.compose("laptop@dirgha.mail", "ops@dirgha.mail", "Persisted", "hello")
         self.assertEqual(code, 200)
         tid = composed["thread"]["id"]
-        s.compose("operator@acme.mimp", "cnc-01@acme.mimp", "Re: CNC", "ok", reply_to_thread="th-002")
+        s.compose("laptop@dirgha.mail", "cnc-01@dirgha.mail", "Re: CNC", "ok", reply_to_thread="th-002")
         # star, label, archive, assign, action
         s.set_star("th-001", True)
         s.set_label("th-002", "ops")
@@ -45,10 +45,10 @@ class TestPersistence(unittest.TestCase):
         s.assign_avatar("th-006", "ledger")
         s.apply_action("th-002", "approve")
         # paid inbox: policy + bid + auction close
-        s.set_price_policy("operator@acme.mimp", base_price_sats=75, auction=True, slots=1)
-        s.place_bid("th-003", "billing@vendor.example", "operator@acme.mimp", 80)
-        s.place_bid("th-004", "sensor-gw-07@edge.mimp", "operator@acme.mimp", 120)
-        s.close_auction("operator@acme.mimp")
+        s.set_price_policy("laptop@dirgha.mail", base_price_sats=75, auction=True, slots=1)
+        s.place_bid("th-003", "billing@vendor.example", "laptop@dirgha.mail", 80)
+        s.place_bid("th-004", "sensor-gw-07@edge.mimp", "laptop@dirgha.mail", 120)
+        s.close_auction("laptop@dirgha.mail")
         s.close()
 
         s2 = InboxStore(db_path=self.db)
@@ -60,15 +60,15 @@ class TestPersistence(unittest.TestCase):
         self.assertEqual(len(s2.thread("th-002")["messages"]), 2)
         self.assertTrue(s2.thread("th-005")["archived"])
         self.assertEqual(s2.thread("th-006")["assignee"], "ledger")
-        pol = s2.get_price_policy("operator@acme.mimp")
+        pol = s2.get_price_policy("laptop@dirgha.mail")
         self.assertEqual(pol["base_price_sats"], 75)
         self.assertEqual(pol["slots"], 1)
         # auction winner persisted, and its ledger balance survived the restart
-        bids = {b["sender"]: b for b in s2.list_bids("operator@acme.mimp")}
+        bids = {b["sender"]: b for b in s2.list_bids("laptop@dirgha.mail")}
         self.assertEqual(bids["sensor-gw-07@edge.mimp"]["state"], "PRIORITY")
         self.assertEqual(bids["billing@vendor.example"]["state"], "REFUNDED")
         lr = s2.paid.rails["ledger"]
-        self.assertEqual(lr.balances.get("operator@acme.mimp"), 120)
+        self.assertEqual(lr.balances.get("laptop@dirgha.mail"), 120)
         self.assertEqual(lr.balances.get("billing@vendor.example"), 80)
         # events persisted
         self.assertGreater(s2.state()["stats"]["events"], 0)
@@ -76,7 +76,7 @@ class TestPersistence(unittest.TestCase):
 
     def test_reset_persists(self) -> None:
         s = InboxStore(db_path=self.db)
-        s.compose("operator@acme.mimp", "x@y", "Temp", "x")
+        s.compose("laptop@dirgha.mail", "x@y", "Temp", "x")
         s.reset()
         s.close()
         s2 = InboxStore(db_path=self.db)

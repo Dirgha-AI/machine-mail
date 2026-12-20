@@ -35,8 +35,8 @@ class TestNostrInboxBridge(unittest.TestCase):
         self.relay = LocalNostrRelayServer("127.0.0.1", 0)
         self.host, self.port = self.relay.start()
         self.ws_url = f"ws://{self.host}:{self.port}"
-        self.sender = HardwareEnclaveHAL(handle="sender-bot", enclave_profile="TPM2.0", org_domain="acme.mimp")
-        self.receiver = HardwareEnclaveHAL(handle="receiver-bot", enclave_profile="TPM2.0", org_domain="acme.mimp")
+        self.sender = HardwareEnclaveHAL(handle="sender-bot", enclave_profile="TPM2.0", org_domain="dirgha.mail")
+        self.receiver = HardwareEnclaveHAL(handle="receiver-bot", enclave_profile="TPM2.0", org_domain="dirgha.mail")
         self.store = InboxStore(threads=[])
 
     def tearDown(self) -> None:
@@ -131,7 +131,7 @@ class TestNostrInboxBridge(unittest.TestCase):
     # ---- publish ----------------------------------------------------------
     def test_publish_thread_roundtrip(self) -> None:
         code, composed = self.store.compose(
-            "operator@acme.mimp", self.sender.address, "Battery health report", "Cell 3 at 92%."
+            "laptop@dirgha.mail", self.sender.address, "Battery health report", "Cell 3 at 92%."
         )
         self.assertEqual(code, 200)
         thread_id = composed["thread"]["id"]
@@ -160,7 +160,7 @@ class TestNostrInboxBridge(unittest.TestCase):
 
     def test_publish_thread_custom_intent(self) -> None:
         code, composed = self.store.compose(
-            "operator@acme.mimp", self.sender.address, "Re: Battery", "Confirmed, replacing cell."
+            "laptop@dirgha.mail", self.sender.address, "Re: Battery", "Confirmed, replacing cell."
         )
         self.assertEqual(code, 200)
         thread_id = composed["thread"]["id"]
@@ -193,7 +193,7 @@ class TestNostrInboxBridge(unittest.TestCase):
         self.assertTrue(relay_res["error"])
         self.assertEqual(relay_res["errors"], 1)
         # Publishing to the same dead relay is also recorded, not raised.
-        code, composed = self.store.compose("operator@acme.mimp", self.sender.address, "Dead relay", "hello")
+        code, composed = self.store.compose("laptop@dirgha.mail", self.sender.address, "Dead relay", "hello")
         self.assertEqual(code, 200)
         pub = bridge.publish_thread(composed["thread"]["id"], self.sender.nostr_pub_hex, self.sender.address)
         self.assertFalse(pub["ok"])

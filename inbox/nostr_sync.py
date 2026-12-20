@@ -428,7 +428,7 @@ def nostr_sync_main(args: Any) -> int:
     hal = HardwareEnclaveHAL(
         handle="inbox",
         enclave_profile="TPM2.0",
-        org_domain="acme.mimp",
+        org_domain="dirgha.mail",
         _nostr_priv=priv_hex,
     )
     store = InboxStore(db_path=getattr(args, "db", None))

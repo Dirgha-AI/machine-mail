@@ -55,16 +55,16 @@ from postboxd.win_tpm_enclave import get_platform_p256_signer
 
 class TestV10CompleteFeatures(unittest.TestCase):
     def setUp(self) -> None:
-        self.mesh = ServerlessOrgMesh(org_domain="acme.mimp")
+        self.mesh = ServerlessOrgMesh(org_domain="dirgha.mail")
         self.mesh.legacy_gateway = LegacySMTPGateway(mesh=self.mesh, bridge_public_domain="bridge.acme.org")
-        self.salik_phone = PostboxNode("salik-phone", "acme.mimp", "AndroidStrongBox", role="admin")
-        self.cnc_01 = PostboxNode("cnc-01", "acme.mimp", "ATECC608B", role="worker_machine", busy_pct=75)
-        self.cnc_02 = PostboxNode("cnc-02", "acme.mimp", "ATECC608B", role="worker_machine", busy_pct=15)
+        self.salik_phone = PostboxNode("salik-phone", "dirgha.mail", "AndroidStrongBox", role="admin")
+        self.cnc_01 = PostboxNode("cnc-01", "dirgha.mail", "ATECC608B", role="worker_machine", busy_pct=75)
+        self.cnc_02 = PostboxNode("cnc-02", "dirgha.mail", "ATECC608B", role="worker_machine", busy_pct=15)
         for n in (self.salik_phone, self.cnc_01, self.cnc_02):
             self.mesh.register_node(n)
 
         self.mesh.create_team(
-            "cnc-jobs@acme.mimp",
+            "cnc-jobs@dirgha.mail",
             mode="ANYCAST_QUEUE",
             member_addresses=[self.salik_phone.address, self.cnc_01.address, self.cnc_02.address],
         )
@@ -116,7 +116,7 @@ class TestV10CompleteFeatures(unittest.TestCase):
             f"http://{self.host}:{self.port}/api/v1/dispatch",
             data=json.dumps({
                 "from": self.salik_phone.address,
-                "to": "cnc-jobs@acme.mimp",
+                "to": "cnc-jobs@dirgha.mail",
                 "subject": "Web Console Anycast Job #77",
                 "intent": "manufacturing.job.v1",
                 "human_markdown": "Dispatched from Web Console.",
@@ -128,7 +128,7 @@ class TestV10CompleteFeatures(unittest.TestCase):
         with urllib.request.urlopen(req, timeout=5) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         self.assertEqual(data["status"], "ANYCAST_JOB_CLAIMED")
-        self.assertEqual(data["claimed_by"], "cnc-02@acme.mimp")
+        self.assertEqual(data["claimed_by"], "cnc-02@dirgha.mail")
 
         # Verify /api/v1/team/enroll
         enroll_req = urllib.request.Request(
@@ -140,16 +140,16 @@ class TestV10CompleteFeatures(unittest.TestCase):
         with urllib.request.urlopen(enroll_req, timeout=5) as resp:
             enroll_data = json.loads(resp.read().decode("utf-8"))
         self.assertEqual(enroll_data["status"], "ENROLLED")
-        self.assertEqual(enroll_data["address"], "nas-backup@acme.mimp")
+        self.assertEqual(enroll_data["address"], "nas-backup@dirgha.mail")
 
     def test_03_legacy_smtp_gateway_outbound_inbound_and_quarantine(self) -> None:
         """
         Verify Phase 2C Bidirectional Legacy SMTP Gateway:
-          1. Outbound: `salik-phone@acme.mimp` -> `partner@gmail.com` generates RFC 6376
+          1. Outbound: `salik-phone@dirgha.mail` -> `partner@gmail.com` generates RFC 6376
              `DKIM-Signature` + `X-MIMP-P256-Attestation` headers.
-          2. Inbound legitimate: `founder@gmail.com` -> `salik-phone@acme.mimp` is wrapped
+          2. Inbound legitimate: `founder@gmail.com` -> `salik-phone@dirgha.mail` is wrapped
              into a NIP-59 envelope with `UNATTESTED_LEGACY_SMTP_DISPLAY_ONLY` metadata.
-          3. Inbound prompt-injection attack: `attacker@evil.com` -> `salik-phone@acme.mimp`
+          3. Inbound prompt-injection attack: `attacker@evil.com` -> `salik-phone@dirgha.mail`
              is caught and quarantined by `CaMeLFirewall` before reaching the inbox.
         """
         # 1. Outbound .mimp -> @gmail.com
@@ -248,12 +248,12 @@ class TestV10CompleteFeatures(unittest.TestCase):
         with urllib.request.urlopen(redeem_req, timeout=5) as resp:
             red = json.loads(resp.read().decode("utf-8"))
         self.assertEqual(red["status"], "ONBOARDED")
-        self.assertEqual(red["address"], "pixel9-pro@acme.mimp")
+        self.assertEqual(red["address"], "pixel9-pro@dirgha.mail")
 
-        new_node = self.mesh.resolve_address("pixel9-pro@acme.mimp")
+        new_node = self.mesh.resolve_address("pixel9-pro@dirgha.mail")
         welcome_msgs = new_node.storage.list_messages("inbox")
         self.assertEqual(len(welcome_msgs), 1)
-        self.assertIn("Welcome to @acme.mimp", welcome_msgs[0]["subject"])
+        self.assertIn("Welcome to @dirgha.mail", welcome_msgs[0]["subject"])
 
         # 4. Replay attempt with the same token MUST fail (HTTP 400)
         with self.assertRaises(urllib.error.HTTPError) as ctx:
@@ -331,7 +331,7 @@ class TestV10CompleteFeatures(unittest.TestCase):
         """
         tmp_dir = Path(tempfile.mkdtemp(prefix="postboxd_test_db_"))
         try:
-            mesh1 = build_default_seeded_mesh("acme.mimp", db_dir=tmp_dir)
+            mesh1 = build_default_seeded_mesh("dirgha.mail", db_dir=tmp_dir)
             srv1 = LoopbackJMAPServer(mesh1, "127.0.0.1", 0)
             h1, p1 = srv1.start()
             try:
@@ -342,7 +342,7 @@ class TestV10CompleteFeatures(unittest.TestCase):
                         "handle": "edge-linux-09",
                         "role": "server",
                         "enclave": "TPM2.0",
-                        "issuer": "salik-laptop@acme.mimp",
+                        "issuer": "salik-laptop@dirgha.mail",
                     }).encode("utf-8"),
                     headers={"Content-Type": "application/json"},
                     method="POST",
@@ -353,33 +353,33 @@ class TestV10CompleteFeatures(unittest.TestCase):
                 join_url = f"http://{h1}:{p1}/join?t={inv['token_id']}"
                 join_res = run_cli_join(join_url, handle="edge-linux-09", enclave="TPM2.0")
                 self.assertEqual(join_res["status"], "ONBOARDED")
-                self.assertEqual(join_res["address"], "edge-linux-09@acme.mimp")
+                self.assertEqual(join_res["address"], "edge-linux-09@dirgha.mail")
                 saved_did = join_res["did_key"]
 
-                # 2. Rotate MLS Epoch on work-queue@acme.mimp by revoking worker-01
-                rev = mesh1.revoke_member("work-queue@acme.mimp", "worker-01@acme.mimp")
+                # 2. Rotate MLS Epoch on work-queue@dirgha.mail by revoking worker-01
+                rev = mesh1.revoke_member("work-queue@dirgha.mail", "worker-01@dirgha.mail")
                 self.assertEqual(rev["new_epoch"], 2)
             finally:
                 srv1.stop()
                 mesh1.close()
 
             # 3. Simulate full daemon restart from the same --db-dir
-            mesh2 = build_default_seeded_mesh("acme.mimp", db_dir=tmp_dir)
+            mesh2 = build_default_seeded_mesh("dirgha.mail", db_dir=tmp_dir)
             try:
                 # Enrolled CLI node & its hardware DID and Welcome Email persisted!
-                restored_node = mesh2.resolve_address("edge-linux-09@acme.mimp")
+                restored_node = mesh2.resolve_address("edge-linux-09@dirgha.mail")
                 self.assertEqual(restored_node.did_key, saved_did)
                 restored_inbox = restored_node.storage.list_messages("inbox")
                 self.assertGreaterEqual(len(restored_inbox), 1)
-                self.assertIn("Welcome to @acme.mimp", restored_inbox[0]["subject"])
+                self.assertIn("Welcome to @dirgha.mail", restored_inbox[0]["subject"])
 
                 # MLS Epoch #2 and member revocation persisted!
-                wq_team = mesh2.teams["work-queue@acme.mimp"]
+                wq_team = mesh2.teams["work-queue@dirgha.mail"]
                 self.assertEqual(wq_team.epoch, 2)
-                self.assertNotIn("worker-01@acme.mimp", wq_team.members)
+                self.assertNotIn("worker-01@dirgha.mail", wq_team.members)
 
                 # Seeded encrypted attachment in salik-laptop's inbox is still decryptable after restart!
-                laptop_msgs = mesh2.resolve_address("salik-laptop@acme.mimp").storage.list_messages("inbox")
+                laptop_msgs = mesh2.resolve_address("salik-laptop@dirgha.mail").storage.list_messages("inbox")
                 scrub_msgs = [m for m in laptop_msgs if m.get("attachments")]
                 self.assertGreaterEqual(len(scrub_msgs), 1)
                 att = scrub_msgs[0]["attachments"][0]
@@ -435,7 +435,7 @@ class TestV10CompleteFeatures(unittest.TestCase):
             f"http://{self.host}:{self.port}/api/v1/abundance/create_hodl_job",
             data=json.dumps({
                 "from": self.salik_phone.address,
-                "to": "cnc-jobs@acme.mimp",
+                "to": "cnc-jobs@dirgha.mail",
                 "subject": "[ABUNDANCE] ML Inference Batch #42",
                 "task_type": "ml_inference",
                 "amount_sats": 2000,
@@ -447,7 +447,7 @@ class TestV10CompleteFeatures(unittest.TestCase):
             task = json.loads(resp.read().decode("utf-8"))
 
         self.assertEqual(task["status"], "HODL_ESCROW_LOCKED")
-        self.assertEqual(task["assigned_worker"], "cnc-02@acme.mimp")
+        self.assertEqual(task["assigned_worker"], "cnc-02@dirgha.mail")
         self.assertIsNone(task["preimage_revealed"])
 
         # 2. Settle HODL job via Commit-Reveal + P-256 & BIP-340 Schnorr kind:1402 receipt
@@ -469,7 +469,7 @@ class TestV10CompleteFeatures(unittest.TestCase):
 
         # Verify 70% (1400 sats) / 20% (400 sats) / 10% (200 sats) split
         summary = self.mesh.abundance_escrow.status_summary()
-        self.assertEqual(summary["worker_balances_sats"]["cnc-02@acme.mimp"], 1400)
+        self.assertEqual(summary["worker_balances_sats"]["cnc-02@dirgha.mail"], 1400)
         self.assertEqual(summary["protocol_fee_pool_sats"], 400)
         self.assertEqual(summary["treasury_reserve_sats"], 200)
 
@@ -702,7 +702,7 @@ class TestV10CompleteFeatures(unittest.TestCase):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         import threading
 
-        # 1. Test stateful IMAP flags & EXPUNGE on cnc-02@acme.mimp
+        # 1. Test stateful IMAP flags & EXPUNGE on cnc-02@dirgha.mail
         self.mesh.dispatch_email(
             sender_addr=self.salik_phone.address,
             to_addr=self.cnc_02.address,
@@ -770,7 +770,7 @@ class TestV10CompleteFeatures(unittest.TestCase):
             )
             job = escrow.create_hodl_job(
                 requester_addr=self.salik_phone.address,
-                target_addr="cnc-jobs@acme.mimp",
+                target_addr="cnc-jobs@dirgha.mail",
                 subject="Live LND REST HODL Verification",
                 amount_sats=2500,
             )
@@ -945,8 +945,8 @@ class TestV10CompleteFeatures(unittest.TestCase):
         from postboxd.bitchat_ble_bridge import BLE_GATT_MTU_BYTES, BitchatBLEMeshTopology
 
         ble = BitchatBLEMeshTopology()
-        relay_drone = PostboxNode("drone-relay-01", "acme.mimp", "ATECC608B", role="worker_machine")
-        offline_rover = PostboxNode("field-rover-09", "acme.mimp", "ATECC608B", role="worker_machine")
+        relay_drone = PostboxNode("drone-relay-01", "dirgha.mail", "ATECC608B", role="worker_machine")
+        offline_rover = PostboxNode("field-rover-09", "dirgha.mail", "ATECC608B", role="worker_machine")
         for n in (self.salik_phone, self.cnc_01, relay_drone, self.cnc_02, offline_rover):
             self.mesh.register_node(n)
             ble.register_ble_node(n)
@@ -1002,7 +1002,7 @@ class TestV10CompleteFeatures(unittest.TestCase):
         self.assertTrue(tg_status["key_transparency"]["valid"])
         self.assertGreaterEqual(tg_status["key_transparency"]["registered_keys"], 3)
 
-        # 2. Create a disposable stealth alias for salik-phone@acme.mimp
+        # 2. Create a disposable stealth alias for salik-phone@dirgha.mail
         alias_req = urllib.request.Request(
             f"http://{self.host}:{self.port}/api/v1/trustgrid/alias/create",
             data=json.dumps({"address": self.salik_phone.address, "label": "cloudvendor"}).encode("utf-8"),
@@ -1090,13 +1090,13 @@ class TestV10CompleteFeatures(unittest.TestCase):
 
         sdk = AgentMailClient(self.mesh)
         agent_card = sdk.inboxes.create(handle="sales-agent-07", enclave="TPM2.0", role="agent")
-        self.assertEqual(agent_card["address"], "sales-agent-07@acme.mimp")
+        self.assertEqual(agent_card["address"], "sales-agent-07@dirgha.mail")
         self.assertEqual(agent_card["public_bridge_alias"], "sales-agent-07.acme@mimp.to")
         self.assertEqual(agent_card["trustgrid_reputation"]["score"], 600)
 
-        # Register a webhook for `sales-agent-07@acme.mimp`
+        # Register a webhook for `sales-agent-07@dirgha.mail`
         wh = sdk.webhooks.register(
-            target_address="sales-agent-07@acme.mimp",
+            target_address="sales-agent-07@dirgha.mail",
             callback_url="https://hooks.agent.local/mimp-ingest",
         )
         self.assertTrue(wh["webhook_id"].startswith("wh_"))
@@ -1105,7 +1105,7 @@ class TestV10CompleteFeatures(unittest.TestCase):
         csv_bytes = b"sku,qty,unit_price_usd\nACTUATOR-7075,4,320.00\nSTATOR-RING,8,95.50\n"
         send_res = sdk.messages.send(
             inbox_id=self.salik_phone.address,
-            to="sales-agent-07@acme.mimp",
+            to="sales-agent-07@dirgha.mail",
             subject="Purchase Order #PO-2026-99 for Actuator Batch",
             text="Please process attached CSV purchase order for 7075-T6 actuators.",
             intent="text.message",
@@ -1117,12 +1117,12 @@ class TestV10CompleteFeatures(unittest.TestCase):
         # Verify webhook fired and carries a real P-256 hardware enclave signature
         self.assertGreaterEqual(len(self.mesh.webhook_registry.delivery_log), 1)
         last_wh = self.mesh.webhook_registry.delivery_log[0]
-        self.assertEqual(last_wh["target_address"], "sales-agent-07@acme.mimp")
+        self.assertEqual(last_wh["target_address"], "sales-agent-07@dirgha.mail")
         self.assertEqual(len(last_wh["p256_sig"]), 128)
 
         # Agent replies to the thread via SDK
         reply_res = sdk.messages.reply(
-            inbox_id="sales-agent-07@acme.mimp",
+            inbox_id="sales-agent-07@dirgha.mail",
             message_id=send_res["rumor_id"],
             text="Confirmed PO-2026-99. Scheduled on cnc-02.",
             typed_intent={"po_confirmed": True},
@@ -1130,12 +1130,12 @@ class TestV10CompleteFeatures(unittest.TestCase):
         self.assertEqual(reply_res["status"], "DELIVERED_TO_INBOX")
 
         # Search via SDK & HTTP `/api/v1/search` (SQLite FTS5)
-        hits = sdk.messages.search("sales-agent-07@acme.mimp", "PO-2026-99 7075-T6")
+        hits = sdk.messages.search("sales-agent-07@dirgha.mail", "PO-2026-99 7075-T6")
         self.assertEqual(len(hits), 1)
         self.assertEqual(hits[0]["rumor_id"], send_res["rumor_id"])
 
         with urllib.request.urlopen(
-            f"http://{self.host}:{self.port}/api/v1/search?address=sales-agent-07@acme.mimp&q=Actuator",
+            f"http://{self.host}:{self.port}/api/v1/search?address=sales-agent-07@dirgha.mail&q=Actuator",
             timeout=5,
         ) as resp:
             http_search = json.loads(resp.read().decode("utf-8"))
@@ -1177,7 +1177,7 @@ class TestV10CompleteFeatures(unittest.TestCase):
         # 2. Top up enterprise Cashu postage credits ($25 USD -> 25,000 sats)
         top_req = urllib.request.Request(
             f"http://{self.host}:{self.port}/api/v1/commercial/topup_postage",
-            data=json.dumps({"account": "acme.mimp", "fiat_usd": 25.0}).encode("utf-8"),
+            data=json.dumps({"account": "dirgha.mail", "fiat_usd": 25.0}).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
@@ -1244,15 +1244,15 @@ class TestV10CompleteFeatures(unittest.TestCase):
         """
         Verify Opt-In Zero-Trust & Machine Privacy Profiles (`PUBLIC_VERIFIED`, `STEALTH_BLINDED`,
         `AIRGAPPED_ZERO_TRUST`):
-          1. Configuring `cnc-02@acme.mimp` into `STEALTH_BLINDED` replaces outer `["p", pub]`
+          1. Configuring `cnc-02@dirgha.mail` into `STEALTH_BLINDED` replaces outer `["p", pub]`
              relay tags with rotating ratcheted `["q", blinded_queue_tag]` tags, pads payload to
              4096 bytes, and uses a one-time unlinkable `ZK-BLINDED:ATECC608B` hardware class proof
              (hiding factory serial numbers while proving hardware enclave authenticity).
-          2. Configuring `cnc-01@acme.mimp` into `AIRGAPPED_ZERO_TRUST` (`strict_ucan_only=True`)
+          2. Configuring `cnc-01@dirgha.mail` into `AIRGAPPED_ZERO_TRUST` (`strict_ucan_only=True`)
              rejects cold-contact mail even if the sender attaches valid Cashu postage or PoW,
              accepting ONLY cryptographically signed `UCAN` capability delegations.
         """
-        # 1. Opt `cnc-02@acme.mimp` into `STEALTH_BLINDED` privacy mode via HTTP API
+        # 1. Opt `cnc-02@dirgha.mail` into `STEALTH_BLINDED` privacy mode via HTTP API
         priv_req = urllib.request.Request(
             f"http://{self.host}:{self.port}/api/v1/privacy/configure",
             data=json.dumps({
@@ -1303,7 +1303,7 @@ class TestV10CompleteFeatures(unittest.TestCase):
         self.assertNotEqual(sig_tag_1[2], sig_tag_2[2])
         self.assertNotEqual(sig_tag_1[2], self.cnc_02.hal.p256_pub_hex)
 
-        # 2. Configure `cnc-01@acme.mimp` into `AIRGAPPED_ZERO_TRUST` (strict UCAN only)
+        # 2. Configure `cnc-01@dirgha.mail` into `AIRGAPPED_ZERO_TRUST` (strict UCAN only)
         self.cnc_01.configure_privacy_profile(mode="AIRGAPPED_ZERO_TRUST", strict_ucan_only=True)
         stranger = PostboxNode("cold-caller", "external.mimp", "TPM2.0", role="member")
         self.mesh.register_node(stranger)
@@ -1373,7 +1373,7 @@ class TestV10CompleteFeatures(unittest.TestCase):
             escrow = AbundanceEscrowEngine(mesh=self.mesh, bucky_daemon_url=bucky_url)
             job = escrow.create_hodl_job(
                 requester_addr=self.salik_phone.address,
-                target_addr="cnc-jobs@acme.mimp",
+                target_addr="cnc-jobs@dirgha.mail",
                 subject="Distributed MeshLLM Inference on BuckyDaemon",
                 task_type="ml_inference",
                 amount_sats=3000,

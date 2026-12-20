@@ -35,12 +35,12 @@ Demo URLs: `?thread=th-002` (CNC approve), `?thread=th-003` (blocked legacy invo
 ## 3. K-9 Mail / Thunderbird over the TLS gateway
 
 ```powershell
-py -m inbox k9-setup --user operator@acme.mimp --self-check
+py -m inbox k9-setup --user laptop@dirgha.mail --self-check
 ```
 
-It creates a scoped app password for the demo mailbox `operator@acme.mimp` (the
+It creates a scoped app password for the demo mailbox `laptop@dirgha.mail` (the
 same identity the demo threads are addressed to; the tool default is
-`operator@demo.mimp`), a throwaway self-signed TLS certificate, probes
+`phone@dirgha.mail`), a throwaway self-signed TLS certificate, probes
 IMAP/SMTP ports (falls back if a port is blocked — e.g. Windows port 1025 in a
 Hyper-V excluded range), prints the **K-9 Mail manual setup card**, and prints the
 matching `serve` command. Copy the printed `serve` line into a terminal (it uses
@@ -55,7 +55,7 @@ Manual settings for the phone (what the card prints):
 | IMAP security | TLS/SSL — accept the self-signed certificate warning on first connect |
 | SMTP server | `<laptop LAN or tailnet IP>` · port from the card (e.g. `14670`; candidates 1025, 14670, 15870) |
 | SMTP security | TLS/SSL — accept the self-signed certificate warning |
-| Username | `operator@acme.mimp` (the `--user` value) |
+| Username | `laptop@dirgha.mail` (the `--user` value) |
 | Password | the app password printed by `k9-setup` (printed on the card; reused on re-runs via the throwaway secret sidecar) |
 
 Always start the server with the exact `serve` line `k9-setup` prints — it
@@ -77,10 +77,10 @@ $env:SEND_PRIV = py -c "import secrets; print(secrets.token_hex(32))"
 $env:RECV_PRIV = py -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-**Publish** (thread `th-002` from sender `cnc-01@acme.mimp` to `wss://relay.primal.net`):
+**Publish** (thread `th-002` from sender `cnc-01@dirgha.mail` to `wss://relay.primal.net`):
 
 ```powershell
-py -c "import os; from inbox.store import InboxStore; from inbox.nostr_sync import NostrInboxBridge; from postboxd.crypto_hal import HardwareEnclaveHAL; s=HardwareEnclaveHAL(handle='cnc-01', org_domain='acme.mimp', _nostr_priv=os.environ['SEND_PRIV']); r=HardwareEnclaveHAL(handle='inbox', org_domain='acme.mimp', _nostr_priv=os.environ['RECV_PRIV']); out=NostrInboxBridge(InboxStore(), s, ['wss://relay.primal.net']).publish_thread('th-002', r.nostr_pub_hex, r.address); print(out['status'], out['published'], out['failed'], out['wrap_id'])"
+py -c "import os; from inbox.store import InboxStore; from inbox.nostr_sync import NostrInboxBridge; from postboxd.crypto_hal import HardwareEnclaveHAL; s=HardwareEnclaveHAL(handle='cnc-01', org_domain='dirgha.mail', _nostr_priv=os.environ['SEND_PRIV']); r=HardwareEnclaveHAL(handle='inbox', org_domain='dirgha.mail', _nostr_priv=os.environ['RECV_PRIV']); out=NostrInboxBridge(InboxStore(), s, ['wss://relay.primal.net']).publish_thread('th-002', r.nostr_pub_hex, r.address); print(out['status'], out['published'], out['failed'], out['wrap_id'])"
 ```
 
 Expected: `PUBLISHED 1 0 <wrap_id>`. Wait **8–10 s** (public relay propagation varies;

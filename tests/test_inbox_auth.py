@@ -169,7 +169,7 @@ class _HTTPBase(unittest.TestCase):
     def setUp(self) -> None:
         clear_replay_cache()
         self.store = InboxStore()
-        self.store.paid.rails["ledger"].balances["operator@acme.mimp"] = 1000
+        self.store.paid.rails["ledger"].balances["laptop@dirgha.mail"] = 1000
         self.admin_pub, self.admin_priv = _new_key()
         self.approver_pub, self.approver_priv = _new_key()
         self.viewer_pub, self.viewer_priv = _new_key()
@@ -286,7 +286,7 @@ class TestHTTPAuth(_HTTPBase):
         self.assertTrue(json.loads(raw)["ok"])
 
     def test_approver_post_withdraw_403(self) -> None:
-        body = json.dumps({"recipient": "operator@acme.mimp", "amount_sats": 10}).encode()
+        body = json.dumps({"recipient": "laptop@dirgha.mail", "amount_sats": 10}).encode()
         code, raw = self._signed(
             "POST", "/api/withdraw", body, pub=self.approver_pub, priv=self.approver_priv
         )
@@ -294,7 +294,7 @@ class TestHTTPAuth(_HTTPBase):
         self.assertEqual(json.loads(raw), {"error": "forbidden"})
 
     def test_admin_post_withdraw_200(self) -> None:
-        body = json.dumps({"recipient": "operator@acme.mimp", "amount_sats": 10}).encode()
+        body = json.dumps({"recipient": "laptop@dirgha.mail", "amount_sats": 10}).encode()
         code, raw = self._signed(
             "POST", "/api/withdraw", body, pub=self.admin_pub, priv=self.admin_priv
         )
@@ -302,7 +302,7 @@ class TestHTTPAuth(_HTTPBase):
         self.assertEqual(json.loads(raw)["amount_sats"], 10)
 
     def test_admin_post_price_and_reset_200(self) -> None:
-        body = json.dumps({"recipient": "operator@acme.mimp", "base_price_sats": 50}).encode()
+        body = json.dumps({"recipient": "laptop@dirgha.mail", "base_price_sats": 50}).encode()
         code, _ = self._signed("POST", "/api/price", body, pub=self.admin_pub, priv=self.admin_priv)
         self.assertEqual(code, 200)
         code, _ = self._signed("POST", "/api/reset", b"{}", pub=self.admin_pub, priv=self.admin_priv)
@@ -354,7 +354,7 @@ class TestNoKeysConfigured(unittest.TestCase):
             base = f"http://127.0.0.1:{port}"
             with urllib.request.urlopen(base + "/api/state", timeout=5) as r:
                 self.assertEqual(r.status, 200)
-                self.assertEqual(json.loads(r.read().decode())["org"], "acme.mimp")
+                self.assertEqual(json.loads(r.read().decode())["org"], "dirgha.mail")
             body = json.dumps({"thread_id": "th-001", "starred": True}).encode()
             req = urllib.request.Request(
                 base + "/api/star", data=body,

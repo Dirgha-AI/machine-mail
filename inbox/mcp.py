@@ -112,7 +112,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "inbox_get_price_policy",
         "description": "Read a recipient's Paid Inbox policy (base price in sats, auction on/off, slots, refund_on_reply).",
-        "inputSchema": {"type": "object", "properties": {"recipient": {"type": "string", "default": "operator@acme.mimp"}}},
+        "inputSchema": {"type": "object", "properties": {"recipient": {"type": "string", "default": "laptop@dirgha.mail"}}},
     },
     {
         "name": "inbox_set_price_policy",
@@ -120,7 +120,7 @@ TOOLS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "recipient": {"type": "string", "default": "operator@acme.mimp"},
+                "recipient": {"type": "string", "default": "laptop@dirgha.mail"},
                 "base_price_sats": {"type": "integer", "minimum": 0},
                 "auction": {"type": "boolean"},
                 "slots": {"type": "integer", "minimum": 1},
@@ -138,7 +138,7 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "thread_id": {"type": "string"},
                 "sender": {"type": "string"},
-                "recipient": {"type": "string", "default": "operator@acme.mimp"},
+                "recipient": {"type": "string", "default": "laptop@dirgha.mail"},
                 "amount_sats": {"type": "integer", "minimum": 1},
                 "rail": {"type": "string", "enum": ["ledger", "cashu", "abundance", "fiat"], "default": "ledger"},
             },
@@ -148,7 +148,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "inbox_close_auction",
         "description": "Close the current priority-slot auction for a recipient: highest bids win the slots and are captured; losers are refunded.",
-        "inputSchema": {"type": "object", "properties": {"recipient": {"type": "string", "default": "operator@acme.mimp"}}},
+        "inputSchema": {"type": "object", "properties": {"recipient": {"type": "string", "default": "laptop@dirgha.mail"}}},
     },
     {
         "name": "inbox_list_bids",
@@ -188,14 +188,14 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "inbox_earnings",
         "description": "Paid Inbox earnings for a recipient: captured, escrowed, refunded, slashed sats and withdrawal receipts.",
-        "inputSchema": {"type": "object", "properties": {"recipient": {"type": "string", "default": "operator@acme.mimp"}}},
+        "inputSchema": {"type": "object", "properties": {"recipient": {"type": "string", "default": "laptop@dirgha.mail"}}},
     },
     {
         "name": "inbox_withdraw",
         "description": "Withdraw captured sats from a recipient's ledger balance (amount_sats omitted = full balance). Returns a receipt.",
         "inputSchema": {
             "type": "object",
-            "properties": {"recipient": {"type": "string", "default": "operator@acme.mimp"}, "amount_sats": {"type": "integer", "minimum": 1}},
+            "properties": {"recipient": {"type": "string", "default": "laptop@dirgha.mail"}, "amount_sats": {"type": "integer", "minimum": 1}},
         },
     },
     {
@@ -412,11 +412,11 @@ class InboxMCPServer:
                 return fail({"status": code, **payload})
             return ok(payload)
         if name == "inbox_get_price_policy":
-            return ok(self.store.get_price_policy(str(args.get("recipient", "operator@acme.mimp"))))
+            return ok(self.store.get_price_policy(str(args.get("recipient", "laptop@dirgha.mail"))))
         if name == "inbox_set_price_policy":
             kwargs = {k: args[k] for k in ("auction", "slots", "window_seconds", "refund_on_reply") if k in args}
             code, payload = self.store.set_price_policy(
-                str(args.get("recipient", "operator@acme.mimp")), base_price_sats=int(args.get("base_price_sats", 100)), **kwargs
+                str(args.get("recipient", "laptop@dirgha.mail")), base_price_sats=int(args.get("base_price_sats", 100)), **kwargs
             )
             if code != 200:
                 return fail({"status": code, **payload})
@@ -424,13 +424,13 @@ class InboxMCPServer:
         if name == "inbox_place_bid":
             code, payload = self.store.place_bid(
                 str(args.get("thread_id", "")), str(args.get("sender", "")),
-                str(args.get("recipient", "operator@acme.mimp")), int(args.get("amount_sats", 0)), str(args.get("rail", "ledger")),
+                str(args.get("recipient", "laptop@dirgha.mail")), int(args.get("amount_sats", 0)), str(args.get("rail", "ledger")),
             )
             if code != 200:
                 return fail({"status": code, **payload})
             return ok(payload)
         if name == "inbox_close_auction":
-            code, payload = self.store.close_auction(str(args.get("recipient", "operator@acme.mimp")))
+            code, payload = self.store.close_auction(str(args.get("recipient", "laptop@dirgha.mail")))
             if code != 200:
                 return fail({"status": code, **payload})
             return ok(payload)
@@ -455,11 +455,11 @@ class InboxMCPServer:
                 return fail({"status": code, **payload})
             return ok(payload)
         if name == "inbox_earnings":
-            recipient = str(args.get("recipient", "operator@acme.mimp"))
+            recipient = str(args.get("recipient", "laptop@dirgha.mail"))
             return ok({**self.store.earnings(recipient), "receipts": self.store.receipts(recipient)})
         if name == "inbox_withdraw":
             code, payload = self.store.withdraw(
-                str(args.get("recipient", "operator@acme.mimp")),
+                str(args.get("recipient", "laptop@dirgha.mail")),
                 None if args.get("amount_sats") is None else int(args["amount_sats"]),
             )
             if code != 200:

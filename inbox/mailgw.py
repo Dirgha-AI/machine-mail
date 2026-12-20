@@ -201,8 +201,8 @@ def _parse_plain(payload: bytes) -> tuple[str, str] | None:
 def _message_parts(raw: bytes) -> tuple[str, str, str, str]:
     """Parse a RFC 5322 message into (from, to, subject, plain text)."""
     parsed = email.message_from_bytes(raw, policy=email.policy.default)
-    sender = str(parsed.get("From", "")) or "operator@acme.mimp"
-    to_addr = str(parsed.get("To", "")) or "operator@acme.mimp"
+    sender = str(parsed.get("From", "")) or "laptop@dirgha.mail"
+    to_addr = str(parsed.get("To", "")) or "laptop@dirgha.mail"
     subject = str(parsed.get("Subject", "(no subject)"))
     body = parsed.get_body(preferencelist=("plain",)) if hasattr(parsed, "get_body") else None
     text = body.get_content() if body is not None else str(parsed.get_payload())
@@ -253,11 +253,11 @@ def _imap_internaldate(entry: dict[str, Any]) -> str:
 def _rfc822(entry: dict[str, Any]) -> bytes:
     t, m = entry["thread"], entry["msg"]
     headers = [
-        f"From: {m.get('from', 'unknown@acme.mimp')}",
-        f"To: operator@acme.mimp",
+        f"From: {m.get('from', 'unknown@dirgha.mail')}",
+        f"To: laptop@dirgha.mail",
         f"Subject: {t.get('subject', '')}",
         f"Date: {formatdate(_entry_timestamp(entry), usegmt=True)}",
-        f"Message-ID: <{m.get('id', 'msg')}@acme.mimp>",
+        f"Message-ID: <{m.get('id', 'msg')}@dirgha.mail>",
         "MIME-Version: 1.0",
         "Content-Type: text/plain; charset=utf-8",
     ]

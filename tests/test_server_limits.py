@@ -12,7 +12,7 @@ from postboxd.teams import ServerlessOrgMesh
 class TestConnectionLimits(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.mesh = ServerlessOrgMesh(org_domain="acme.mimp")
+        cls.mesh = ServerlessOrgMesh(org_domain="dirgha.mail")
 
     def _verify_sequence(self, server, key: str = "127.0.0.1") -> list[bool]:
         return [server._server.verify_request(None, (key, 5000)) for _ in range(3)]

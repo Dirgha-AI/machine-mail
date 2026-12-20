@@ -30,7 +30,7 @@ import threading
 import time
 from typing import Any, Callable, Iterable
 
-DEFAULT_USER = "operator@demo.mimp"
+DEFAULT_USER = "phone@dirgha.mail"
 DEFAULT_LABEL = "K-9 Mail (demo)"
 DEFAULT_DB = "inbox-k9-demo.db"
 DEFAULT_CERT = "inbox-k9-cert.pem"

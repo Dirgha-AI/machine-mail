@@ -441,7 +441,7 @@ WEB_CONSOLE_HTML = """<!DOCTYPE html>
       </div>
 
       <div class="nav-group">
-        <div class="nav-heading">Team Inboxes (@acme.mimp)</div>
+        <div class="nav-heading">Team Inboxes (@dirgha.mail)</div>
         <div id="sidebar-teams"></div>
       </div>
 
@@ -502,7 +502,7 @@ WEB_CONSOLE_HTML = """<!DOCTYPE html>
       <div id="admin-view" class="panel-view">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
           <div>
-            <h2 style="margin:0;">Serverless Multi-Machine Organization Admin (@acme.mimp)</h2>
+            <h2 style="margin:0;">Serverless Multi-Machine Organization Admin (@dirgha.mail)</h2>
             <p style="margin:4px 0 0; color:var(--text-2);">Enroll new devices into your organization or issue an instant epoch-rotation revoke commit to revoke a compromised device.</p>
           </div>
         </div>
@@ -511,7 +511,7 @@ WEB_CONSOLE_HTML = """<!DOCTYPE html>
           <div class="reader-card">
             <h3 style="margin:0;">QR Code &amp; One-Time Invite Token Onboarding (LAN / Mobile)</h3>
             <p style="margin:0; color:var(--text-2); font-size:12px;">
-              Generate a single-use cryptographic invite QR code so a phone or laptop on your Wi-Fi can join <code>@acme.mimp</code>.
+              Generate a single-use cryptographic invite QR code so a phone or laptop on your Wi-Fi can join <code>@dirgha.mail</code>.
             </p>
             <div class="form-row">
               <label for="enroll-handle">Proposed Device Handle (e.g. pixel9-salik, macbook-air, nas-02)</label>
@@ -608,20 +608,20 @@ WEB_CONSOLE_HTML = """<!DOCTYPE html>
 
       <!-- VIEW 4: LEGACY SMTP BRIDGE (@gmail.com <-> .mimp) -->
       <div id="legacy-view" class="panel-view">
-        <h2 style="margin:0;">Bidirectional Legacy Email Gateway Bridge (`@acme.mimp` &harr; `@gmail.com` / `@domain.com`)</h2>
+        <h2 style="margin:0;">Bidirectional Legacy Email Gateway Bridge (`@dirgha.mail` &harr; `@gmail.com` / `@domain.com`)</h2>
         <p style="margin:0; color:var(--text-2);">
           Outbound emails to external domains receive automatic <strong>RFC 6376 Ed25519 DKIM signatures</strong> + <strong>Hardware P-256 Attestation headers</strong>. Inbound emails from external domains are wrapped into NIP-59 envelopes under strict <strong>CaMeL Display-Only Quarantine</strong> so external senders can never execute machine commands.
         </p>
         <div class="grid-2">
           <div class="reader-card">
-            <h3 style="margin:0;">Simulate Inbound Legacy Email (`@gmail.com` &rarr; `@acme.mimp`)</h3>
+            <h3 style="margin:0;">Simulate Inbound Legacy Email (`@gmail.com` &rarr; `@dirgha.mail`)</h3>
             <div class="form-row">
               <label for="leg-from">External Sender (`From`)</label>
               <input id="leg-from" value="founder@gmail.com" />
             </div>
             <div class="form-row">
               <label for="leg-to">Target `.mimp` Device (`To`)</label>
-              <input id="leg-to" value="salik-laptop@acme.mimp" />
+              <input id="leg-to" value="salik-laptop@dirgha.mail" />
             </div>
             <div class="form-row">
               <label for="leg-subj">Subject</label>
@@ -639,7 +639,7 @@ WEB_CONSOLE_HTML = """<!DOCTYPE html>
           </div>
 
           <div class="reader-card">
-            <h3 style="margin:0;">Outbound DKIM + P-256 Spool (`@acme.mimp` &rarr; `@gmail.com`)</h3>
+            <h3 style="margin:0;">Outbound DKIM + P-256 Spool (`@dirgha.mail` &rarr; `@gmail.com`)</h3>
             <button class="btn" onclick="sendOutboundLegacyDemo()">Send Demo Outbound Email to partner@gmail.com</button>
             <pre id="legacy-spool-box" class="code-box">Loading spool...</pre>
           </div>

@@ -15,7 +15,7 @@ class TestRelayValidation(unittest.TestCase):
         self.relay = LocalNostrRelayServer("127.0.0.1", 0)
         self.host, self.port = self.relay.start()
         self.client = NostrRelayClient(self.host, self.port)
-        self.hal = HardwareEnclaveHAL(handle="relay-test", enclave_profile="TPM2.0", org_domain="acme.mimp")
+        self.hal = HardwareEnclaveHAL(handle="relay-test", enclave_profile="TPM2.0", org_domain="dirgha.mail")
 
     def tearDown(self) -> None:
         self.relay.stop()

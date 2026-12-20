@@ -247,7 +247,7 @@ class PublicTrustGridLedger:
         self.kt_directory = KeyTransparencyDirectory()
 
     def create_stealth_alias(self, real_address: str, label: str = "vendor") -> str:
-        org = real_address.split("@", 1)[1] if "@" in real_address else "acme.mimp"
+        org = real_address.split("@", 1)[1] if "@" in real_address else "dirgha.mail"
         clean_label = re.sub(r"[^a-z0-9]", "", label.lower())[:10] or "alias"
         alias = f"{clean_label}-{secrets.token_hex(2)}@{org}"
         self.stealth_aliases[alias] = real_address

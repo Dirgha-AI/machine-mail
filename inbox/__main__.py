@@ -82,7 +82,7 @@ def main() -> None:
     p_ap = sub.add_parser("app-password", help="Manage per-device mail app passwords")
     ap_sub = p_ap.add_subparsers(dest="ap_cmd")
     p_create = ap_sub.add_parser("create", help="Create an app password (secret shown once)")
-    p_create.add_argument("--user", required=True, help="Mailbox address, e.g. operator@acme.mimp")
+    p_create.add_argument("--user", required=True, help="Mailbox address, e.g. laptop@dirgha.mail")
     p_create.add_argument("--label", default="", help="Device label, e.g. 'K-9 on Pixel'")
     p_create.add_argument("--scope", default="imap,smtp", help="Comma-separated scopes (imap,smtp)")
     p_create.add_argument("--ttl-days", type=int, default=None, help="Expiry in days (default: never)")
@@ -103,8 +103,8 @@ def main() -> None:
             "and the matching `serve` command."
         ),
     )
-    p_k9.add_argument("--user", default="operator@demo.mimp",
-                      help="Mailbox identity for the app password (default: operator@demo.mimp)")
+    p_k9.add_argument("--user", default="phone@dirgha.mail",
+                      help="Mailbox identity for the app password (default: phone@dirgha.mail)")
     p_k9.add_argument("--label", default="K-9 Mail (demo)", help="App password label")
     p_k9.add_argument("--host", default="0.0.0.0",
                       help="Gateway bind host (default: 0.0.0.0 so a phone on the LAN can connect)")

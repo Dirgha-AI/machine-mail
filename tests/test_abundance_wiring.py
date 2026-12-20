@@ -60,7 +60,7 @@ class _MockAbundanceHandler(BaseHTTPRequestHandler):
             "entityId": "ent-1",
             "payerAgentId": "agent-1",
             "workerAgentId": "worker-1",
-            "workerName": "worker@acme.mimp",
+            "workerName": "worker@dirgha.mail",
             "workerAddress": _WORKER_ADDRESS,
             "description": "wiring job",
             "amountMicro": 5_000_000,
@@ -235,7 +235,7 @@ class TestAbundanceWiring(unittest.TestCase):
 
     def test_engine_prefers_abundance_client_over_lnd(self) -> None:
         mesh = mock.MagicMock()
-        mesh.org_domain = "acme.mimp"
+        mesh.org_domain = "dirgha.mail"
         mesh.nodes = {}
         mesh.dispatch_email.return_value = {"claimed_by": None}
         engine = AbundanceEscrowEngine(
@@ -246,8 +246,8 @@ class TestAbundanceWiring(unittest.TestCase):
             lnd_rest_url="http://127.0.0.1:1",  # unreachable: proves Abundance is preferred
         )
         job = engine.create_hodl_job(
-            requester_addr="salik@acme.mimp",
-            target_addr="worker@acme.mimp",
+            requester_addr="salik@dirgha.mail",
+            target_addr="worker@dirgha.mail",
             subject="Abundance wiring",
             amount_sats=1000,
             amount_tusd8=1.5,

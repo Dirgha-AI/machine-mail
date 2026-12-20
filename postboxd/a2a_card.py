@@ -82,7 +82,7 @@ def inbox_agent_skills() -> list[dict[str, Any]]:
             "Read price policies, place and close priority bids on the escrow ledger, "
             "and report captured/refunded/slashed sats with withdrawal receipts.",
             ["mail", "postage", "payments", "escrow"],
-            examples=["What is the current price to reach operator@acme.mimp?"],
+            examples=["What is the current price to reach laptop@dirgha.mail?"],
             output_modes=["application/json"],
         ),
         _skill(

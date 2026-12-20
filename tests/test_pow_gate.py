@@ -28,11 +28,11 @@ class TestHashcashPrimitives(unittest.TestCase):
         self.assertEqual(leading_zero_bits(b"\x00"), 8)
 
     def test_mint_and_verify(self) -> None:
-        stamp = mint_stamp("alice@acme.mimp", 8)
-        self.assertTrue(verify_stamp(stamp, resource="alice@acme.mimp", min_bits=8))
-        self.assertFalse(verify_stamp(stamp, resource="bob@acme.mimp", min_bits=8))
-        self.assertFalse(verify_stamp(stamp, resource="alice@acme.mimp", min_bits=9))
-        self.assertFalse(verify_stamp("garbage", resource="alice@acme.mimp"))
+        stamp = mint_stamp("alice@dirgha.mail", 8)
+        self.assertTrue(verify_stamp(stamp, resource="alice@dirgha.mail", min_bits=8))
+        self.assertFalse(verify_stamp(stamp, resource="bob@dirgha.mail", min_bits=8))
+        self.assertFalse(verify_stamp(stamp, resource="alice@dirgha.mail", min_bits=9))
+        self.assertFalse(verify_stamp("garbage", resource="alice@dirgha.mail"))
 
     def test_stale_stamp_rejected(self) -> None:
         stamp = mint_stamp("r", 4, date=1000)
@@ -64,21 +64,21 @@ class TestHashcashGate(unittest.TestCase):
         raise AssertionError("could not solve")
 
     def test_issue_solve_verify_and_burn(self) -> None:
-        stamp = self._solve("ip1", "bob@acme.mimp")
-        self.assertTrue(self.gate.verify_and_spend("ip1", stamp, "bob@acme.mimp"))
-        self.assertFalse(self.gate.verify_and_spend("ip1", stamp, "bob@acme.mimp"))  # replay
+        stamp = self._solve("ip1", "bob@dirgha.mail")
+        self.assertTrue(self.gate.verify_and_spend("ip1", stamp, "bob@dirgha.mail"))
+        self.assertFalse(self.gate.verify_and_spend("ip1", stamp, "bob@dirgha.mail"))  # replay
 
     def test_wrong_resource_rejected(self) -> None:
-        stamp = self._solve("ip1", "bob@acme.mimp")
-        self.assertFalse(self.gate.verify_and_spend("ip1", stamp, "carol@acme.mimp"))
+        stamp = self._solve("ip1", "bob@dirgha.mail")
+        self.assertFalse(self.gate.verify_and_spend("ip1", stamp, "carol@dirgha.mail"))
 
     def test_unissued_stamp_rejected(self) -> None:
-        self.assertFalse(self.gate.verify_and_spend("ip1", mint_stamp("bob@acme.mimp", 6), "bob@acme.mimp"))
+        self.assertFalse(self.gate.verify_and_spend("ip1", mint_stamp("bob@dirgha.mail", 6), "bob@dirgha.mail"))
 
     def test_expired_challenge_rejected(self) -> None:
-        stamp = self._solve("ip1", "bob@acme.mimp")
+        stamp = self._solve("ip1", "bob@dirgha.mail")
         self.clock.advance(301)
-        self.assertFalse(self.gate.verify_and_spend("ip1", stamp, "bob@acme.mimp"))
+        self.assertFalse(self.gate.verify_and_spend("ip1", stamp, "bob@dirgha.mail"))
 
     def test_difficulty_adapts_with_request_rate(self) -> None:
         bits = [self.gate.difficulty_for("ip1") for _ in range(9)]
@@ -112,7 +112,7 @@ class TestRelayPolicyHook(unittest.TestCase):
         host, port = relay.start()
         try:
             client = NostrRelayClient(host, port)
-            hal = HardwareEnclaveHAL(handle="pol", enclave_profile="TPM2.0", org_domain="acme.mimp")
+            hal = HardwareEnclaveHAL(handle="pol", enclave_profile="TPM2.0", org_domain="dirgha.mail")
             ev = {"pubkey": hal.nostr_pub_hex, "created_at": 1_700_000_000, "kind": 1059, "tags": [], "content": "deny"}
             ev["id"] = compute_event_id(ev)
             ev["sig"] = curve_sign(hal._nostr_priv, ev["id"], "secp256k1")

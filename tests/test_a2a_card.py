@@ -82,8 +82,8 @@ class TestAgentCardConformance(unittest.TestCase):
 
 class TestAgentCardEndpoint(unittest.TestCase):
     def setUp(self) -> None:
-        self.mesh = ServerlessOrgMesh(org_domain="acme.mimp")
-        self.mesh.register_node(PostboxNode("salik-phone", "acme.mimp", "AndroidStrongBox", role="admin"))
+        self.mesh = ServerlessOrgMesh(org_domain="dirgha.mail")
+        self.mesh.register_node(PostboxNode("salik-phone", "dirgha.mail", "AndroidStrongBox", role="admin"))
         self.server = LoopbackJMAPServer(self.mesh, "127.0.0.1", 0)
         self.host, self.port = self.server.start()
         self.base = f"http://{self.host}:{self.port}"

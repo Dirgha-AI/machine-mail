@@ -47,7 +47,7 @@ class TestMailGateway(unittest.TestCase):
     def setUp(self) -> None:
         self.store = InboxStore()
         self.passwords = AppPasswordStore(iterations=1000)
-        _record, self.secret = self.passwords.create("operator@acme.mimp")
+        _record, self.secret = self.passwords.create("laptop@dirgha.mail")
         self.auth = MailAuth(self.passwords)
         self.imap = IMAPGateway(self.store, "127.0.0.1", 0, tls=self.tls, auth=self.auth)
         self.host, self.port = self.imap.start()
@@ -61,13 +61,13 @@ class TestMailGateway(unittest.TestCase):
     def _imap(self) -> imaplib.IMAP4:
         m = imaplib.IMAP4(self.host, self.port)
         m.starttls(ssl._create_unverified_context())
-        m.login("operator@acme.mimp", self.secret)
+        m.login("laptop@dirgha.mail", self.secret)
         return m
 
     def _smtp(self) -> smtplib.SMTP:
         s = smtplib.SMTP(self.host, self.smtp.port, timeout=5)
         s.starttls(context=ssl._create_unverified_context())
-        s.login("operator@acme.mimp", self.secret)
+        s.login("laptop@dirgha.mail", self.secret)
         return s
 
     def test_imap_login_select_search_fetch(self) -> None:
@@ -105,8 +105,8 @@ class TestMailGateway(unittest.TestCase):
 
     def test_smtp_send_creates_sent_thread(self) -> None:
         msg = email.message.EmailMessage()
-        msg["From"] = "ops@acme.mimp"
-        msg["To"] = "operator@acme.mimp"
+        msg["From"] = "ops@dirgha.mail"
+        msg["To"] = "laptop@dirgha.mail"
         msg["Subject"] = "Hello from SMTP"
         msg.set_content("Sent by a standard mail client.")
         with self._smtp() as s:
@@ -119,7 +119,7 @@ class TestMailGateway(unittest.TestCase):
     def test_imap_after_smtp_sees_new_message(self) -> None:
         msg = email.message.EmailMessage()
         msg["From"] = "a@b.c"
-        msg["To"] = "operator@acme.mimp"
+        msg["To"] = "laptop@dirgha.mail"
         msg["Subject"] = "Count check"
         msg.set_content("x")
         with self._smtp() as s:

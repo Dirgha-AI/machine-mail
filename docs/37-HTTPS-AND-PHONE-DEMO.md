@@ -172,8 +172,8 @@ Notes:
 | What it is | The Dirgha Inbox console installed as an app; same UI as the laptop | A stock Android mail client reading the machine inbox over IMAP/SMTP |
 | Network path | HTTPS URL from Tailscale Serve (private) or a quick tunnel (public while running) | Direct to the laptop's TLS gateway on the LAN or tailnet IP; the HTTP tunnel does not carry IMAP/SMTP |
 | Server flags | `--host 127.0.0.1` + `tailscale serve --bg 8090` (or loopback + quick tunnel) | `--host 0.0.0.0` on a trusted network, `--db`, `--tls-cert`, `--tls-key`; `--smtp-port 2525` if 1025 is excluded |
-| Auth | None in the console UI (private tailnet, or public while the tunnel runs) | Per-device app password: `py -m inbox app-password create --db inbox.db --user operator@acme.mimp --label "K-9 on Pixel" --scope imap,smtp --ttl-days 90` |
-| Client setup | Open the `https://` URL in Chrome -> menu -> Add to Home Screen / Install app | Add account -> Manual setup: IMAP 1143 STARTTLS, SMTP 1025 (or your `--smtp-port`) STARTTLS, username `operator@acme.mimp`, normal password = app password, accept the self-signed certificate warning |
+| Auth | None in the console UI (private tailnet, or public while the tunnel runs) | Per-device app password: `py -m inbox app-password create --db inbox.db --user laptop@dirgha.mail --label "K-9 on Pixel" --scope imap,smtp --ttl-days 90` |
+| Client setup | Open the `https://` URL in Chrome -> menu -> Add to Home Screen / Install app | Add account -> Manual setup: IMAP 1143 STARTTLS, SMTP 1025 (or your `--smtp-port`) STARTTLS, username `laptop@dirgha.mail`, normal password = app password, accept the self-signed certificate warning |
 | Full steps | This document, section 3 or 4 | **see docs/29-ANDROID-AND-EXTERNAL-MAIL.md** for the K-9 setup steps and the `k9-setup` command |
 | Live updates | SSE over Tailscale Serve; no SSE over a quick tunnel (`?noevents=1`) | IMAP IDLE-ish per `docs/29`; the client polls |
 | Offline | App shell only; mail content is never cached (`inbox/pwa.py` service worker) | Standard mail-client behaviour; treat the phone as holding a local copy of demo mail |

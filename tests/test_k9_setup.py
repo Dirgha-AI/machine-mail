@@ -237,7 +237,7 @@ class TestSetupCard(unittest.TestCase):
             advertise_host="192.168.1.20",
             imap_port=11430,
             smtp_port=14670,
-            username="operator@demo.mimp",
+            username="phone@dirgha.mail",
             secret="mmap_abc123_secret",
             tls_mode="implicit",
             password_id="abc123",
@@ -253,7 +253,7 @@ class TestSetupCard(unittest.TestCase):
         self.assertIn("IMAPS server  : 192.168.1.20:11430", card)
         self.assertIn("SMTP server   : 192.168.1.20:14670", card)
         self.assertIn("(client submits here)", card)
-        self.assertIn("Username      : operator@demo.mimp", card)
+        self.assertIn("Username      : phone@dirgha.mail", card)
         self.assertIn("Password      : mmap_abc123_secret", card)
         self.assertIn("Security      : TLS", card)
         self.assertIn("accept the self-signed", card)
@@ -270,7 +270,7 @@ class TestSetupCard(unittest.TestCase):
             advertise_host="127.0.0.1",
             imap_port=1143,
             smtp_port=14670,
-            username="operator@demo.mimp",
+            username="phone@dirgha.mail",
             secret="mmap_x_y",
             tls_mode="starttls",
             password_id="x",
@@ -362,7 +362,7 @@ class TestCertAndSelfCheck(unittest.TestCase):
         self.assertIn("K-9 Mail manual setup", text)
         self.assertIn("IMAPS server  : 127.0.0.1:", text)
         self.assertIn("SMTP server   : 127.0.0.1:14670", text)
-        self.assertIn("Username      : operator@demo.mimp", text)
+        self.assertIn("Username      : phone@dirgha.mail", text)
         self.assertIn("Password      : mmap_", text)
         self.assertIn("SMTP ports skipped: 1025", text)
         self.assertIn("--implicit-tls", text)
@@ -441,7 +441,7 @@ class TestCertAndSelfCheck(unittest.TestCase):
         self.assertIn("K-9 Mail manual setup", run.stdout)
         self.assertIn("IMAPS server  : 127.0.0.1:", run.stdout)
         self.assertIn("SMTP server   : 127.0.0.1:", run.stdout)
-        self.assertIn("Username      : operator@demo.mimp", run.stdout)
+        self.assertIn("Username      : phone@dirgha.mail", run.stdout)
         self.assertIn("Password      : mmap_", run.stdout)
         self.assertTrue(os.path.isfile(os.path.join(self.tmp, "cli.db")))
         self.assertTrue(os.path.isfile(os.path.join(self.tmp, "cli-cert.pem")))

@@ -396,7 +396,7 @@ class TestRelayPolicyComposition(unittest.TestCase):
 class TestRelayIntegration(unittest.TestCase):
     def setUp(self) -> None:
         self.hal = HardwareEnclaveHAL(
-            handle="mm9", enclave_profile="TPM2.0", org_domain="acme.mimp"
+            handle="mm9", enclave_profile="TPM2.0", org_domain="dirgha.mail"
         )
 
     def _signed(self, created_at: int = 1_700_000_000, content: str = "x", kind: int = 1059):

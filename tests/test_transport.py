@@ -24,7 +24,7 @@ from postboxd.transport import (
 
 
 def _new_hal(label: str) -> HardwareEnclaveHAL:
-    return HardwareEnclaveHAL(handle=f"transport-{label}", enclave_profile="TPM2.0", org_domain="acme.mimp")
+    return HardwareEnclaveHAL(handle=f"transport-{label}", enclave_profile="TPM2.0", org_domain="dirgha.mail")
 
 
 def _signed_event(hal: HardwareEnclaveHAL, kind: int = 1059, content: str = "sealed") -> dict:

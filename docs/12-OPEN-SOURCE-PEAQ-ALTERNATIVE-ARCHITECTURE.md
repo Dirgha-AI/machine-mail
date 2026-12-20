@@ -94,13 +94,13 @@ Our existing repositories (**`D:\Projects\Public\Machine-Mail`**, **`Dirgha-AI/a
 
 ## 3. How the Double-Waterfall Economic Engine Works (`Abundance 70/20/10` $\to$ `Machine RWA 75/15/10`)
 
-When an external customer or machine hires a physical DePIN device (for example, `cnc-01@acme.mimp` hiring `cnc-02@acme.mimp` for 4 minutes of precision 5-axis milling at `500 sats/min` = `2,000 sats`, verified in `test_22_open_source_peaq_alternative_rwa_vault_credit_qualify_and_depin_market`):
+When an external customer or machine hires a physical DePIN device (for example, `cnc-01@dirgha.mail` hiring `cnc-02@dirgha.mail` for 4 minutes of precision 5-axis milling at `500 sats/min` = `2,000 sats`, verified in `test_22_open_source_peaq_alternative_rwa_vault_credit_qualify_and_depin_market`):
 
 ```
 [1. Customer Machine Locks 2,000 Sats in Lightning HODL Invoice (payment_hash = SHA256(preimage))]
                                               │
                                               ▼
-[2. Dispatches Hardware-Signed kind:1401 DePIN Order Email to Provider Machine (cnc-02@acme.mimp)]
+[2. Dispatches Hardware-Signed kind:1401 DePIN Order Email to Provider Machine (cnc-02@dirgha.mail)]
                                               │
                                               ▼
 [3. Provider Verifies PhysicsClamp/Lokahi S2 Bounds, Executes Work, & Emits kind:1402 Receipt]
@@ -109,7 +109,7 @@ When an external customer or machine hires a physical DePIN device (for example,
 [4. WATERFALL STAGE A — Dirgha-AI/abundance-protocol HODL Preimage Reveal (70 / 20 / 10 Split)]
     ├──► 20% Protocol Fee Pool  :   400 sats (Funds open protocol & relay/mesh incentives)
     ├──► 10% Ecosystem Treasury :   200 sats (Funds Dirgha / TrustGrid network reserve)
-    └──► 70% Worker Machine     : 1,400 sats (Credited to cnc-02@acme.mimp's MachineRWAVault)
+    └──► 70% Worker Machine     : 1,400 sats (Credited to cnc-02@dirgha.mail's MachineRWAVault)
                                               │
                                               ▼
 [5. WATERFALL STAGE B — MachineRWAVault ($mRWA-CNC-02) Autonomous Distribution (75 / 15 / 10 Split)]

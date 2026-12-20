@@ -56,9 +56,9 @@ Most decentralized messaging projects fail adoption for three reasons:
 
 | The Trap | What Everyone Else Does | What `postboxd` Does Instead |
 | :--- | :--- | :--- |
-| **Adoption Friction** | "Rewrite your app to use our custom Web3 SDK." | **Loopback Drop-In:** Speaks `SMTP/IMAP/JMAP` on `127.0.0.1` and `MCP` on `stdio`. `echo "Disk 92% full" \| mail -s "Alert" salik@phone.acme.mimp` works out of the box. |
+| **Adoption Friction** | "Rewrite your app to use our custom Web3 SDK." | **Loopback Drop-In:** Speaks `SMTP/IMAP/JMAP` on `127.0.0.1` and `MCP` on `stdio`. `echo "Disk 92% full" \| mail -s "Alert" salik@phone.dirgha.mail` works out of the box. |
 | **Identity Root** | Seed phrases written on paper or stored in plaintext `~/.config`. | **Hardware Enclave Binding:** Private key lives inside your laptop's TPM, iPhone's Secure Enclave, Android Keystore, or robot's ATECC608B. Cannot be copied off the device. |
-| **Team & Fleet Scale** | Single-user chat accounts; no concept of an organization or server fleet. | **Cryptographic Org Trees (`@acme.mimp`):** Group broadcast (`ops@acme.mimp`), Anycast job queues (`cnc-pool@acme.mimp`), and 1-click device revocation via epoch-key rotation (RFC 9420 MLS is roadmap). |
+| **Team & Fleet Scale** | Single-user chat accounts; no concept of an organization or server fleet. | **Cryptographic Org Trees (`@dirgha.mail`):** Group broadcast (`ops@dirgha.mail`), Anycast job queues (`cnc-pool@dirgha.mail`), and 1-click device revocation via epoch-key rotation (RFC 9420 MLS is roadmap). |
 | **Economic Cleanliness** | Forces users to buy a volatile token to send a message. | **100% Token-Free Core:** Anti-spam uses CPU Hashcash stamps (`NIP-13`/`LXMF`) and `UCAN` capability certificates. Optional RWA/escrow plugins sit completely outside the core repo. |
 
 ---

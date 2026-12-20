@@ -41,7 +41,7 @@ class TestUCANVerify(unittest.TestCase):
     def _issue(
         self,
         ttl_seconds: int = 3600,
-        resource: str = "cnc-01@acme.mimp",
+        resource: str = "cnc-01@dirgha.mail",
         intents: tuple[str, ...] = ("telemetry.read",),
     ) -> dict:
         return UCANEngine.issue(
@@ -61,13 +61,13 @@ class TestUCANVerify(unittest.TestCase):
         self.assertTrue(UCANEngine.verify_signature(token))
         self.assertTrue(
             UCANEngine.verify(
-                token, {self.admin_did}, self.laptop_did, "cnc-01@acme.mimp", "telemetry.read"
+                token, {self.admin_did}, self.laptop_did, "cnc-01@dirgha.mail", "telemetry.read"
             )
         )
         # The capability stays bounded: other intent, resource or audience fail.
         self.assertFalse(
             UCANEngine.verify(
-                token, {self.admin_did}, self.laptop_did, "cnc-01@acme.mimp", "actuator.derate"
+                token, {self.admin_did}, self.laptop_did, "cnc-01@dirgha.mail", "actuator.derate"
             )
         )
         self.assertFalse(
@@ -75,7 +75,7 @@ class TestUCANVerify(unittest.TestCase):
         )
         self.assertFalse(
             UCANEngine.verify(
-                token, {self.admin_did}, self.device_did, "cnc-01@acme.mimp", "telemetry.read"
+                token, {self.admin_did}, self.device_did, "cnc-01@dirgha.mail", "telemetry.read"
             )
         )
 
@@ -96,7 +96,7 @@ class TestUCANVerify(unittest.TestCase):
         self.assertFalse(UCANEngine.verify_signature(token, {self.stranger_did}))
         self.assertFalse(
             UCANEngine.verify(
-                token, {self.stranger_did}, self.laptop_did, "cnc-01@acme.mimp", "telemetry.read"
+                token, {self.stranger_did}, self.laptop_did, "cnc-01@dirgha.mail", "telemetry.read"
             )
         )
         # issue() refuses a key that does not match the claimed issuer did:key.
@@ -104,7 +104,7 @@ class TestUCANVerify(unittest.TestCase):
             UCANEngine.issue(
                 self.admin_did,
                 self.laptop_did,
-                "cnc-01@acme.mimp",
+                "cnc-01@dirgha.mail",
                 ["telemetry.read"],
                 issuer_seckey_hex=self.stranger_sk,
             )
@@ -112,7 +112,7 @@ class TestUCANVerify(unittest.TestCase):
         payload = {
             "iss": self.admin_did,
             "aud": self.laptop_did,
-            "att": [{"with": "cnc-01@acme.mimp", "can": ["telemetry.read"]}],
+            "att": [{"with": "cnc-01@dirgha.mail", "can": ["telemetry.read"]}],
             "exp": int(time.time()) + 600,
             "nnc": secrets.token_hex(8),
         }
@@ -130,32 +130,32 @@ class TestUCANVerify(unittest.TestCase):
         self.assertFalse(UCANEngine.verify_signature(expired, {self.admin_did}))
         self.assertFalse(
             UCANEngine.verify(
-                expired, {self.admin_did}, self.laptop_did, "cnc-01@acme.mimp", "telemetry.read"
+                expired, {self.admin_did}, self.laptop_did, "cnc-01@dirgha.mail", "telemetry.read"
             )
         )
         with self.assertRaises(ValueError):
             UCANEngine.attenuate(
-                expired, self.laptop_sk, self.device_did, "cnc-01@acme.mimp", ["telemetry.read"]
+                expired, self.laptop_sk, self.device_did, "cnc-01@dirgha.mail", ["telemetry.read"]
             )
 
     def test_05_attenuation_cannot_widen_scope(self) -> None:
         parent = self._issue(
-            resource="cnc-01@acme.mimp",
+            resource="cnc-01@dirgha.mail",
             intents=("telemetry.read", "actuator.derate"),
             ttl_seconds=600,
         )
         child = UCANEngine.attenuate(
-            parent, self.laptop_sk, self.device_did, "cnc-01@acme.mimp", ["telemetry.read"]
+            parent, self.laptop_sk, self.device_did, "cnc-01@dirgha.mail", ["telemetry.read"]
         )
         self.assertTrue(UCANEngine.verify_signature(child, {self.admin_did}))
         self.assertTrue(
             UCANEngine.verify(
-                child, {self.admin_did}, self.device_did, "cnc-01@acme.mimp", "telemetry.read"
+                child, {self.admin_did}, self.device_did, "cnc-01@dirgha.mail", "telemetry.read"
             )
         )
         self.assertFalse(
             UCANEngine.verify(
-                child, {self.admin_did}, self.device_did, "cnc-01@acme.mimp", "actuator.derate"
+                child, {self.admin_did}, self.device_did, "cnc-01@dirgha.mail", "actuator.derate"
             )
         )
         # Wider intent, wildcard resource or wildcard intent are all refused.
@@ -164,24 +164,24 @@ class TestUCANVerify(unittest.TestCase):
                 parent,
                 self.laptop_sk,
                 self.device_did,
-                "cnc-01@acme.mimp",
+                "cnc-01@dirgha.mail",
                 ["telemetry.read", "fleet.shutdown"],
             )
         with self.assertRaises(ValueError):
             UCANEngine.attenuate(parent, self.laptop_sk, self.device_did, "*", ["telemetry.read"])
         with self.assertRaises(ValueError):
-            UCANEngine.attenuate(parent, self.laptop_sk, self.device_did, "cnc-01@acme.mimp", ["*"])
+            UCANEngine.attenuate(parent, self.laptop_sk, self.device_did, "cnc-01@dirgha.mail", ["*"])
         # Only the parent's audience (the delegatee) may attenuate.
         with self.assertRaises(ValueError):
             UCANEngine.attenuate(
-                parent, self.admin_sk, self.device_did, "cnc-01@acme.mimp", ["telemetry.read"]
+                parent, self.admin_sk, self.device_did, "cnc-01@dirgha.mail", ["telemetry.read"]
             )
         # Expiry can never exceed the parent's.
         long_child = UCANEngine.attenuate(
             parent,
             self.laptop_sk,
             self.device_did,
-            "cnc-01@acme.mimp",
+            "cnc-01@dirgha.mail",
             ["telemetry.read"],
             ttl_seconds=10**6,
         )
@@ -231,17 +231,17 @@ class TestUCANVerify(unittest.TestCase):
     def test_08_unsigned_issue_refused_by_default(self) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            token = UCANEngine.issue(self.admin_did, self.laptop_did, "cnc-01@acme.mimp", ["telemetry.read"])
+            token = UCANEngine.issue(self.admin_did, self.laptop_did, "cnc-01@dirgha.mail", ["telemetry.read"])
         self.assertEqual(token["sig_mode"], "unsigned")
         self.assertFalse(UCANEngine.verify_signature(token, {self.admin_did}))
         self.assertFalse(
             UCANEngine.verify(
-                token, {self.admin_did}, self.laptop_did, "cnc-01@acme.mimp", "telemetry.read"
+                token, {self.admin_did}, self.laptop_did, "cnc-01@dirgha.mail", "telemetry.read"
             )
         )
         with self.assertRaises(ValueError):
             UCANEngine.attenuate(
-                token, self.laptop_sk, self.device_did, "cnc-01@acme.mimp", ["telemetry.read"]
+                token, self.laptop_sk, self.device_did, "cnc-01@dirgha.mail", ["telemetry.read"]
             )
 
 

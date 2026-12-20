@@ -183,7 +183,7 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/price":
             from urllib.parse import parse_qs
 
-            recipient = (parse_qs(urlparse(self.path).query).get("recipient") or ["operator@acme.mimp"])[0]
+            recipient = (parse_qs(urlparse(self.path).query).get("recipient") or ["laptop@dirgha.mail"])[0]
             self._json(200, store.get_price_policy(recipient))
             return
         if path == "/api/bids":
@@ -195,7 +195,7 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/earnings":
             from urllib.parse import parse_qs
 
-            recipient = (parse_qs(urlparse(self.path).query).get("recipient") or ["operator@acme.mimp"])[0]
+            recipient = (parse_qs(urlparse(self.path).query).get("recipient") or ["laptop@dirgha.mail"])[0]
             self._json(200, {**store.earnings(recipient), "receipts": store.receipts(recipient)})
             return
         if path == "/api/search":
@@ -351,7 +351,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/price":
             code, payload = store.set_price_policy(
-                str(body.get("recipient", "operator@acme.mimp")),
+                str(body.get("recipient", "laptop@dirgha.mail")),
                 base_price_sats=int(body.get("base_price_sats", 100)),
                 auction=bool(body.get("auction", True)),
                 slots=int(body.get("slots", 3)),
@@ -363,13 +363,13 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/bid":
             code, payload = store.place_bid(
                 str(body.get("thread_id", "")), str(body.get("sender", "")),
-                str(body.get("recipient", "operator@acme.mimp")), int(body.get("amount_sats", 0)),
+                str(body.get("recipient", "laptop@dirgha.mail")), int(body.get("amount_sats", 0)),
                 str(body.get("rail", "ledger")),
             )
             self._json(code, payload)
             return
         if path == "/api/auction/close":
-            code, payload = store.close_auction(str(body.get("recipient", "operator@acme.mimp")))
+            code, payload = store.close_auction(str(body.get("recipient", "laptop@dirgha.mail")))
             self._json(code, payload)
             return
         if path == "/api/bulk":
@@ -379,7 +379,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/withdraw":
             amount = body.get("amount_sats")
-            code, payload = store.withdraw(str(body.get("recipient", "operator@acme.mimp")), None if amount is None else int(amount))
+            code, payload = store.withdraw(str(body.get("recipient", "laptop@dirgha.mail")), None if amount is None else int(amount))
             self._json(code, payload)
             return
         if path == "/api/avatar/budget":

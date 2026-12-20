@@ -43,7 +43,7 @@ One-page command sheet: `DEMO_RUNBOOK.md`.
     `SMTP gateway : disabled (...)`, add `--smtp-port 2525` (or any free port) and
     use that port in K-9. `openssl` is not on `PATH`; Git's copy is at
     `C:\Program Files\Git\usr\bin\openssl.exe` (cert command in `docs/29`).
-  - Fastest path: `py -m inbox k9-setup --user operator@acme.mimp --self-check`
+  - Fastest path: `py -m inbox k9-setup --user laptop@dirgha.mail --self-check`
     prints the app password for the demo mailbox, the probed ports (SMTP 1025
     falls back to 14670 on this laptop), the self-signed cert and the matching
     `serve` command — copy that exact line (it includes `--implicit-tls`).
@@ -52,7 +52,7 @@ One-page command sheet: `DEMO_RUNBOOK.md`.
       automatically), then create the app password once (same `--db` as `serve`):
 
   ```powershell
-  py -m inbox app-password create --db inbox.db --user operator@acme.mimp --label "K-9 on Pixel" --scope imap,smtp --ttl-days 90
+  py -m inbox app-password create --db inbox.db --user laptop@dirgha.mail --label "K-9 on Pixel" --scope imap,smtp --ttl-days 90
   ```
 
 - [ ] **Second terminal ready for nostr-sync** (pull-only CLI; publish one-liner is
@@ -60,8 +60,8 @@ One-page command sheet: `DEMO_RUNBOOK.md`.
       does not appear on screen, and delete `nostr-demo.db*` before the take:
 
   ```powershell
-  $env:SEND_PRIV = py -c "import secrets; print(secrets.token_hex(32))"   # sender identity: cnc-01@acme.mimp
-  $env:RECV_PRIV = py -c "import secrets; print(secrets.token_hex(32))"   # receiver identity: inbox@acme.mimp
+  $env:SEND_PRIV = py -c "import secrets; print(secrets.token_hex(32))"   # sender identity: cnc-01@dirgha.mail
+  $env:RECV_PRIV = py -c "import secrets; print(secrets.token_hex(32))"   # receiver identity: inbox@dirgha.mail
   ```
 
 - [ ] **Phone on tailnet or tunnel:** Tailscale connected on laptop and phone with
@@ -157,11 +157,11 @@ Keep the cursor visible; click, pause, narrate. Three sub-beats:
 Pre-set `$env:SEND_PRIV` and `$env:RECV_PRIV` (see section 2). The `nostr-sync` CLI
 is pull-only today, so the publish step is a one-line Python API call. On camera:
 
-1. **2:25-2:37 — Publish** from the sender identity (`cnc-01@acme.mimp`, thread
+1. **2:25-2:37 — Publish** from the sender identity (`cnc-01@dirgha.mail`, thread
    `th-002`) to `wss://relay.primal.net` in Terminal 2:
 
    ```powershell
-   py -c "import os; from inbox.store import InboxStore; from inbox.nostr_sync import NostrInboxBridge; from postboxd.crypto_hal import HardwareEnclaveHAL; s=HardwareEnclaveHAL(handle='cnc-01', org_domain='acme.mimp', _nostr_priv=os.environ['SEND_PRIV']); r=HardwareEnclaveHAL(handle='inbox', org_domain='acme.mimp', _nostr_priv=os.environ['RECV_PRIV']); out=NostrInboxBridge(InboxStore(), s, ['wss://relay.primal.net']).publish_thread('th-002', r.nostr_pub_hex, r.address); print(out['status'], out['published'], out['failed'], out['wrap_id'])"
+   py -c "import os; from inbox.store import InboxStore; from inbox.nostr_sync import NostrInboxBridge; from postboxd.crypto_hal import HardwareEnclaveHAL; s=HardwareEnclaveHAL(handle='cnc-01', org_domain='dirgha.mail', _nostr_priv=os.environ['SEND_PRIV']); r=HardwareEnclaveHAL(handle='inbox', org_domain='dirgha.mail', _nostr_priv=os.environ['RECV_PRIV']); out=NostrInboxBridge(InboxStore(), s, ['wss://relay.primal.net']).publish_thread('th-002', r.nostr_pub_hex, r.address); print(out['status'], out['published'], out['failed'], out['wrap_id'])"
    ```
 
    Expected: `PUBLISHED 1 0 <wrap_id>`. Wait 8-10 s before pulling (if the first

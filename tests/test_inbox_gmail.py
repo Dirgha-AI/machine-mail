@@ -17,7 +17,7 @@ class TestStoreGmailOps(unittest.TestCase):
         self.store = InboxStore()
 
     def test_compose_creates_sent_thread(self) -> None:
-        code, payload = self.store.compose("operator@acme.mimp", "cnc-01@acme.mimp", "Shift note", "Run warm-up at 8.")
+        code, payload = self.store.compose("laptop@dirgha.mail", "cnc-01@dirgha.mail", "Shift note", "Run warm-up at 8.")
         self.assertEqual(code, 200)
         tid = payload["thread"]["id"]
         self.assertEqual(payload["thread"]["folder"], "sent")
@@ -57,7 +57,7 @@ class TestStoreGmailOps(unittest.TestCase):
 
     def test_reply_appends_to_thread(self) -> None:
         before = len(self.store.thread("th-002")["messages"])
-        code, payload = self.store.compose("operator@acme.mimp", "cnc-01@acme.mimp", "Re: CNC", "Warm-up approved.", reply_to_thread="th-002")
+        code, payload = self.store.compose("laptop@dirgha.mail", "cnc-01@dirgha.mail", "Re: CNC", "Warm-up approved.", reply_to_thread="th-002")
         self.assertEqual(code, 200)
         self.assertTrue(payload.get("replied"))
         msgs = self.store.thread("th-002")["messages"]
@@ -67,7 +67,7 @@ class TestStoreGmailOps(unittest.TestCase):
         self.assertEqual(self.store.compose("a@b", "c@d", "s", "b", reply_to_thread="missing")[0], 404)
 
     def test_undo_send_is_trash_of_composed_thread(self) -> None:
-        code, payload = self.store.compose("operator@acme.mimp", "ops@acme.mimp", "Temp", "undo me")
+        code, payload = self.store.compose("laptop@dirgha.mail", "ops@dirgha.mail", "Temp", "undo me")
         self.assertEqual(code, 200)
         tid = payload["thread"]["id"]
         self.store.set_deleted(tid, True)
@@ -115,7 +115,7 @@ class TestHTTPGmailOps(unittest.TestCase):
             return e.code, json.loads(e.read().decode())
 
     def test_compose_star_trash_over_http(self) -> None:
-        code, res = self._post("/api/compose", {"from": "operator@acme.mimp", "to": "ops@acme.mimp", "subject": "Hello", "body": "Body"})
+        code, res = self._post("/api/compose", {"from": "laptop@dirgha.mail", "to": "ops@dirgha.mail", "subject": "Hello", "body": "Body"})
         self.assertEqual(code, 200)
         tid = res["thread"]["id"]
         self.assertEqual(self._post("/api/star", {"thread_id": tid, "starred": True})[0], 200)

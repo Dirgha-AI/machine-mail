@@ -38,7 +38,7 @@ python -m inbox serve --db inbox.db --tls-cert cert.pem --tls-key key.pem
 
 # 3. One app password per device (the secret is printed once, never stored).
 python -m inbox app-password create --db inbox.db \
-  --user operator@acme.mimp --label "K-9 on Pixel" \
+  --user laptop@dirgha.mail --label "K-9 on Pixel" \
   --scope imap,smtp --ttl-days 90
 ```
 
@@ -69,7 +69,7 @@ Manual setup (the client walks the same fields):
 | Server | LAN IP of the machine running Inbox | same |
 | Port | `1143` | `1025` |
 | Security | **STARTTLS** (or TLS/SSL with `--implicit-tls`) | **STARTTLS** |
-| Username | `operator@acme.mimp` | same |
+| Username | `laptop@dirgha.mail` | same |
 | Authentication | Normal password | Normal password |
 | Password | app password with `imap` scope | app password with `smtp` scope |
 
@@ -87,7 +87,7 @@ python -m inbox k9-setup --self-check
 What it does:
 
 - creates (or reuses) a scoped `imap`+`smtp` app password for
-  `operator@demo.mimp` in `inbox-k9-demo.db` (the same `--db` `serve` reads).
+  `phone@dirgha.mail` in `inbox-k9-demo.db` (the same `--db` `serve` reads).
   The gateway stores only the hash, so the throwaway demo secret is kept in
   `inbox-k9-demo.db.k9-secret.json` (mode 0600) to print the same password on
   re-runs; `--rotate` creates a fresh one. Delete the sidecar after the demo.

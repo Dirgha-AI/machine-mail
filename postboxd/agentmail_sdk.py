@@ -416,7 +416,7 @@ class AgentMailClient:
     Drop-In 1-Line Replacement SDK for `AgentMail` (`agentmail.to`) and `Resend`:
         client = AgentMailClient(mesh)
         inbox = client.inboxes.create(handle="sales-agent-01")
-        client.messages.send(inbox_id=inbox["address"], to="ops@acme.mimp", ...)
+        client.messages.send(inbox_id=inbox["address"], to="ops@dirgha.mail", ...)
     """
 
     def __init__(self, mesh: Any) -> None:

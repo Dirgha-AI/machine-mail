@@ -48,7 +48,7 @@ class PostboxNode:
     A complete MIMP / Postboxd node running on a Phone, Laptop, Linux Server, AI Agent, or Robot.
     """
     handle: str
-    org_domain: str = "acme.mimp"
+    org_domain: str = "dirgha.mail"
     enclave_profile: str = "TPM2.0"
     role: str = "member"            # "admin", "server", "worker_machine", "agent"
     busy_pct: int = 10
@@ -447,7 +447,7 @@ class ServerlessOrgMesh:
 
     def __init__(
         self,
-        org_domain: str = "acme.mimp",
+        org_domain: str = "dirgha.mail",
         audit_storage: PostboxStorage | None = None,
         db_dir: str | Path | None = None,
     ) -> None:

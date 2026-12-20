@@ -134,12 +134,12 @@ class TestCleartextPolicy(_TLSCase):
 
     def test_imap_login_rejected_before_starttls(self) -> None:
         passwords, auth = self.make_auth()
-        _record, secret = passwords.create("operator@acme.mimp")
+        _record, secret = passwords.create("laptop@dirgha.mail")
         host, port = self.start_imap(tls=self.tls, auth=auth)
         client = imaplib.IMAP4(host, port)
         try:
             with self.assertRaises(imaplib.IMAP4.error):
-                client.login("operator@acme.mimp", secret)
+                client.login("laptop@dirgha.mail", secret)
         finally:
             client.logout()
 
@@ -160,17 +160,17 @@ class TestCleartextPolicy(_TLSCase):
         try:
             client.starttls(self.client_context())
             with self.assertRaises(imaplib.IMAP4.error):
-                client.login("operator@acme.mimp", "anything")
+                client.login("laptop@dirgha.mail", "anything")
         finally:
             client.logout()
 
     def test_cleartext_gateway_requires_explicit_opt_in_and_works(self) -> None:
         passwords, auth = self.make_auth()
-        _record, secret = passwords.create("operator@acme.mimp")
+        _record, secret = passwords.create("laptop@dirgha.mail")
         host, port = self.start_imap(tls=None, auth=auth, allow_cleartext=True)
         client = imaplib.IMAP4(host, port)
         try:
-            typ, _ = client.login("operator@acme.mimp", secret)
+            typ, _ = client.login("laptop@dirgha.mail", secret)
             self.assertEqual(typ, "OK")
         finally:
             client.logout()
@@ -179,12 +179,12 @@ class TestCleartextPolicy(_TLSCase):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(self.cert, self.key)
         passwords, auth = self.make_auth()
-        _record, secret = passwords.create("operator@acme.mimp")
+        _record, secret = passwords.create("laptop@dirgha.mail")
         host, port = self.start_imap(tls=TLSConfig(mode="starttls"), tls_context=ctx, auth=auth)
         client = imaplib.IMAP4(host, port)
         try:
             client.starttls(self.client_context())
-            typ, _ = client.login("operator@acme.mimp", secret)
+            typ, _ = client.login("laptop@dirgha.mail", secret)
             self.assertEqual(typ, "OK")
         finally:
             client.logout()
@@ -194,7 +194,7 @@ class TestIMAPAuth(_TLSCase):
     def setUp(self) -> None:
         super().setUp()
         self.passwords, self.auth = self.make_auth()
-        self.record, self.secret = self.passwords.create("operator@acme.mimp")
+        self.record, self.secret = self.passwords.create("laptop@dirgha.mail")
         self.host, self.port = self.start_imap(tls=self.tls, auth=self.auth)
 
     def _client(self) -> imaplib.IMAP4:
@@ -205,7 +205,7 @@ class TestIMAPAuth(_TLSCase):
     def test_starttls_login_select_fetch(self) -> None:
         client = self._client()
         try:
-            client.login("operator@acme.mimp", self.secret)
+            client.login("laptop@dirgha.mail", self.secret)
             typ, data = client.select("INBOX")
             self.assertEqual(typ, "OK")
             self.assertEqual(int(data[0]), 6)
@@ -222,7 +222,7 @@ class TestIMAPAuth(_TLSCase):
         client = self._client()
         try:
             client.authenticate(
-                "PLAIN", lambda _challenge: ("\0operator@acme.mimp\0" + self.secret).encode()
+                "PLAIN", lambda _challenge: ("\0laptop@dirgha.mail\0" + self.secret).encode()
             )
             typ, _data = client.select("INBOX")
             self.assertEqual(typ, "OK")
@@ -233,16 +233,16 @@ class TestIMAPAuth(_TLSCase):
         client = self._client()
         try:
             with self.assertRaises(imaplib.IMAP4.error):
-                client.login("operator@acme.mimp", "not-the-secret")
+                client.login("laptop@dirgha.mail", "not-the-secret")
         finally:
             client.logout()
 
     def test_scope_is_enforced(self) -> None:
-        _record, smtp_only = self.passwords.create("operator@acme.mimp", scopes=("smtp",))
+        _record, smtp_only = self.passwords.create("laptop@dirgha.mail", scopes=("smtp",))
         client = self._client()
         try:
             with self.assertRaises(imaplib.IMAP4.error):
-                client.login("operator@acme.mimp", smtp_only)
+                client.login("laptop@dirgha.mail", smtp_only)
         finally:
             client.logout()
 
@@ -252,7 +252,7 @@ class TestIMAPAuth(_TLSCase):
         )
         client = imaplib.IMAP4_SSL(host, port, ssl_context=self.client_context())
         try:
-            typ, _ = client.login("operator@acme.mimp", self.secret)
+            typ, _ = client.login("laptop@dirgha.mail", self.secret)
             self.assertEqual(typ, "OK")
         finally:
             client.logout()
@@ -262,7 +262,7 @@ class TestSMTPAuth(_TLSCase):
     def setUp(self) -> None:
         super().setUp()
         self.passwords, self.auth = self.make_auth()
-        self.record, self.secret = self.passwords.create("operator@acme.mimp")
+        self.record, self.secret = self.passwords.create("laptop@dirgha.mail")
         self.host, self.port = self.start_smtp(tls=self.tls, auth=self.auth)
 
     def test_starttls_login_send(self) -> None:
@@ -272,10 +272,10 @@ class TestSMTPAuth(_TLSCase):
             client.starttls(context=self.client_context())
             client.ehlo()
             self.assertIn("auth", client.esmtp_features)
-            client.login("operator@acme.mimp", self.secret)
+            client.login("laptop@dirgha.mail", self.secret)
             msg = email.message.EmailMessage()
-            msg["From"] = "ops@acme.mimp"
-            msg["To"] = "operator@acme.mimp"
+            msg["From"] = "ops@dirgha.mail"
+            msg["To"] = "laptop@dirgha.mail"
             msg["Subject"] = "SMTP over TLS"
             msg.set_content("hello")
             client.send_message(msg)
@@ -285,19 +285,19 @@ class TestSMTPAuth(_TLSCase):
 
     def test_mail_from_requires_auth(self) -> None:
         with smtplib.SMTP(self.host, self.port, timeout=5) as client:
-            code, _resp = client.docmd("MAIL", "FROM:<ops@acme.mimp>")
+            code, _resp = client.docmd("MAIL", "FROM:<ops@dirgha.mail>")
             self.assertEqual(code, 530)
 
     def test_wrong_password_rejected(self) -> None:
         with smtplib.SMTP(self.host, self.port, timeout=5) as client:
             client.starttls(context=self.client_context())
             with self.assertRaises(smtplib.SMTPAuthenticationError):
-                client.login("operator@acme.mimp", "not-the-secret")
+                client.login("laptop@dirgha.mail", "not-the-secret")
 
     def test_lockout_blocks_even_the_right_password_until_expiry(self) -> None:
         clock = FakeClock()
         passwords, auth = self.make_auth(max_failures=2, lockout_seconds=30, clock=clock)
-        _record, secret = passwords.create("operator@acme.mimp")
+        _record, secret = passwords.create("laptop@dirgha.mail")
         gw = SMTPGateway(self.store, "127.0.0.1", 0, tls=self.tls, auth=auth)
         self.addCleanup(gw.stop)
         host, port = gw.start()
@@ -305,12 +305,12 @@ class TestSMTPAuth(_TLSCase):
             client.starttls(context=self.client_context())
             for _ in range(2):
                 with self.assertRaises(smtplib.SMTPAuthenticationError):
-                    client.login("operator@acme.mimp", "wrong")
+                    client.login("laptop@dirgha.mail", "wrong")
             with self.assertRaises(smtplib.SMTPAuthenticationError) as caught:
-                client.login("operator@acme.mimp", secret)
+                client.login("laptop@dirgha.mail", secret)
             self.assertEqual(caught.exception.smtp_code, 454)
             clock.advance(31)
-            client.login("operator@acme.mimp", secret)
+            client.login("laptop@dirgha.mail", secret)
 
 
 class _ScriptedClient:
@@ -352,7 +352,7 @@ class TestProtocolSessionFixtures(_TLSCase):
 
     def test_imap_client_session(self) -> None:
         passwords, auth = self.make_auth()
-        _record, secret = passwords.create("operator@acme.mimp")
+        _record, secret = passwords.create("laptop@dirgha.mail")
         host, port = self.start_imap(tls=self.tls, auth=auth)
         client = _ScriptedClient(host, port)
         try:
@@ -374,7 +374,7 @@ class TestProtocolSessionFixtures(_TLSCase):
 
             client.send(b"a4 AUTHENTICATE PLAIN\r\n")
             self.assertTrue(client.line().startswith(b"+"))
-            payload = base64.b64encode(b"\x00operator@acme.mimp\x00" + secret.encode())
+            payload = base64.b64encode(b"\x00laptop@dirgha.mail\x00" + secret.encode())
             client.send(payload + b"\r\n")
             self.assertTrue(client.until(b"a4")[-1].startswith(b"a4 OK"))
 
@@ -393,7 +393,7 @@ class TestProtocolSessionFixtures(_TLSCase):
             self.assertTrue(client.until(b"a8")[-1].startswith(b"a8 OK"))
 
             raw = (
-                b"From: append@acme.mimp\r\nTo: operator@acme.mimp\r\n"
+                b"From: append@dirgha.mail\r\nTo: laptop@dirgha.mail\r\n"
                 b"Subject: Appended over IMAP\r\n\r\nhello\r\n"
             )
             client.send(b"a9 APPEND INBOX {" + str(len(raw)).encode() + b"}\r\n")
@@ -409,7 +409,7 @@ class TestProtocolSessionFixtures(_TLSCase):
 
     def test_smtp_submission_session(self) -> None:
         passwords, auth = self.make_auth()
-        _record, secret = passwords.create("operator@acme.mimp")
+        _record, secret = passwords.create("laptop@dirgha.mail")
         host, port = self.start_smtp(tls=self.tls, auth=auth)
         client = _ScriptedClient(host, port)
         try:
@@ -428,18 +428,18 @@ class TestProtocolSessionFixtures(_TLSCase):
             ehlo = client.until(b"250")
             self.assertTrue(any(b"AUTH PLAIN LOGIN" in line for line in ehlo))
 
-            payload = base64.b64encode(b"\x00operator@acme.mimp\x00" + secret.encode())
+            payload = base64.b64encode(b"\x00laptop@dirgha.mail\x00" + secret.encode())
             client.send(b"AUTH PLAIN " + payload + b"\r\n")
             self.assertTrue(client.line().startswith(b"235"))
 
-            client.send(b"MAIL FROM:<ops@acme.mimp>\r\n")
+            client.send(b"MAIL FROM:<ops@dirgha.mail>\r\n")
             self.assertTrue(client.line().startswith(b"250"))
-            client.send(b"RCPT TO:<operator@acme.mimp>\r\n")
+            client.send(b"RCPT TO:<laptop@dirgha.mail>\r\n")
             self.assertTrue(client.line().startswith(b"250"))
             client.send(b"DATA\r\n")
             self.assertTrue(client.line().startswith(b"354"))
             client.send(
-                b"From: ops@acme.mimp\r\nTo: operator@acme.mimp\r\n"
+                b"From: ops@dirgha.mail\r\nTo: laptop@dirgha.mail\r\n"
                 b"Subject: Fixture submission\r\n\r\nbody\r\n.\r\n"
             )
             self.assertTrue(client.line().startswith(b"250"))

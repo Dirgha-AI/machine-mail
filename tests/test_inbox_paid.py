@@ -22,7 +22,7 @@ from inbox.paid import (
 from inbox.server import InboxHTTPServer
 from inbox.store import InboxStore
 
-RECIPIENT = "operator@acme.mimp"
+RECIPIENT = "laptop@dirgha.mail"
 
 
 class TestEngineFixedPrice(unittest.TestCase):
@@ -41,8 +41,8 @@ class TestEngineFixedPrice(unittest.TestCase):
         self.assertEqual(self.ledger.balances.get(RECIPIENT), 150)
 
     def test_free_sender_pays_nothing(self) -> None:
-        self.eng.set_policy(RECIPIENT, base_price_sats=100, free_senders=["ops@acme.mimp"])
-        bid = self.eng.place_bid("th-1", "ops@acme.mimp", RECIPIENT, 100)
+        self.eng.set_policy(RECIPIENT, base_price_sats=100, free_senders=["ops@dirgha.mail"])
+        bid = self.eng.place_bid("th-1", "ops@dirgha.mail", RECIPIENT, 100)
         self.assertEqual(bid["state"], PRIORITY)
         self.assertEqual(bid["amount_sats"], 0)
         self.assertEqual(self.ledger.balances.get(RECIPIENT), None)
@@ -134,7 +134,7 @@ class TestStoreAndMCP(unittest.TestCase):
         self.store = InboxStore()
 
     def test_store_bid_marks_priority_and_stats(self) -> None:
-        code, bid = self.store.place_bid("th-002", "cnc-01@acme.mimp", RECIPIENT, 250)
+        code, bid = self.store.place_bid("th-002", "cnc-01@dirgha.mail", RECIPIENT, 250)
         self.assertEqual(code, 200)
         self.assertEqual(bid["state"], ESCROWED)  # auction policy default
         self.assertFalse(self.store.thread("th-002").get("priority", False))
@@ -192,7 +192,7 @@ class TestHTTPPaid(unittest.TestCase):
         code, pol = self._post("/api/price", {"recipient": RECIPIENT, "base_price_sats": 100, "auction": True, "slots": 1})
         self.assertEqual(code, 200)
         self.assertTrue(pol["auction"])
-        code, bid = self._post("/api/bid", {"thread_id": "th-005", "sender": "drone-04@acme.mimp", "amount_sats": 100})
+        code, bid = self._post("/api/bid", {"thread_id": "th-005", "sender": "drone-04@dirgha.mail", "amount_sats": 100})
         self.assertEqual(code, 200)
         code, res = self._post("/api/auction/close", {"recipient": RECIPIENT})
         self.assertEqual(code, 200)

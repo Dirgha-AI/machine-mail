@@ -101,7 +101,7 @@ class TestRelayIdIngest(unittest.TestCase):
         self.relay = LocalNostrRelayServer("127.0.0.1", 0)
         self.host, self.port = self.relay.start()
         self.client = NostrRelayClient(self.host, self.port)
-        self.hal = HardwareEnclaveHAL(handle="nip01-test", enclave_profile="TPM2.0", org_domain="acme.mimp")
+        self.hal = HardwareEnclaveHAL(handle="nip01-test", enclave_profile="TPM2.0", org_domain="dirgha.mail")
 
     def tearDown(self) -> None:
         self.relay.stop()
@@ -163,13 +163,13 @@ def _canonical_id_of_rumor(rumor: dict) -> str:
 
 class TestProducersEmitCanonicalIds(unittest.TestCase):
     def setUp(self) -> None:
-        self.mesh = ServerlessOrgMesh(org_domain="acme.mimp")
-        self.alice = PostboxNode("alice", "acme.mimp", "TPM2.0", role="admin")
-        self.bob = PostboxNode("bob", "acme.mimp", "TPM2.0", role="server")
+        self.mesh = ServerlessOrgMesh(org_domain="dirgha.mail")
+        self.alice = PostboxNode("alice", "dirgha.mail", "TPM2.0", role="admin")
+        self.bob = PostboxNode("bob", "dirgha.mail", "TPM2.0", role="server")
         for node in (self.alice, self.bob):
             self.mesh.register_node(node)
         self.team = self.mesh.create_team(
-            "eng@acme.mimp", "BROADCAST", [self.alice.address, self.bob.address]
+            "eng@dirgha.mail", "BROADCAST", [self.alice.address, self.bob.address]
         )
 
     def test_crypto_hal_nip59_seal_and_gift_wrap(self) -> None:

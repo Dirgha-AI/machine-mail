@@ -23,7 +23,7 @@ from inbox.mailauth import AppPasswordStore, MailAuth
 from inbox.mailgw import IMAPGateway, TLSConfig, _imap_list, _rfc822
 from inbox.store import InboxStore
 
-USERNAME = "operator@acme.mimp"
+USERNAME = "laptop@dirgha.mail"
 
 
 class _RawClient:
@@ -108,7 +108,7 @@ class _GatewayCase(unittest.TestCase):
         self.addCleanup(raw.close)
         self.assertTrue(raw.line().startswith(b"* OK"))
         raw.send(
-            b'a1 LOGIN "operator@acme.mimp" "' + self.secret.encode("ascii") + b'"\r\n'
+            b'a1 LOGIN "laptop@dirgha.mail" "' + self.secret.encode("ascii") + b'"\r\n'
         )
         self.assertTrue(raw.until(b"a1")[-1].startswith(b"a1 OK"))
         return raw
@@ -247,7 +247,7 @@ class TestK9Fetch(_GatewayCase):
             ]
             self.assertEqual(order, sorted(order))
         # Address list shape in ENVELOPE for the first demo message.
-        self.assertIn(b'((NIL NIL "ops-alerts" "acme.mimp"))', responses[0])
+        self.assertIn(b'((NIL NIL "ops-alerts" "dirgha.mail"))', responses[0])
         # Starred threads surface \\Flagged.
         self.store.set_star(entries[0]["thread"]["id"], True)
         typ, data = m.uid("fetch", "1", "(FLAGS)")
@@ -357,14 +357,14 @@ class TestK9Fetch(_GatewayCase):
             {
                 "id": "th-uni",
                 "subject": subject,
-                "from": "caf\u00e9@acme.mimp",
+                "from": "caf\u00e9@dirgha.mail",
                 "trust": "VERIFIED_MACHINE",
                 "trust_score": 900,
                 "created_at": 1766300000,
                 "messages": [
                     {
                         "id": "m-uni",
-                        "from": "caf\u00e9@acme.mimp",
+                        "from": "caf\u00e9@dirgha.mail",
                         "human_markdown": body,
                         "created_at": 1766300000,
                     }
@@ -386,7 +386,7 @@ class TestK9Fetch(_GatewayCase):
         self.assertEqual(typ, "OK")
         literal = next(part for part in data if isinstance(part, tuple))[1]
         self.assertIn(("Subject: " + subject).encode("utf-8"), literal)
-        self.assertIn(("From: caf\u00e9@acme.mimp").encode("utf-8"), literal)
+        self.assertIn(("From: caf\u00e9@dirgha.mail").encode("utf-8"), literal)
 
         typ, data = m.uid("fetch", uid, "(BODY.PEEK[])")
         self.assertEqual(typ, "OK")

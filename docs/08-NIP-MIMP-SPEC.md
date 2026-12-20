@@ -174,7 +174,7 @@ When a sender has no prior active thread and no `ucan` capability from the recip
 Emitted when a machine completes a physical or computational action (e.g., ZFS scrub completed, kWh delivered, CNC batch finished, freezer temperature logged). Carries the same tag structure as `kind: 1401` plus `["status", "OK" | "ERR", "<receipt_hash>"]` and a required `p256_sig` tag.
 
 ### Kind `1403` — Multi-Machine Team Coordination (`ANYCAST_QUEUE` & `QUORUM_GATE`)
-Used inside a **team epoch group** (`GroupEpochRatchet`; IETF MLS `RFC 9420` / Marmot is roadmap/interop) representing a team inbox (`cnc-jobs@acme.mimp` or `fleet-safety@acme.mimp`):
+Used inside a **team epoch group** (`GroupEpochRatchet`; IETF MLS `RFC 9420` / Marmot is roadmap/interop) representing a team inbox (`cnc-jobs@dirgha.mail` or `fleet-safety@dirgha.mail`):
 - **Anycast Work-Queue Claim (`["team_op", "ANYCAST_CLAIM", "<target_job_rumor_id>", "<worker_load_pct>"]`):**
   When multiple worker nodes subscribe to an `ANYCAST_QUEUE` group, the first eligible idle worker to publish a `kind: 1403` `ANYCAST_CLAIM` inside the group epoch claims the job. In the event of simultaneous claims within the same polling window, all group members deterministically award the lock to `min(SHA256(target_job_rumor_id || claim_rumor_id))`.
 - **Quorum Co-Signature (`["team_op", "QUORUM_COSIGN", "<proposal_rumor_id>"]`):**
@@ -188,12 +188,12 @@ A local loopback bridge (`postboxd` listening on `127.0.0.1:1025` SMTP and `127.
 
 | RFC 5322 MIME Header / Part | `NIP-MIMP` (`kind: 1401`) Field |
 | :--- | :--- |
-| `From: db-prod-01@acme.mimp` | `["from", "db-prod-01@acme.mimp"]` |
-| `To: ops-alerts@acme.mimp` | `["to", "ops-alerts@acme.mimp"]` + `["p", "<resolved_pubkey>"]` |
+| `From: db-prod-01@dirgha.mail` | `["from", "db-prod-01@dirgha.mail"]` |
+| `To: ops-alerts@dirgha.mail` | `["to", "ops-alerts@dirgha.mail"]` + `["p", "<resolved_pubkey>"]` |
 | `Subject: [ZFS] Scrub Complete` | `["subject", "[ZFS] Scrub Complete"]` |
-| `Message-ID: <abc@acme.mimp>` | `rumor.id` (mapped in local IMAP UID cache) |
-| `In-Reply-To: <parent@acme.mimp>` | `["reply", "<parent_rumor_id>"]` |
-| `References: <root@acme.mimp>` | `["thread", "<root_rumor_id>"]` |
+| `Message-ID: <abc@dirgha.mail>` | `rumor.id` (mapped in local IMAP UID cache) |
+| `In-Reply-To: <parent@dirgha.mail>` | `["reply", "<parent_rumor_id>"]` |
+| `References: <root@dirgha.mail>` | `["thread", "<root_rumor_id>"]` |
 | `X-MIMP-Intent: server.health.v1` | `["intent", "server.health.v1"]` |
 | `X-MIMP-P256-Sig: <sig>; pub=<pub>; hw=TPM2.0` | `["p256_sig", "<sig>", "<pub>", "TPM2.0"]` |
 | `text/plain` or `text/markdown` body | `content.human_markdown` |
@@ -212,8 +212,8 @@ A local loopback bridge (`postboxd` listening on `127.0.0.1:1025` SMTP and `127.
   "kind": 1401,
   "tags": [
     ["p", "a5bd4416cdb0281700121c022211133673c0713ee80fe73949babf4119ee1db8"],
-    ["from", "db-prod-01@acme.mimp"],
-    ["to", "ops-alerts@acme.mimp"],
+    ["from", "db-prod-01@dirgha.mail"],
+    ["to", "ops-alerts@dirgha.mail"],
     ["subject", "[ZFS ALERT] Pool tank-01 scrub completed with 0 errors"],
     ["thread", "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"],
     ["intent", "mimp.server.health.v1"],

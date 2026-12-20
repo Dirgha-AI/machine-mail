@@ -9,7 +9,7 @@ Tests all 8 architectural pillars of Postboxd / MIMP v0.1 end-to-end:
   4. Model Context Protocol (`MCP` JSON-RPC 2.0) Agent Tool Execution
   5. CaMeL Prompt-Injection Firewall + NIP-60 Cashu Postage Slashing vs. Auto-Refund
   6. Forward-Secret Ratchet & Rotating Blinded Queue Tags (Defeating Physical Device Capture)
-  7. Multi-Machine Teams (`@acme.mimp`): BROADCAST, ANYCAST_QUEUE, and 2-of-2 QUORUM_GATE
+  7. Multi-Machine Teams (`@dirgha.mail`): BROADCAST, ANYCAST_QUEUE, and 2-of-2 QUORUM_GATE
   8. Instant MLS Device Revocation & Tamper-Evident Merkle Audit Chain (`ESCORT_AUDIT`)
 """
 
@@ -35,17 +35,17 @@ from postboxd.teams import PostboxNode, ServerlessOrgMesh
 
 class TestPostboxdFullStack(unittest.TestCase):
     def setUp(self) -> None:
-        self.mesh = ServerlessOrgMesh(org_domain="acme.mimp")
+        self.mesh = ServerlessOrgMesh(org_domain="dirgha.mail")
         self.cashu = CashuPostageEngine()
 
         # Enroll 6 diverse nodes across phones, laptops, servers, agents, and robots
-        self.salik_phone = PostboxNode("salik-phone", "acme.mimp", "AndroidStrongBox", role="admin")
-        self.cto_laptop = PostboxNode("cto-laptop", "acme.mimp", "AppleSecureEnclave", role="admin")
-        self.db_server = PostboxNode("db-prod-01", "acme.mimp", "TPM2.0", role="server")
-        self.ai_agent = PostboxNode("opencode-agent", "acme.mimp", "TPM2.0", role="agent")
-        self.cnc_01 = PostboxNode("cnc-01", "acme.mimp", "ATECC608B", role="worker_machine", busy_pct=91)
-        self.cnc_02 = PostboxNode("cnc-02", "acme.mimp", "ATECC608B", role="worker_machine", busy_pct=12)
-        self.cnc_03 = PostboxNode("cnc-03", "acme.mimp", "ATECC608B", role="worker_machine", busy_pct=48)
+        self.salik_phone = PostboxNode("salik-phone", "dirgha.mail", "AndroidStrongBox", role="admin")
+        self.cto_laptop = PostboxNode("cto-laptop", "dirgha.mail", "AppleSecureEnclave", role="admin")
+        self.db_server = PostboxNode("db-prod-01", "dirgha.mail", "TPM2.0", role="server")
+        self.ai_agent = PostboxNode("opencode-agent", "dirgha.mail", "TPM2.0", role="agent")
+        self.cnc_01 = PostboxNode("cnc-01", "dirgha.mail", "ATECC608B", role="worker_machine", busy_pct=91)
+        self.cnc_02 = PostboxNode("cnc-02", "dirgha.mail", "ATECC608B", role="worker_machine", busy_pct=12)
+        self.cnc_03 = PostboxNode("cnc-03", "dirgha.mail", "ATECC608B", role="worker_machine", busy_pct=48)
 
         for n in (
             self.salik_phone,
@@ -60,17 +60,17 @@ class TestPostboxdFullStack(unittest.TestCase):
 
         # Create Team Inboxes
         self.mesh.create_team(
-            "ops-alerts@acme.mimp",
+            "ops-alerts@dirgha.mail",
             mode="BROADCAST",
             member_addresses=[self.salik_phone.address, self.cto_laptop.address, self.db_server.address],
         )
         self.mesh.create_team(
-            "cnc-jobs@acme.mimp",
+            "cnc-jobs@dirgha.mail",
             mode="ANYCAST_QUEUE",
             member_addresses=[self.salik_phone.address, self.cnc_01.address, self.cnc_02.address, self.cnc_03.address],
         )
         self.mesh.create_team(
-            "fleet-safety@acme.mimp",
+            "fleet-safety@dirgha.mail",
             mode="QUORUM_GATE",
             member_addresses=[
                 self.salik_phone.address,
@@ -99,7 +99,7 @@ class TestPostboxdFullStack(unittest.TestCase):
         """Unmodified Python smtplib client sends multipart email + binary attachment via 127.0.0.1 SMTP."""
         msg = EmailMessage()
         msg["From"] = self.db_server.address
-        msg["To"] = "ops-alerts@acme.mimp"
+        msg["To"] = "ops-alerts@dirgha.mail"
         msg["Subject"] = "[ZFS] Scrub Completed on tank-01"
         msg["X-MIMP-Intent"] = "server.health.ping"
         msg["X-MIMP-Payload"] = json.dumps({"pool": "tank-01", "scrub_errors": 0})
@@ -167,24 +167,24 @@ class TestPostboxdFullStack(unittest.TestCase):
 
     def test_03_anycast_work_queue_and_2_of_2_quorum_gate(self) -> None:
         """Verify ANYCAST_QUEUE atomic worker job claiming and QUORUM_GATE 2-of-2 hardware co-signing."""
-        # 1. Dispatch machining job to cnc-jobs@acme.mimp -> idle cnc-02 (12% load) must win
+        # 1. Dispatch machining job to cnc-jobs@dirgha.mail -> idle cnc-02 (12% load) must win
         claim = self.mesh.dispatch_email(
             sender_addr=self.salik_phone.address,
-            to_addr="cnc-jobs@acme.mimp",
+            to_addr="cnc-jobs@dirgha.mail",
             subject="Mill Actuator Housing Batch #9",
             intent="manufacturing.job.v1",
             human_markdown="Mill 4 housings from 7075-T6 aluminum.",
             typed_intent={"job_id": "JOB-901", "tolerance_mm": 0.01},
         )
         self.assertEqual(claim["status"], "ANYCAST_JOB_CLAIMED")
-        self.assertEqual(claim["claimed_by"], "cnc-02@acme.mimp")
+        self.assertEqual(claim["claimed_by"], "cnc-02@dirgha.mail")
         self.assertEqual(len(self.cnc_02.storage.list_messages("inbox")), 1)
         self.assertEqual(len(self.cnc_01.storage.list_messages("inbox")), 0)
 
-        # 2. Dispatch fleet spindle RPM limit change to fleet-safety@acme.mimp (requires 2-of-2 admins)
+        # 2. Dispatch fleet spindle RPM limit change to fleet-safety@dirgha.mail (requires 2-of-2 admins)
         step1 = self.mesh.dispatch_email(
             sender_addr=self.salik_phone.address,
-            to_addr="fleet-safety@acme.mimp",
+            to_addr="fleet-safety@dirgha.mail",
             subject="Derate Spindle to 6200 RPM",
             intent="fleet.spindle.derate",
             human_markdown="First admin signature from Salik's Android StrongBox.",
@@ -195,7 +195,7 @@ class TestPostboxdFullStack(unittest.TestCase):
 
         step2 = self.mesh.dispatch_email(
             sender_addr=self.cto_laptop.address,
-            to_addr="fleet-safety@acme.mimp",
+            to_addr="fleet-safety@dirgha.mail",
             subject="Re: Derate Spindle to 6200 RPM [Approve]",
             intent="fleet.spindle.derate",
             human_markdown="Second admin signature from CTO's Apple Secure Enclave.",
@@ -263,7 +263,7 @@ class TestPostboxdFullStack(unittest.TestCase):
             aead_decrypt_key(rx_ratchet.chain_key, ct1)
 
         # 2. MLS Team Revocation test + Merkle Audit Chain verification
-        rev = self.mesh.revoke_member("cnc-jobs@acme.mimp", self.cnc_03.address)
+        rev = self.mesh.revoke_member("cnc-jobs@dirgha.mail", self.cnc_03.address)
         self.assertEqual(rev["new_epoch"], 2)
         self.assertNotIn(self.cnc_03.address, rev["active_members"])
 

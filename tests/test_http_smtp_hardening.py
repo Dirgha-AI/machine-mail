@@ -38,8 +38,8 @@ from postboxd.teams import PostboxNode, ServerlessOrgMesh
 
 
 def _mesh() -> ServerlessOrgMesh:
-    mesh = ServerlessOrgMesh(org_domain="acme.mimp")
-    mesh.register_node(PostboxNode("worker-01", "acme.mimp", "TPM2.0", role="server"))
+    mesh = ServerlessOrgMesh(org_domain="dirgha.mail")
+    mesh.register_node(PostboxNode("worker-01", "dirgha.mail", "TPM2.0", role="server"))
     return mesh
 
 
@@ -161,9 +161,9 @@ class TestSMTPHardening(unittest.TestCase):
     def test_recipient_flood_gets_452(self) -> None:
         with smtplib.SMTP(self.host, self.port, timeout=10) as client:
             client.ehlo()
-            code, _ = client.mail("sender@acme.mimp")
+            code, _ = client.mail("sender@dirgha.mail")
             self.assertEqual(code, 250)
-            codes = [client.rcpt(f"user{i:03d}@acme.mimp")[0] for i in range(101)]
+            codes = [client.rcpt(f"user{i:03d}@dirgha.mail")[0] for i in range(101)]
         self.assertEqual(codes[:100], [250] * 100)
         self.assertEqual(codes[100], 452)
 
@@ -171,7 +171,7 @@ class TestSMTPHardening(unittest.TestCase):
         oversize_body = "X" * (MAX_SMTP_MESSAGE_BYTES + 1024)
         with smtplib.SMTP(self.host, self.port, timeout=30) as client:
             with self.assertRaises(smtplib.SMTPDataError) as ctx:
-                client.sendmail("sender@acme.mimp", ["worker-01@acme.mimp"], oversize_body)
+                client.sendmail("sender@dirgha.mail", ["worker-01@dirgha.mail"], oversize_body)
         self.assertEqual(ctx.exception.smtp_code, 552)
 
 

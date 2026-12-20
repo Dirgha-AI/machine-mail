@@ -101,10 +101,10 @@ x402 exact/upto scheme is the natural rail (USDC on Base).
 ## 4. How to use (API / MCP)
 
 ```http
-POST /api/price   {"recipient":"operator@acme.mimp","base_price_sats":100,"auction":true,"slots":3}
-POST /api/bid     {"thread_id":"th-002","sender":"cnc-01@acme.mimp","amount_sats":250,"rail":"ledger"}
-POST /api/auction/close {"recipient":"operator@acme.mimp"}
-GET  /api/price?recipient=operator@acme.mimp
+POST /api/price   {"recipient":"laptop@dirgha.mail","base_price_sats":100,"auction":true,"slots":3}
+POST /api/bid     {"thread_id":"th-002","sender":"cnc-01@dirgha.mail","amount_sats":250,"rail":"ledger"}
+POST /api/auction/close {"recipient":"laptop@dirgha.mail"}
+GET  /api/price?recipient=laptop@dirgha.mail
 GET  /api/bids
 ```
 

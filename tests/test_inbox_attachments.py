@@ -68,7 +68,7 @@ class TestStoreComposeAttachments(unittest.TestCase):
         b64 = base64.b64encode(b"report bytes").decode()
         code, meta = self.store.attach("report.txt", "text/plain", b64)
         self.assertEqual(code, 200)
-        code, res = self.store.compose("operator@acme.mimp", "ops@acme.mimp", "With file", "see attached", attachments=[meta["hash"]])
+        code, res = self.store.compose("laptop@dirgha.mail", "ops@dirgha.mail", "With file", "see attached", attachments=[meta["hash"]])
         self.assertEqual(code, 200)
         tid = res["thread"]["id"]
         t = self.store.thread(tid)
@@ -76,7 +76,7 @@ class TestStoreComposeAttachments(unittest.TestCase):
         self.assertEqual(res["thread"]["attachments"], 1)
 
     def test_unknown_attachment_hash_rejected(self) -> None:
-        code, payload = self.store.compose("operator@acme.mimp", "ops@acme.mimp", "Bad", "x", attachments=["0" * 64])
+        code, payload = self.store.compose("laptop@dirgha.mail", "ops@dirgha.mail", "Bad", "x", attachments=["0" * 64])
         self.assertEqual(code, 400)
         self.assertIn("unknown attachment", payload["error"])
 

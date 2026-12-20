@@ -10,7 +10,7 @@ import unittest
 from inbox.paid import FiatInvoiceRail, PaidInboxEngine, PRIORITY, ESCROWED, X402Rail
 from inbox.store import InboxStore
 
-RECIPIENT = "operator@acme.mimp"
+RECIPIENT = "laptop@dirgha.mail"
 SECRET = "whsec_replay"
 
 
@@ -56,7 +56,7 @@ class TestAutoCaptureOnSettlement(unittest.TestCase):
         return self.store.handle_fiat_webhook(payload, _stripe_sig(payload), SECRET, "stripe")
 
     def test_fixed_price_fiat_bid_captured_after_webhook(self) -> None:
-        code, bid = self.store.place_bid("th-001", "ops@acme.mimp", RECIPIENT, 80, rail="fiat")
+        code, bid = self.store.place_bid("th-001", "ops@dirgha.mail", RECIPIENT, 80, rail="fiat")
         self.assertEqual(code, 200)
         self.assertEqual(bid["state"], ESCROWED)
         inv = bid["receipt"]["invoice_id"]
@@ -73,7 +73,7 @@ class TestAutoCaptureOnSettlement(unittest.TestCase):
 
     def test_auction_fiat_bid_waits_for_close(self) -> None:
         self.store.set_price_policy(RECIPIENT, base_price_sats=50, auction=True, slots=1)
-        code, bid = self.store.place_bid("th-002", "cnc-01@acme.mimp", RECIPIENT, 90, rail="fiat")
+        code, bid = self.store.place_bid("th-002", "cnc-01@dirgha.mail", RECIPIENT, 90, rail="fiat")
         self.assertEqual(code, 200)
         inv = bid["receipt"]["invoice_id"]
         code, res = self._webhook(inv)
@@ -86,7 +86,7 @@ class TestAutoCaptureOnSettlement(unittest.TestCase):
 
     def test_x402_settle_through_store(self) -> None:
         self.store.set_price_policy(RECIPIENT, base_price_sats=50, auction=False)
-        code, bid = self.store.place_bid("th-005", "drone-04@acme.mimp", RECIPIENT, 70, rail="x402")
+        code, bid = self.store.place_bid("th-005", "drone-04@dirgha.mail", RECIPIENT, 70, rail="x402")
         self.assertEqual(code, 200)
         inv = bid["receipt"]["invoice_id"]
         code, res = self.store.handle_x402_settled(inv, "0xdead")

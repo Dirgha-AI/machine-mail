@@ -111,7 +111,7 @@ python -m inbox serve --port 8090
 - **K-9 Mail / Thunderbird** connect through the TLS-required IMAP4rev1 + SMTP gateway using scoped app passwords. One command prints the setup card, generates a self-signed P-256 certificate, probes free ports and prints the matching `serve` line:
 
   ```bash
-  python -m inbox k9-setup --user operator@acme.mimp --self-check
+  python -m inbox k9-setup --user laptop@dirgha.mail --self-check
   ```
 
   The gateway is protocol-tested; a physical-device run is still pending.

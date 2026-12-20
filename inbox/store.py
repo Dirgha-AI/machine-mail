@@ -37,7 +37,7 @@ class InboxStore:
         self.verification = VerificationCenter()
         self.paid = PaidInboxEngine(default_rails())
         # Default policy: the operator's inbox accepts paid priority messages.
-        self.paid.set_policy("operator@acme.mimp", base_price_sats=100, auction=True, slots=3)
+        self.paid.set_policy("laptop@dirgha.mail", base_price_sats=100, auction=True, slots=3)
         snapshot = self.persistence.load_snapshot() if self.persistence else None
         if snapshot:
             self._restore(snapshot)
@@ -379,7 +379,7 @@ class InboxStore:
             thread = {
                 "id": tid,
                 "subject": thread_subject,
-                "from": msg.get("from") or "unknown@acme.mimp",
+                "from": msg.get("from") or "unknown@dirgha.mail",
                 "from_did": msg.get("from_did", ""),
                 "trust": trust,
                 "trust_score": int(trust_score),
@@ -421,7 +421,7 @@ class InboxStore:
                     return 404, {"error": "thread to reply to not found"}
                 n = len(thread["messages"]) + 1
                 msg = {
-                    "id": f"{thread['id']}-r{n}", "from": from_addr or f"operator@{self.org}",
+                    "id": f"{thread['id']}-r{n}", "from": from_addr or f"laptop@{self.org}",
                     "from_did": "did:key:zQ3shOperator", "trust": VERIFIED_MACHINE, "trust_score": 900,
                     "intent": "mail.reply.v1", "human_markdown": body or "",
                     "typed_intent": {"command": "mail.reply.v1", "args": {"to": to_addr, "in_reply_to": thread["messages"][-1]["id"]}},
@@ -438,7 +438,7 @@ class InboxStore:
             mid = f"m-c{n:03d}"
             msg = {
                 "id": mid,
-                "from": from_addr or f"operator@{self.org}",
+                "from": from_addr or f"laptop@{self.org}",
                 "from_did": "did:key:zQ3shOperator",
                 "trust": VERIFIED_MACHINE,
                 "trust_score": 900,
@@ -548,7 +548,7 @@ class InboxStore:
                 "stats": self._stats(),
                 "threads": [self._thread_summary(t) for t in self.threads],
                 "avatars": self._list_avatars_locked(),
-                "price_policy": self.get_price_policy("operator@acme.mimp"),
+                "price_policy": self.get_price_policy("laptop@dirgha.mail"),
             }
 
     def thread(self, thread_id: str) -> dict[str, Any] | None:
@@ -782,5 +782,5 @@ class InboxStore:
             self.events.clear()
             self.verification = VerificationCenter()
             self.paid = PaidInboxEngine(default_rails())
-            self.paid.set_policy("operator@acme.mimp", base_price_sats=100, auction=True, slots=3)
+            self.paid.set_policy("laptop@dirgha.mail", base_price_sats=100, auction=True, slots=3)
             self._persist()

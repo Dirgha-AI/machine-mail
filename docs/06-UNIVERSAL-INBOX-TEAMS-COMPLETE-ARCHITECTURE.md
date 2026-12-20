@@ -50,7 +50,7 @@ Just as `tailscaled` creates a virtual network interface (`tailscale0`) so unmod
 
 ### 1.3 What About Emailing Legacy `@gmail.com` or `@company.com`?
 While device-to-device and org-internal traffic is **100% P2P (zero middlemen)**, users occasionally need a device to email an external human still on legacy Gmail:
-- **Outbound/Inbound Bridge Relay (Optional):** An org can toggle an optional SMTP gateway plugin (self-hosted Stalwart/Mox on one VPS or a community bridge) that translates `forklift-04@acme.mimp` ↔ `forklift-04@acme.com` with automatic DKIM signing. Inside the `.mimp` network, no DNS or SMTP server is ever touched.
+- **Outbound/Inbound Bridge Relay (Optional):** An org can toggle an optional SMTP gateway plugin (self-hosted Stalwart/Mox on one VPS or a community bridge) that translates `forklift-04@dirgha.mail` ↔ `forklift-04@acme.com` with automatic DKIM signing. Inside the `.mimp` network, no DNS or SMTP server is ever touched.
 
 ---
 
@@ -61,28 +61,28 @@ In the real world, devices do not live as isolated islands—they belong to a **
 ### 2.1 The Cryptographic Org Tree (`Root Quorum` -> `UCAN Delegation` -> `epoch-key groups`)
 
 ```
-                    [ ORG ROOT IDENTITY: @acme.mimp ]
+                    [ ORG ROOT IDENTITY: @dirgha.mail ]
                     did:key:z6MkAcmeRoot (2-of-3 Hardware Keys:
                     Founder YubiKey + CTO Passkey + Offline Backup)
                                    |
           +------------------------+------------------------+
           | (Signs Org Directory CRDT & UCAN Capabilities)  |
           v                                                 v
-  [ TEAM: #infra-ops@acme.mimp ]                   [ TEAM: #fleet-west@acme.mimp ]
+  [ TEAM: #infra-ops@dirgha.mail ]                   [ TEAM: #fleet-west@dirgha.mail ]
   (team epoch group #42; GroupEpochRatchet)        (team epoch group #19; GroupEpochRatchet)
-   |-- salik-thinkpad@acme.mimp (Admin)             |-- dispatch-agent@acme.mimp (AI Dispatcher)
-   |-- salik-pixel9@acme.mimp   (Admin)             |--solar-inv-09@acme.mimp   (Inverter)
-   |-- db-prod-01@acme.mimp     (Linux Server)      |-- cargo-drone-04@acme.mimp (Quadcopter)
-   |-- nas-backup@acme.mimp     (Synology NAS)      |-- knee-act-L1@acme.mimp    (Humanoid Joint)
+   |-- salik-thinkpad@dirgha.mail (Admin)             |-- dispatch-agent@dirgha.mail (AI Dispatcher)
+   |-- salik-pixel9@dirgha.mail   (Admin)             |--solar-inv-09@dirgha.mail   (Inverter)
+   |-- db-prod-01@dirgha.mail     (Linux Server)      |-- cargo-drone-04@dirgha.mail (Quadcopter)
+   |-- nas-backup@dirgha.mail     (Synology NAS)      |-- knee-act-L1@dirgha.mail    (Humanoid Joint)
 ```
 
 1. **Human-Readable Team & Device Names Without ICANN DNS:**
    - When you run `postbox org init acme`, your hardware key creates `did:key:z6MkAcmeRoot` and a **Signed Org Directory Manifest** (replicated across all devices in your org via epoch-key group sync / Willow CRDT).
-   - Inside your org, every member device resolves `db-prod-01@acme.mimp` or `alerts@acme.mimp` directly from the signed local directory in **0.05 ms** (offline-capable!).
+   - Inside your org, every member device resolves `db-prod-01@dirgha.mail` or `alerts@dirgha.mail` directly from the signed local directory in **0.05 ms** (offline-capable!).
    - Externally, anyone can address `salik@acme.did:key:z6MkAcmeRoot` without paying ICANN a dime.
 2. **3-Second Device Onboarding (`postbox org join`):**
    - On a new server or robot: run `postbox org join <one-time-invite-code>` (or scan a QR code from your phone).
-   - Your phone verifies the new device's **factory X.509 P-256 silicon certificate**, assigns its human alias (`db-prod-02@acme.mimp`), issues its **UCAN capability certificate** (what it is allowed to email and what commands it can accept), and commits its key package into the relevant **team epoch groups** (RFC 9420 MLS via OpenMLS is roadmap).
+   - Your phone verifies the new device's **factory X.509 P-256 silicon certificate**, assigns its human alias (`db-prod-02@dirgha.mail`), issues its **UCAN capability certificate** (what it is allowed to email and what commands it can accept), and commits its key package into the relevant **team epoch groups** (RFC 9420 MLS via OpenMLS is roadmap).
 3. **Instant Cryptographic Revocation (<100 ms):**
    - If a laptop is stolen, an employee leaves, or a field drone is captured: run `postbox org revoke cargo-drone-04`.
    - This publishes a **revoke / epoch-rotation commit** and updates the signed Org Revocation List. The epoch ratchet immediately derives a new epoch key across all remaining devices that the compromised device mathematically cannot compute.
@@ -95,10 +95,10 @@ Unlike traditional email distribution lists (`all@company.com`), `@<org>.mimp` t
 
 | Team Inbox Mode | Address Example | How It Works Under the Hood | Real-World Use Case |
 | :--- | :--- | :--- | :--- |
-| **1. `BROADCAST` (epoch key)** | `ops-alerts@acme.mimp` | Encrypted once with the group's current epoch key; every subscribed phone, laptop, and logging server decrypts it locally (RFC 9420 TreeKEM $O(\log N)$ scaling is roadmap). | Server RAID failure alerts, fleet safety bulletins, daily telemetry summaries. |
-| **2. `ANYCAST_QUEUE` (Atomic Claim Lock)** | `cnc-jobs@acme.mimp` or `render-pool@acme.mimp` | All 8 worker machines in the team receive the job email. Each idle machine evaluates its local capability/load and races to publish a tiny signed **epoch-group claim (`claim_lock: job_id`)**. The first valid claim timestamp/hash wins; the other 7 machines automatically mark the email `CLAIMED_BY_PEER` and stand down. | Dispatching a G-code machining job to a pool of 8 CNC mills, or assigning a compute/coding ticket to a pool of 5 local OpenCode agent boxes. |
-| **3. `QUORUM_GATE` ($K$-of-$M$ Co-Sign)** | `prod-deploy@acme.mimp` or `safety-override@acme.mimp` | Target machines (`db-prod-01` or `robot-fleet`) refuse to execute high-risk intents unless the email thread contains **$K$-of-$M$ distinct hardware `P-256` signatures** from members of `@admins.acme.mimp`. | Pushing a firmware update to 50 actuators, unlocking a physical warehouse gate, or rotating root keys—requires 2 engineers to tap Reply + Biometric Approve on their phones. |
-| **4. `ESCORT_AUDIT` (Auto-Twin Logging)** | `audit-trail@acme.mimp` | Every command or receipt (`kind: 1402`) exchanged between machines in the org is automatically blind-copied into an append-only, Merkle-linked local archive on the org's NAS (`nas-backup@acme.mimp`). | Tamper-evident black-box flight recorder for ISO/OSHA robotics compliance and financial audits. |
+| **1. `BROADCAST` (epoch key)** | `ops-alerts@dirgha.mail` | Encrypted once with the group's current epoch key; every subscribed phone, laptop, and logging server decrypts it locally (RFC 9420 TreeKEM $O(\log N)$ scaling is roadmap). | Server RAID failure alerts, fleet safety bulletins, daily telemetry summaries. |
+| **2. `ANYCAST_QUEUE` (Atomic Claim Lock)** | `cnc-jobs@dirgha.mail` or `render-pool@dirgha.mail` | All 8 worker machines in the team receive the job email. Each idle machine evaluates its local capability/load and races to publish a tiny signed **epoch-group claim (`claim_lock: job_id`)**. The first valid claim timestamp/hash wins; the other 7 machines automatically mark the email `CLAIMED_BY_PEER` and stand down. | Dispatching a G-code machining job to a pool of 8 CNC mills, or assigning a compute/coding ticket to a pool of 5 local OpenCode agent boxes. |
+| **3. `QUORUM_GATE` ($K$-of-$M$ Co-Sign)** | `prod-deploy@dirgha.mail` or `safety-override@dirgha.mail` | Target machines (`db-prod-01` or `robot-fleet`) refuse to execute high-risk intents unless the email thread contains **$K$-of-$M$ distinct hardware `P-256` signatures** from members of `@admins.dirgha.mail`. | Pushing a firmware update to 50 actuators, unlocking a physical warehouse gate, or rotating root keys—requires 2 engineers to tap Reply + Biometric Approve on their phones. |
+| **4. `ESCORT_AUDIT` (Auto-Twin Logging)** | `audit-trail@dirgha.mail` | Every command or receipt (`kind: 1402`) exchanged between machines in the org is automatically blind-copied into an append-only, Merkle-linked local archive on the org's NAS (`nas-backup@dirgha.mail`). | Tamper-evident black-box flight recorder for ISO/OSHA robotics compliance and financial audits. |
 
 ---
 

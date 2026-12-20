@@ -250,7 +250,7 @@ class TestVerificationHTTPFlow(unittest.TestCase):
 
     def test_e2e_quarantine_split_view_flow(self) -> None:
         self._post("/api/reset", {})
-        address = "ops-alerts@acme.mimp"
+        address = "ops-alerts@dirgha.mail"
         old_fp, new_fp = "11" * 20, "22" * 20
 
         code, payload = self._get("/api/verification")

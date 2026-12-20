@@ -50,8 +50,8 @@ def _sign_event(ev: dict, priv_hex: str) -> dict:
 
 class TestNip59WireConformance(unittest.TestCase):
     def setUp(self) -> None:
-        self.alice = HardwareEnclaveHAL(handle="alice", enclave_profile="TPM2.0", org_domain="acme.mimp")
-        self.bob = HardwareEnclaveHAL(handle="bob", enclave_profile="TPM2.0", org_domain="acme.mimp")
+        self.alice = HardwareEnclaveHAL(handle="alice", enclave_profile="TPM2.0", org_domain="dirgha.mail")
+        self.bob = HardwareEnclaveHAL(handle="bob", enclave_profile="TPM2.0", org_domain="dirgha.mail")
 
     def _mimp_wrap(self, **kwargs) -> tuple[dict, dict]:
         defaults = dict(
@@ -384,8 +384,8 @@ class TestNip17InboxBridge(unittest.TestCase):
         self.relay = LocalNostrRelayServer("127.0.0.1", 0)
         self.host, self.port = self.relay.start()
         self.ws_url = f"ws://{self.host}:{self.port}"
-        self.sender = HardwareEnclaveHAL(handle="sender", org_domain="acme.mimp")
-        self.receiver = HardwareEnclaveHAL(handle="receiver", org_domain="acme.mimp")
+        self.sender = HardwareEnclaveHAL(handle="sender", org_domain="dirgha.mail")
+        self.receiver = HardwareEnclaveHAL(handle="receiver", org_domain="dirgha.mail")
         self.store = InboxStore(threads=[])
 
     def tearDown(self) -> None:

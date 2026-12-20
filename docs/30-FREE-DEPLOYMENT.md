@@ -48,7 +48,7 @@ python3 -m inbox serve --port 8090 --db ./inbox.db --no-mailgw
   persists in SQLite (WAL mode).
 
 **Verified on this machine (2026-12-19):** `python -m inbox serve --port 18090 --db
-<temp> --no-mailgw` → `GET /healthz` returned `200 {"ok": true, "org": "acme.mimp",
+<temp> --no-mailgw` → `GET /healthz` returned `200 {"ok": true, "org": "dirgha.mail",
 "threads": 6, ...}` and `GET /` returned `200` (HTML console). Port 18090 was used
 only because another process already listened on 8090 during the check.
 

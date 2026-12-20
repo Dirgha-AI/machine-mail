@@ -13,7 +13,7 @@ CLASS_ONLY = "CLASS_ONLY"
 UNVERIFIED_LEGACY = "UNVERIFIED_LEGACY"
 QUARANTINED = "QUARANTINED"
 
-ORG = "acme.mimp"
+ORG = "dirgha.mail"
 
 
 def _did(seed: str) -> str:
@@ -26,7 +26,7 @@ def build_demo_threads(now: int | None = None) -> list[dict]:
         {
             "id": "th-001",
             "subject": "Health audit request: db-prod-01",
-            "from": "ops-alerts@acme.mimp",
+            "from": "ops-alerts@dirgha.mail",
             "from_did": _did("opsAlert00000000000000000000000000000000000000000000"),
             "trust": VERIFIED_MACHINE,
             "trust_score": 912,
@@ -34,7 +34,7 @@ def build_demo_threads(now: int | None = None) -> list[dict]:
             "messages": [
                 {
                     "id": "m-001",
-                    "from": "ops-alerts@acme.mimp",
+                    "from": "ops-alerts@dirgha.mail",
                     "from_did": _did("opsAlert00000000000000000000000000000000000000000000"),
                     "trust": VERIFIED_MACHINE,
                     "trust_score": 912,
@@ -50,7 +50,7 @@ def build_demo_threads(now: int | None = None) -> list[dict]:
         {
             "id": "th-002",
             "subject": "[AGENT] CNC-01 spindle warm-up request",
-            "from": "cnc-01@acme.mimp",
+            "from": "cnc-01@dirgha.mail",
             "from_did": _did("cncOne0000000000000000000000000000000000000000000000"),
             "trust": VERIFIED_MACHINE,
             "trust_score": 868,
@@ -58,7 +58,7 @@ def build_demo_threads(now: int | None = None) -> list[dict]:
             "messages": [
                 {
                     "id": "m-002",
-                    "from": "cnc-01@acme.mimp",
+                    "from": "cnc-01@dirgha.mail",
                     "from_did": _did("cncOne0000000000000000000000000000000000000000000000"),
                     "trust": VERIFIED_MACHINE,
                     "trust_score": 868,
@@ -125,7 +125,7 @@ def build_demo_threads(now: int | None = None) -> list[dict]:
         {
             "id": "th-005",
             "subject": "Drone-04 battery telemetry",
-            "from": "drone-04@acme.mimp",
+            "from": "drone-04@dirgha.mail",
             "from_did": _did("droneFour00000000000000000000000000000000000000000"),
             "trust": VERIFIED_MACHINE,
             "trust_score": 845,
@@ -133,7 +133,7 @@ def build_demo_threads(now: int | None = None) -> list[dict]:
             "messages": [
                 {
                     "id": "m-005",
-                    "from": "drone-04@acme.mimp",
+                    "from": "drone-04@dirgha.mail",
                     "from_did": _did("droneFour00000000000000000000000000000000000000000"),
                     "trust": VERIFIED_MACHINE,
                     "trust_score": 845,

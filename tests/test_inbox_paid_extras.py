@@ -20,7 +20,7 @@ from inbox.paid import (
 )
 from inbox.store import InboxStore
 
-RECIPIENT = "operator@acme.mimp"
+RECIPIENT = "laptop@dirgha.mail"
 
 
 class TestX402Rail(unittest.TestCase):

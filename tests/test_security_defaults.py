@@ -32,7 +32,7 @@ class TestLoopbackDefault(unittest.TestCase):
         from postboxd.bridges import LoopbackJMAPServer
         from postboxd.teams import ServerlessOrgMesh
 
-        mesh = ServerlessOrgMesh(org_domain="acme.mimp")
+        mesh = ServerlessOrgMesh(org_domain="dirgha.mail")
         server = LoopbackJMAPServer(mesh)  # no host -> default
         host, _port = server.start()
         try:
