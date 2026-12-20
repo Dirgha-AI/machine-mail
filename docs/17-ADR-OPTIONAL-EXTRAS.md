@@ -2,8 +2,8 @@
 
 - **Status:** proposed
 - **Date:** 2026-12-19
-- **Related:** `docs/13-LANDSCAPE-AUDIT.md` (architecture consequence "stdlib core +
-  optional extras/sidecars"), `docs/16-EPIC-SPRINT-PLAN.md`
+- **Related:** architecture consequence "stdlib core +
+  optional extras/sidecars"
 - **Touches:** `postboxd/email_interop.py` (section 6, optional hooks). The
   `[project.optional-dependencies]` declaration in `pyproject.toml` is a
   follow-up change and is intentionally not part of this ADR's write area.
@@ -304,6 +304,5 @@ True
 - pyserial - PyPI: <https://pypi.org/project/pyserial/>,
   source: <https://github.com/pyserial/pyserial> (BSD-3-Clause, 3.5,
   2020-11-23)
-- Machine Mail landscape audit: `docs/13-LANDSCAPE-AUDIT.md`
 - Project pattern for simulating absence: `tests/test_transport.py`,
   `tests/test_radio_bridge.py` (`mock.patch.dict(sys.modules, {...: None})`)

@@ -219,7 +219,7 @@ The web console is installable: `/manifest.webmanifest`, `/sw.js` (cache
 ## 8. What is still needed for real internet mail
 
 - A public domain with MX, SPF, DKIM, DMARC and a reachable SMTP relay - out of
-  scope for a laptop demo. Options: run **chatmail/relay** (MIT) or a
+  scope for a local demo. Options: run **chatmail/relay** (MIT) or a
   **Stalwart** sidecar (AGPL, binary only) and bridge it to Inbox.
 - A publicly trusted certificate (ACME) instead of a self-signed one, and a
   reverse proxy for the HTTP console.

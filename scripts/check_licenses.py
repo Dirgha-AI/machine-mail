@@ -69,7 +69,7 @@ def check(project_dir: Path = REPO_ROOT) -> dict[str, object]:
     if runtime:
         raise LicenseError(
             f"runtime dependencies must stay empty, found {runtime!r}; "
-            "the core is stdlib-only (see AGENTS.md)"
+            "the core is stdlib-only (see CONTRIBUTING.md)"
         )
 
     # 2. Project license expression.

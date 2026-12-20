@@ -76,7 +76,7 @@ This is exactly the "condition leaves are per-mint" caveat in
 
 ## Reproducing
 
-Laptop (stdlib only, always works):
+Local (stdlib only, always works):
 
 ```
 python scripts/cashu_mint_check.py --self-check

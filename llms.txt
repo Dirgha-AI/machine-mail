@@ -2,7 +2,7 @@
 
 > Sovereign inboxes for machines and AI agents: self-certifying did:key identity, sealed mail over open Nostr relays, an agent-safe gate, and paid priority.
 
-Machine Mail is a Dirgha project: a zero-dependency Python 3.11+ inbox stack made of `postboxd` (MIMP protocol, crypto and relay daemon), Dirgha Inbox (`python -m inbox`, web console and server) and a 24-tool MCP server. This file is a compact guide for AI systems and humans. The repository `Dirgha-AI/machine-mail` is private at the time of writing.
+Machine Mail is a Dirgha project: a zero-dependency Python 3.11+ inbox stack made of `postboxd` (MIMP protocol, crypto and relay daemon), Dirgha Inbox (`python -m inbox`, web console and server) and a 24-tool MCP server. This file is a compact guide for AI systems and humans.
 
 ## Docs
 
@@ -26,7 +26,6 @@ Machine Mail is a Dirgha project: a zero-dependency Python 3.11+ inbox stack mad
 
 ## Key files
 
-- [AGENTS.md](AGENTS.md): instructions for coding agents working in this repository.
 - [CITATION.cff](CITATION.cff): citation metadata for the software.
 - [CHANGELOG.md](CHANGELOG.md): release notes.
 - [CONTRIBUTING.md](CONTRIBUTING.md): development setup, style and PR checklist.
@@ -47,16 +46,14 @@ Machine Mail is a Dirgha project: a zero-dependency Python 3.11+ inbox stack mad
 - Quickstart: `python -m inbox serve --port 8090`, then open http://127.0.0.1:8090/ (or `docker compose up --build`).
 - MCP: 24 tools; `python -m inbox mcp` (stdio), `POST /mcp`, or `python -m inbox mcp --api http://127.0.0.1:8090` to bridge to a running server. Tools include `inbox_list_threads`, `inbox_get_thread`, `inbox_triage_thread`, `inbox_compose`, `inbox_act`, `inbox_run_swarm`, `inbox_place_bid`, `inbox_attach` and `inbox_import_rumor`; resource `inbox://taxonomy`.
 - Tests: 1,150 test functions across 88 test modules. CI matrix: Ubuntu 3.11 / 3.12 / 3.13 + Windows 3.12 + audit gates, last verified green on `main` at `dcef8eb`.
-- Docs: 46 files in `docs/`.
+- Docs: 31 Markdown files in `docs/` (plus `claim-evidence-map.tsv` and `sbom.cdx.json`).
 - Paper: `paper/paper.pdf`, v0.1.1 preprint, 60 references.
 - Dated observations: live public Nostr relay round trip 2026-12-20; K-9 Mail on Android 2026-12-21 (INBOX and Sent synced, replies arrive as new UIDs).
-- Repository status: `Dirgha-AI/machine-mail` is private at the time of writing.
 - Limits: not production-ready and not independently audited. No independent security audit; pure-Python curve math is not constant-time; `FACTORY_CA_IS_DEMO`; payment rails are mock-tested with no live keys; refund-on-reply and slash are escrow-engine methods not yet called by the compose reply path; legacy internet mail needs a domain + MX/DKIM gateway; BLE/LoRa/Iroh are framing models or optional extras; MLS lives in an OpenMLS sidecar (in-process epochs are a ratchet, not RFC 9420); no native Android APK (PWA + K-9 gateway); IMAP exposes only INBOX and Sent with positional UIDs and no per-user mailbox isolation yet; `INBOX_AUTH_KEYS` protects API/MCP clients only, not the browser console; NIP-59 third-party wire interop is not tested.
 
 ## Optional
 
 - [README FAQ](README.md#faq): short answers for AI answer engines and new readers.
 - [Screenshots](docs/screenshots/inbox-main.png): console views (main, mobile, quarantine, light, thread).
-- [Release checklist](docs/35-RELEASE-CHECKLIST.md): owner-gated release steps.
 - [Reproducible builds](docs/34-REPRODUCIBLE-BUILDS.md): deterministic wheel/sdist builds and SBOM.
-- [Self-audit fix log](docs/33-SELF-AUDIT-FIX-LOG.md): issues found and fixed during internal self-audit.
+- [Release guide](RELEASE.md): version sources, SBOM, tagging and release steps.

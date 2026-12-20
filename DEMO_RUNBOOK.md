@@ -1,9 +1,8 @@
 # DEMO RUNBOOK — Machine Mail / Dirgha Inbox
 
-One page, exact commands, for recording the 4-minute demo and checking the phone.
-Run everything from the repo root (`D:\Projects\Public\machine-mail`). `py` is the
-Python launcher on this laptop (currently Python 3.13.0; the repo also runs on
-Python 3.12 via `C:\Users\ABC\AppData\Roaming\uv\python\cpython-3.12.6-windows-x86_64-none\python.exe`).
+One page, exact commands, for a 4-minute walkthrough and for checking the phone.
+Run everything from the repository root. The examples use `py` (the Python
+launcher on Windows); substitute `python3` on Linux or macOS (Python 3.11+).
 
 ---
 
@@ -19,7 +18,7 @@ empty.
 
 ---
 
-## 2. Run the server (Terminal 1 — the main demo)
+## 2. Run the server (Terminal 1 — the main walkthrough)
 
 ```powershell
 py -m inbox serve --port 8090 --db inbox.db --no-mailgw
@@ -51,17 +50,17 @@ Manual settings for the phone (what the card prints):
 
 | Field | Value |
 |---|---|
-| IMAP server | `<laptop LAN or tailnet IP>` · port from the card (e.g. `1143`) |
+| IMAP server | `<host LAN or tailnet IP>` · port from the card (e.g. `1143`) |
 | IMAP security | TLS/SSL — accept the self-signed certificate warning on first connect |
-| SMTP server | `<laptop LAN or tailnet IP>` · port from the card (e.g. `14670`; candidates 1025, 14670, 15870) |
+| SMTP server | `<host LAN or tailnet IP>` · port from the card (e.g. `14670`; candidates 1025, 14670, 15870) |
 | SMTP security | TLS/SSL — accept the self-signed certificate warning |
 | Username | `laptop@dirgha.mail` (the `--user` value) |
 | Password | the app password printed by `k9-setup` (printed on the card; reused on re-runs via the throwaway secret sidecar) |
 
 Always start the server with the exact `serve` line `k9-setup` prints — it
-includes `--implicit-tls` and the probed ports (on this laptop SMTP 1025 is
+includes `--implicit-tls` and the probed ports (on Windows, SMTP 1025 can be
 blocked and falls back to 14670). Note the printed line starts with `python`;
-on this laptop replace that with `py`.
+replace that with `py` on Windows.
 
 The gateway exposes **INBOX** (every message as its own UID in chronological
 order) and a **Sent** mailbox advertised with the `\Sent` special-use flag;
@@ -97,7 +96,7 @@ py -m inbox nostr-sync --relays wss://relay.primal.net --priv-hex $env:RECV_PRIV
 Expected JSON: `"status": "PULL_COMPLETE"`, `"imported": 1`, relay entry lists
 `"thread_ids": ["th-imp-001"]`. The imported thread's subject shows the intent id
 (`mail.compose.v1`) and its triage may read quarantine/reject by design — the
-on-camera point is the `VERIFIED_MACHINE` badge and trust 850.
+point is the `VERIFIED_MACHINE` badge and trust 850.
 
 **Show it in a second console** (Terminal 3):
 
@@ -132,9 +131,9 @@ The server speaks JSON-RPC over stdio: send `initialize`, then
 
 ---
 
-## 6. Phone setup (private HTTPS for the PWA)
+## 6. Phone setup (HTTPS for the PWA)
 
-**Recommended — Tailscale (private):**
+**Recommended — Tailscale (private tailnet):**
 
 ```powershell
 tailscale serve --bg 8090
@@ -147,16 +146,16 @@ Open `https://<machine-name>.<tailnet-name>.ts.net` on the phone → Chrome menu
 
 **Not recommended for real data — Cloudflare quick tunnel:**
 
-`cloudflared` is not installed on this laptop by default. If you install it,
+`cloudflared` is not installed by default. If you install it,
 `cloudflared tunnel --url http://localhost:8090` gives a public HTTPS URL with no
 account, but while it runs **anyone with the URL can open the console**:
 `INBOX_AUTH_KEYS` protects API/MCP clients only, not the browser UI. SSE live
 updates do not stream over quick tunnels (use `?noevents=1`). Stop the tunnel
-immediately after the phone clip.
+immediately after the phone check.
 
 ---
 
-## 7. Pre-record smoke check (30 seconds)
+## 7. Smoke check (30 seconds)
 
 ```powershell
 py -m unittest tests.test_ui_icons tests.test_pwa_icons tests.test_k9_setup -v
@@ -168,5 +167,3 @@ With the server on `:8090`:
 - all six demo threads render
 - `/icon-192.png`, `/icon-512.png`, `/icon-512-maskable.png` return 200 PNGs
 - `py -m inbox mcp` lists 24 tools
-
-Demo beats and timings: `docs/28-DEMO-SCRIPT.md`.

@@ -45,11 +45,11 @@ checked by web search instead (noted below).
 - [33] Stalwart — https://github.com/stalwartlabs/stalwart
 - [34] Mailpit, GreenMail — https://github.com/axllent/mailpit ;
   https://github.com/greenmail-mail-test/greenmail
-- [35] Mail-0/Zero — https://github.com/Mail-0/Zero
+- [35] Open-source Gmail-style webmail project — https://github.com/Mail-0/Zero
 - [36] OpenAgentEmail — https://github.com/openagentemail/openagentemail (also checked by
   web search: Apache-2.0; nonce-fenced `UNTRUSTED EXTERNAL EMAIL`; approval records a
   decision only)
-- [37] AgentMail — https://agentmail.to
+- [37] Hosted agent-email service — https://agentmail.to
 - [38] mcp-email-server — https://github.com/Wh1isper/mcp-email-server
 - [39] K-9 Mail / Thunderbird for Android — https://github.com/thunderbird/thunderbird-android
 - [40] Thunderbird — https://www.thunderbird.net

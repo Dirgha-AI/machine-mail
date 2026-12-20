@@ -1,6 +1,6 @@
 # Spam, Abuse and DDoS Defense Design
 
-**Date:** 2026-12-19 · Companion to `13-LANDSCAPE-AUDIT.md` · Repo survey verified via GitHub API on this date.
+**Date:** 2026-12-19 · Repo survey verified via GitHub API on this date.
 
 ## 1. The problem
 

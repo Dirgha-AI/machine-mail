@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-19
-- **Related:** `docs/13-LANDSCAPE-AUDIT.md`, `docs/17-ADR-OPTIONAL-EXTRAS.md`,
+- **Related:** `docs/17-ADR-OPTIONAL-EXTRAS.md`,
   `postboxd/transport_registry.py`, `postboxd/transport_adapters.py`
 
 ## Why this document exists

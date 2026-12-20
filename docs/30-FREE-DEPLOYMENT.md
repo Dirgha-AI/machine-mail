@@ -1,7 +1,7 @@
 # 30 — Free deployment runbook (zero-cost / local-first)
 
 **Date:** 2026-12-19 · **Scope:** run Dirgha Inbox (`python -m inbox serve`) for $0,
-on this laptop, on a spare machine, or on a free-tier host, with free remote access,
+on a local machine, on a spare machine, or on a free-tier host, with free remote access,
 free relays, free payment rails and free backups.
 
 > **Read this first — auth status (updated).** Signed-request auth now exists:
@@ -34,7 +34,7 @@ python3 -m inbox serve --port 8090 --db ./inbox.db --no-mailgw
 ```
 
 - `--no-mailgw` disables the IMAP (1143) and SMTP (1025) gateway. Use it when those
-  ports are blocked or unwanted. **On this Windows laptop port 1025 falls inside the
+  ports are blocked or unwanted. **On some Windows machines port 1025 falls inside the
   Hyper-V excluded port range**, so the SMTP gateway fails to bind; the server catches
   the `OSError`, prints "SMTP gateway : disabled (...)" and keeps serving HTTP. If you
   do not want that warning, pass `--no-mailgw` (or `--imap-port 0 --smtp-port 0`).
@@ -74,7 +74,7 @@ curl http://127.0.0.1:8090/healthz
 
 Notes:
 
-- **Docker was not installed on this laptop on 2026-12-19**, so the image and compose
+- **Docker was not installed on the validation machine on 2026-12-19**, so the image and compose
   stack were **not built or run here**. What was checked: `docker-compose.yml` parses
   cleanly with PyYAML 6.0.3, and the Dockerfile was reviewed line by line against the
   app's real CLI flags (`inbox/__main__.py`). Treat the first `docker build` as
@@ -96,9 +96,9 @@ Notes:
 
 | Option | Cost | Caveats |
 |---|---|---|
-| **Spare laptop / Raspberry Pi on your LAN** | $0 | Most private option. Pi OS with Python ≥ 3.11 runs the app as-is (stdlib only). Reach it from outside via Tailscale (§4), not a public port. |
+| **Spare machine / Raspberry Pi on your LAN** | $0 | Most private option. Pi OS with Python ≥ 3.11 runs the app as-is (stdlib only). Reach it from outside via Tailscale (§4), not a public port. |
 | **Oracle Cloud Always Free (ARM Ampere A1 VM)** | $0 on Always Free resources | Signup usually requires a payment card for identity verification (Always Free resources are not charged, but do not upgrade to Pay As You Go). ARM capacity varies by region; pick a home region with capacity. Bind to loopback and use Tailscale Serve or keep it private. |
-| **GitHub Codespaces** | Free monthly core-hours + storage quota for personal accounts (see GitHub docs for current amounts) | A dev sandbox, not a server: it stops when idle and the forwarded port URL dies with the session. Forwarded ports are private by default (GitHub account login); do **not** flip a port to Public — that bypasses all auth. Good for demos, not 24/7 mail. |
+| **GitHub Codespaces** | Free monthly core-hours + storage quota for personal accounts (see GitHub docs for current amounts) | A dev sandbox, not a server: it stops when idle and the forwarded port URL dies with the session. Forwarded ports are private by default (GitHub account login); do **not** set a port to Public — that bypasses all auth. Good for demos, not 24/7 mail. |
 | **Fly.io free allowance** | May be $0 within the allowance | **May ask for a card** even to use the free allowance, and free allowances change — check current pricing first. Do not rely on it being free. |
 
 Nothing here needs a paid VPS. For anything internet-facing, remember §0: the app
@@ -113,7 +113,7 @@ itself has no login, so "public hosting" should mean "private to my tailnet".
    should not forward 8090.
 2. **Tailscale free personal plan (recommended for remote access).** A private
    WireGuard tailnet between your devices; no public URL. Run Inbox bound to
-   `127.0.0.1:8090`, install Tailscale on the host and your laptop/phone, then use
+   `127.0.0.1:8090`, install Tailscale on the host and your computer/phone, then use
    `tailscale serve` to proxy HTTPS inside the tailnet to the local port, e.g.
    `tailscale serve --bg 8090` (stop with `tailscale serve reset`).
    Only devices signed in to your tailnet can reach it, and Tailscale terminates TLS.
@@ -131,9 +131,9 @@ itself has no login, so "public hosting" should mean "private to my tailnet".
    in front. The commented `inbox-tunnel` service in `docker-compose.yml` mirrors
    this command with the same warning.
 
-**Phone demo (PWA install, K-9 Mail, zero-cost HTTPS):** the step-by-step Tailscale
+**Phone setup (PWA install, K-9 Mail, zero-cost HTTPS):** the step-by-step Tailscale
 Serve and Cloudflare quick-tunnel commands, the secure-context rule for PWA install,
-the PWA-vs-K-9 comparison and the recording tips are in
+the PWA-vs-K-9 comparison and the phone setup notes are in
 [`docs/37-HTTPS-AND-PHONE-DEMO.md`](37-HTTPS-AND-PHONE-DEMO.md).
 
 ---
@@ -257,7 +257,7 @@ accident.
 - `python -c "import yaml; yaml.safe_load(open('docker-compose.yml'))"` → OK
   (PyYAML 6.0.3).
 - `Dockerfile` read and checked against `inbox/__main__.py` flags — OK by
-  inspection; **not built** because Docker is not installed on this laptop.
+  inspection; **not built** because Docker was not installed on the validation machine.
 - Native smoke test: `inbox serve --port 18090 --db <temp> --no-mailgw` →
   `/healthz` 200, `/` 200.
 - Relays: TLS handshakes OK for all six listed in §5; `relay.damus.io`,

@@ -1,11 +1,11 @@
 # MIMP v0.1 — Machine Identity Mail Protocol Specification
 
 **Status:** Draft Proposal (Nov 2026; claims revised 2026-12-19)  
-**Transport Stack:** Nostr (`NIP-01`, `NIP-44`, `NIP-59`, `NIP-65`) over TCP/WebSocket. `libp2p` / `Iroh` QUIC blob transfer is roadmap only — see `docs/13-LANDSCAPE-AUDIT.md`.  
+**Transport Stack:** Nostr (`NIP-01`, `NIP-44`, `NIP-59`, `NIP-65`) over TCP/WebSocket. `libp2p` / `Iroh` QUIC blob transfer is roadmap only.  
 **Identity Anchor:** W3C `did:key` derived from the device's own keys + a non-exportable hardware `P-256` (`secp256r1`) signing key where an enclave exists (Windows CNG is the only live path today). `peaq` / Machine RWA is an OPTIONAL adapter, never required.  
 **Economic Model:** Token-free core: `NIP-13` Hashcash PoW or refundable `NIP-60` Cashu ecash postage; optional Lightning escrow and an optional `peaq` RWA adapter sit outside the core.
 
-> **Changelog note (2026-12-19):** This spec previously anchored identity on `did:peaq` (peaq L1) with `$PEAQ` postage. The core is now token-free: `did:key` + hardware `P-256` is primary, and `peaq` / RWA is documented in §2.2–2.4 as an OPTIONAL adapter. BLE/LoRa/Iroh transport claims are labelled roadmap/framing models. See `docs/13-LANDSCAPE-AUDIT.md` and `docs/14-SWOT-AND-EXPLAINER.md`.
+> **Changelog note (2026-12-19):** This spec previously anchored identity on `did:peaq` (peaq L1) with `$PEAQ` postage. The core is now token-free: `did:key` + hardware `P-256` is primary, and `peaq` / RWA is documented in §2.2–2.4 as an OPTIONAL adapter. BLE/LoRa/Iroh transport claims are labelled roadmap/framing models.
 
 ---
 
@@ -14,7 +14,7 @@
 1. **Zero Middlemen:** A device must be able to generate its own email address and begin sending/receiving messages immediately upon power-on, without registering a domain name, configuring DNS MX records, or opening an account with a cloud email provider.
 2. **Silicon-Rooted Authenticity:** Every email sent by a physical machine must prove not only which software key encrypted it, but that the payload was co-signed by a non-exportable hardware key inside the device's Secure Element / TPM (`secp256r1` / P-256).
 3. **Zero Metadata Leakage on Relays:** Untrusted store-and-forward relays must never learn the sender identity, thread correlation, subject line, or message frequency of a machine.
-4. **Offline / Local-Mesh Resilience:** Two machines inside the same factory, farm, or microgrid must be able to exchange MIMP emails over a local LAN relay even when the wide-area internet is severed. BLE/LoRa are roadmap framing models, not radio drivers (`docs/13-LANDSCAPE-AUDIT.md`).
+4. **Offline / Local-Mesh Resilience:** Two machines inside the same factory, farm, or microgrid must be able to exchange MIMP emails over a local LAN relay even when the wide-area internet is severed. BLE/LoRa are roadmap framing models, not radio drivers.
 5. **Dual Human + Agent Readability:** Every MIMP message is simultaneously readable as a clean Markdown email thread by a human technician/investor *and* parseable as a deterministic, schema-validated intent envelope by an on-device agent.
 
 ---
@@ -102,7 +102,7 @@ The primary DID document is a standard `did:key` document. MIMP adds `#mimp-inbo
 ```
 
 ### 2.4 Optional `peaq` Service Fields
-Earlier revisions embedded `#payment` / `#p2p` / `#mimp-inbox` services directly in a `did:peaq` document. Those fields now live only in the optional adapter (`#peaq-rwa-adapter` above) or a separate adapter DID document; the core `did:key` document does not depend on them. `docs/02-PEAQ-MACHINE-TOKENS.md` and `docs/12-OPEN-SOURCE-PEAQ-ALTERNATIVE-ARCHITECTURE.md` cover the adapter design and rationale.
+Earlier revisions embedded `#payment` / `#p2p` / `#mimp-inbox` services directly in a `did:peaq` document. Those fields now live only in the optional adapter (`#peaq-rwa-adapter` above) or a separate adapter DID document; the core `did:key` document does not depend on them. `docs/02-PEAQ-MACHINE-TOKENS.md` covers the adapter design and rationale.
 
 ---
 
@@ -207,5 +207,5 @@ See `docs/31-KIND-REGISTRY.md` for the consolidated kind registry and relay vali
 Never stuff megabytes of base64 MIME attachments into Nostr relays (unlike SMTP, which bloats messages by 33% and chokes servers).
 1. **Content-Addressed Attachment Tag:** The `kind: 1401` rumor includes an `["attachment", "<blake3_or_sha256_hash>", "<mime_type>", "<size_bytes>", "<transport_hint>"]` tag, plus a per-attachment symmetric decryption key inside `agent_payload.attachments`.
 2. **Retrieval Priority:**
-   - **Priority 1 (Local P2P Mesh — ROADMAP):** Direct QUIC stream over `libp2p` or `Iroh` hole-punched P2P connection using the sender's node ID. Not implemented in `postboxd`; today `iroh://` URIs resolve to a local content-addressed store, and BLE/LoRa transports are Python framing models. See `docs/13-LANDSCAPE-AUDIT.md`.
+   - **Priority 1 (Local P2P Mesh — ROADMAP):** Direct QUIC stream over `libp2p` or `Iroh` hole-punched P2P connection using the sender's node ID. Not implemented in `postboxd`; today `iroh://` URIs resolve to a local content-addressed store, and BLE/LoRa transports are Python framing models.
    - **Priority 2 (Blossom Content-Addressed Storage `NIP-B7`):** Encrypted blob fetched by SHA-256 hash from any commodity Blossom server.

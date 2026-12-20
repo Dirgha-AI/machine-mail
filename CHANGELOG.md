@@ -2,10 +2,10 @@
 
 ## [`v0.1.1`] - 2026-12-21
 
-Post-release fixes and demo polish on top of v0.1.0.
+Post-release fixes and console polish on top of v0.1.0.
 
 - **K-9 Mail (Android) verified end-to-end:** INBOX sync over Tailscale with the self-signed cert trusted as a user CA; `Sent` folder advertised (`\Sent` special-use) with mailbox-scoped `SELECT`/`STATUS`/`FETCH`/`SEARCH`/`STORE` and `APPEND Sent` (no INBOX duplicate).
-- **IMAP replies:** every message is its own IMAP message/UID (chronological), so a reply appended on the laptop appears as a new UID in K-9; `UIDVALIDITY` bumped to 2.
+- **IMAP replies:** every message is its own IMAP message/UID (chronological), so a reply appended from another device appears as a new UID in K-9; `UIDVALIDITY` bumped to 2.
 - **SMTP parsing:** DATA is parsed as RFC 5322 (decoded From/To addr-spec, RFC 2047 subject, quoted-printable/base64 UTF-8 body, HTML stripped) - no envelope leakage, emoji round-trip.
 - **Console:** redesigned thread view (plain mail reads clean; machine actions show the Requested action gate; Priority & routing folded); Compose to a local `@dirgha.mail` recipient delivers to INBOX (external -> Sent); Send button lock + correct folder switch; identical resubmits within 10 s deduped.
 - **MCP:** new `inbox_compose` tool (24 tools total); `python -m inbox mcp --api http://127.0.0.1:8090` (or `INBOX_API_URL`) bridges MCP tools to the live server; `--db` for local mode. Rehearsed live with opencode CLI (list -> get thread -> compose reply -> new mail).
@@ -15,8 +15,8 @@ Post-release fixes and demo polish on top of v0.1.0.
 
 ## [`v0.1.0`] - 2026-12-21
 
-First public release — the hackathon release of **Machine Mail** (`postboxd` / MIMP) + **Dirgha Inbox**.
-The 0.2.0–0.6.1 iterations below were internal pre-release builds and are kept as history.
+First public release of **Machine Mail** (`postboxd` / MIMP) + **Dirgha Inbox**.
+The 0.2.0–0.6.1 iterations below were pre-release iterations and are kept as history.
 
 - **Product name:** public brand is **Machine Mail** (a Dirgha project); console stays **Dirgha Inbox**.
 - **Identity & rail:** spec-conformant `did:key`, NIP-44 v2 / NIP-59 envelopes, live Nostr bridge verified over `wss://relay.primal.net` (NIP-59 gift wrap publish -> second-identity pull -> `VERIFIED_MACHINE`).
@@ -35,7 +35,7 @@ The 0.2.0–0.6.1 iterations below were internal pre-release builds and are kept
 - **DakYak mascot PWA icons:** 192/512/maskable icons base64-embedded in `inbox/pwa.py` (the envelope generator is kept as a fallback); service-worker cache bumped to `inbox-shell-v2`.
 - **`inbox k9-setup`:** one-command K-9/Thunderbird TLS setup — app password, pure-stdlib P-256 self-signed certificate, bind-probed ports with SMTP 1025 fallback, and a self-check.
 - **Mobile responsive fixes:** sidebar collapsed by default at <=980px, list-first layout, no horizontal overflow at 390px.
-- **Docs:** `docs/37` HTTPS + phone demo, `docs/28` final 3:55 shoot plan, `DEMO_RUNBOOK.md`, `ROADMAP.md`, and a README rewritten in plain language with proof above the fold.
+- **Docs:** `docs/37` HTTPS + phone guide, `DEMO_RUNBOOK.md`, `ROADMAP.md`, and a README rewritten in plain language with proof above the fold.
 
 ## [`v0.6.0`] - 2026-12-20
 
@@ -104,7 +104,7 @@ MM track: 15 PRs merged (Nostr wire conformance, relay completeness, identity & 
 - Threat model (`docs/31-THREAT-MODEL.md`) covering keys, relay, storage, network transports, enclaves, payments and build/supply chain; every STRIDE row has a mitigation/test or an explicit accepted risk.
 - `SECURITY.md` rewritten to match actual behaviour (signed-request auth opt-in, SSE exemption, gateway login/TLS posture, demo CA, group-epoch ratchet vs RFC 9420 MLS, enclave coverage, at-rest key, webhook/rate-limit/key-transparency/UCAN scope, no independent audit).
 - Claim-to-evidence map (`docs/claim-evidence-map.tsv`, 39 claims: 22 mapped, 15 partial, 2 gaps) and `scripts/check_claim_map.py`; checker now validates source files, claim text and evidence references, with negative tests. README claims tightened (23-tool MCP count, NIP-59 encoding caveat, hardware-backed did:key scope, gateway/paid-inbox limits).
-- Audit RFP template (`docs/32-AUDIT-RFP.md`) with three empty quote-request placeholders (no quotes requested/received; no audit performed) and internal self-audit fix log (`docs/33-SELF-AUDIT-FIX-LOG.md`); earlier `docs/27` marked superseded, stale ticks removed.
+- Audit scope template (`docs/32-AUDIT-RFP.md`) with three empty quote-request placeholders (no quotes requested/received; no audit performed).
 - Reproducible build check (`scripts/repro_build.py`, `docs/34-REPRODUCIBLE-BUILDS.md`): wheel is byte-identical under `SOURCE_DATE_EPOCH`; raw sdist non-determinism documented with a normalized payload digest gate.
 - Deterministic CycloneDX 1.5 SBOM (`scripts/make_sbom.py`, committed sample `docs/sbom.cdx.json`), license scan gate (0 runtime deps, 0 copyleft runtime), package metadata gate (`scripts/check_metadata.py`) and offline isolated-venv wheel install smoke (`scripts/package_smoke.py`).
 - CI (`.github/workflows/tests.yml`): unit-test matrix Python 3.11-3.13 on Linux + 3.12 on Windows plus an `audit-gates` job on Linux and Windows running the claim map, license, metadata, SBOM, reproducibility and package-smoke gates.
@@ -141,10 +141,9 @@ MM track: 15 PRs merged (Nostr wire conformance, relay completeness, identity & 
 
 ### — 2026-12-19
 
-- Release readiness (owner-gated): `docs/35-RELEASE-CHECKLIST.md` (version bump,
-  changelog cut, build/sign, SBOM, test matrix, PyPI trusted publisher,
-  announcement, rollback), `docs/36-ANNOUNCEMENT-DRAFT.md`, and
-  `scripts/release-dry-run.py` - validates version consistency, builds
+- Release readiness: a release checklist (version bump, changelog cut,
+  build/sign, SBOM, test matrix, PyPI trusted publisher, announcement, rollback)
+  and `scripts/release-dry-run.py` - validates version consistency, builds
   sdist+wheel, installs the wheel into a throwaway venv, smokes both entry
   points, proves the CycloneDX SBOM is reproducible and prints the upload plan
   while performing zero uploads or network calls (`tests/test_release_dry_run.py`
@@ -154,7 +153,7 @@ MM track: 15 PRs merged (Nostr wire conformance, relay completeness, identity & 
 - IMAP/SMTP gateway: STARTTLS (default) or implicit TLS; cleartext credentials refused by default (`--allow-cleartext-mailgw` is a dev-only opt-in). SASL PLAIN/LOGIN accepted over TLS only; IMAP `IDLE`/`APPEND` supported.
 - Per-device app passwords (`inbox/mailauth.py`): PBKDF2-HMAC-SHA256 hashes with per-password salt, scopes (`imap`/`smtp`), expiry and revoke, failure counting with lockout. Managed via `python -m inbox app-password create|list|revoke` and persisted in the Inbox SQLite DB.
 - PWA assets (`inbox/pwa.py`): manifest, deterministic PNG icons, service worker with an explicit offline boundary (app shell cached; `/api/*` and non-GET requests never cached).
-- Docs: `docs/29-ANDROID-AND-EXTERNAL-MAIL.md` rewritten (client settings, PWA/iOS notes, protocol-level test honesty), deterministic settings-card HTML, and docs/24, docs/27, docs/30, README, SECURITY updated.
+- Docs: `docs/29-ANDROID-AND-EXTERNAL-MAIL.md` rewritten (client settings, PWA/iOS notes, protocol-level test honesty), deterministic settings-card HTML, and docs/24, docs/30, README, SECURITY updated.
 - Tests: `test_mailauth.py`, `test_mailgw_tls_auth.py`, `test_pwa_manifest.py`; `test_inbox_mailgw.py` moved to TLS.
 ### — 2026-12-19 (MM8 verification UX & key transparency)
 
@@ -210,7 +209,7 @@ MM track: 15 PRs merged (Nostr wire conformance, relay completeness, identity & 
   without headers, 403 without CSRF), replay/duplicate bid idempotency, balance/
   policy denial without debit, timeout mapping, AP2 fixture vectors and escrow-id
   persistence; updated `tests/test_abundance_wiring.py` labels.
-- Docs: `docs/26-PAID-INBOX.md` (Abundance rail), `docs/28-DEMO-SCRIPT.md`.
+- Docs: `docs/26-PAID-INBOX.md` (Abundance rail).
 ### — 2026-12-19 (MM3 identity & discovery)
 
 - NIP-05 resolver (`postboxd/discovery.py`): `name@domain` / `_@domain`, injectable HTTPS fetcher, redirect rejection, lowercase-hex pubkey validation, optional relay hints, TTL cache, typed error taxonomy.
@@ -267,7 +266,7 @@ MM track: 15 PRs merged (Nostr wire conformance, relay completeness, identity & 
 - **Inbox console (`inbox/`)**: zero-dependency web app for reviewing machine mail — trust badges, quarantined display plane, capability-gated typed intents, Approve / Reject / Slash with bond refund/slash accounting, deterministic triage engine (`inbox/triage.py`), MIMP bridge (`inbox/bridge.py`), 19 tests.
 - **L0 rate limiting**: token-bucket limiter wired into SMTP, IMAP, JMAP and relay servers (`postboxd/ratelimit.py`).
 - **L2 Hashcash gate**: adaptive one-time PoW challenges (`postboxd/pow_gate.py`, ported from active_hashcash MIT) + relay `policy` hook.
-- Docs: `20` spam/DDoS, `21` sender verification, `22` grant pitches, `23` public infrastructure, `24` Inbox.
+- Docs: `20` spam/DDoS, `21` sender verification, `23` public infrastructure, `24` Inbox.
 
 ## [`v0.2.0`] — 2026-12-19 (pre-audit research release)
 
@@ -279,7 +278,7 @@ P-256 signer) plus the claims/naming cleanup. Not audited; see `SECURITY.md`.
 The previous `v1.0.0` label was a prototype milestone and is intentionally
 re-numbered to `0.x` until an external review.
 
-All notable architectural, cryptographic, protocol, and commercial clearinghouse milestones in `D:\Projects\Public\Machine-Mail` are tracked in this file.
+All notable architectural, cryptographic, protocol, and commercial clearinghouse milestones in this repository are tracked in this file.
 
 ---
 
@@ -288,7 +287,7 @@ All notable architectural, cryptographic, protocol, and commercial clearinghouse
 ### Changed (documentation and UI text only — no behavioural change)
 - **Group construction named accurately:** the group ratchet is `GroupEpochRatchet` — an HKDF/SHA-256 epoch-key ratchet modelled on MLS semantics, **not RFC 9420 MLS**. Public class/table names such as `MLSTeamInbox` are retained for API stability, and legacy wire labels (`MLS_PRIVATE_MESSAGE`, `MLS_BROADCAST_DELIVERED`) are unchanged for compatibility. Remaining "MLS" mentions in docs are either clearly labelled interoperability/roadmap references (Marmot, OpenMLS, RFC 9420) or removed.
 - **Identity and economics spec:** `docs/01-PROTOCOL-SPEC-MIMP.md` now specifies W3C `did:key` + hardware P-256 as the primary identity and a token-free economics model (PoW / Cashu postage); `peaq` / Machine RWA is documented as an OPTIONAL adapter, not a core dependency.
-- **Transport claims labelled:** README and docs now state that BLE/LoRa are Python framing models (no radio drivers) and `iroh://` points at a local content-addressed store (Iroh streams are roadmap), pointing to `docs/13-LANDSCAPE-AUDIT.md` and `docs/14-SWOT-AND-EXPLAINER.md`.
+- **Transport claims labelled:** README and docs now state that BLE/LoRa are Python framing models (no radio drivers) and `iroh://` points at a local content-addressed store (Iroh streams are roadmap).
 - **Code docstrings/UI text:** `teams.py`, `crypto_hal.py`, `web_console.py`, `qr_onboarding.py`, `nostr_relay.py`, and `cli.py` no longer call this project's construction "MLS". Full suite (129 tests) stays green.
 
 ---
@@ -318,8 +317,8 @@ All notable architectural, cryptographic, protocol, and commercial clearinghouse
   - **Strict Zero-Trust UCAN Gate (`zero_trust_strict_ucan=True`):** Drops 100% of cold-contact mail at Stage 2 unless the sender holds a cryptographically signed `UCAN` capability.
 - **Live `BuckyDaemonHttpClient` Bridge to `Dirgha-AI/abundance-protocol` (`postboxd/abundance_escrow.py`):**
   - Connects `postboxd` directly to `@dirgha/abundance-protocol`'s `BuckyDaemon` Hono HTTP server (`POST /api/tasks`, `GET /api/nodes`, `POST /api/governance`, `GET /api/health`).
-- **Drop-In `AgentMail` / `Resend` Killer SDK (`postboxd/agentmail_sdk.py`):**
-  - `AgentMailClient` (`inboxes.create`, `inboxes.list`, `messages.send`, `messages.reply`, `messages.search`, `threads.get`, `threads.list`, `webhooks.register`) providing 1-line migration from centralized cloud agent-email wrappers at `$0` marginal M2M cost.
+- **Drop-In Agent Email SDK (`postboxd/agentmail_sdk.py`):**
+  - The client (`inboxes.create`, `inboxes.list`, `messages.send`, `messages.reply`, `messages.search`, `threads.get`, `threads.list`, `webhooks.register`) provides 1-line migration from centralized cloud agent-email wrappers at `$0` marginal M2M cost.
   - **`WebhookRegistry`:** Real-time HTTP `POST` webhook push signed by the recipient node's `NIST P-256` Hardware Enclave (`X-MIMP-Webhook-P256-Sig`).
   - **`AttachmentStructuredExtractor`:** Deterministic, zero-LLM-token sandboxed parser converting CSV tables, SARIF 2.1.0 security reports, JSON payloads, and key-value telemetry into compact Markdown tables + JSON inside the `QUARANTINED_DISPLAY_ONLY` plane (~80% token savings).
   - **Cryptographic Agent Identity Cards (`GET /.well-known/mimp-agent.json`):** Publishes device `did:key`, `NIST P-256` X.509 silicon certificate, public `*.mimp.to` alias, supported intents, satoshi task pricing, and live `TrustGrid` safety score.
@@ -335,8 +334,8 @@ All notable architectural, cryptographic, protocol, and commercial clearinghouse
   - `PublicTrustGridLedger`: Instant baseline silicon score (`600` for hardware-attested vs. `350` for unattested), 7-category semantic + programmatic classification, and signed `kind: 1984` Cryptographic Slash Attestations.
 - **For-Profit Commercial Clearinghouse & OEM Root CA Reference Engine (`postboxd/commercial_cloud.py`):**
   - `CommercialTrustGridCloud`: Instant zero-DNS `<handle>.<org>@mimp.to` public bridge alias allocation, OEM `PLATINUM_SILICON` factory X.509 enrollment (`850/1000` score), enterprise USD-to-Cashu `NUT-07` postage minting, **85% Victim / 15% Clearinghouse** spam-slash settlement, and signed **EU-CRA / SOC2** WORM compliance bundle export (`POST /api/v1/commercial/compliance_bundle`).
-- **Master Roadmap & Hardware Scaling Architecture (`docs/10-HARDWARE-SCALING-AND-LOCAL-LLM-ARCHITECTURE.md`, `docs/11-MASTER-ROADMAP-COMMERCIAL-AND-AGENTMAIL-STRATEGY.md`):**
-  - Separated internal confidential IP/patent filings (`internal_ip/`, git-ignored) from public developer and grant documentation (`docs/`).
+- **Hardware Scaling Architecture (`docs/10-HARDWARE-SCALING-AND-LOCAL-LLM-ARCHITECTURE.md`):**
+  - Documented the hardware scaling matrix and local small-LLM design.
 
 ---
 

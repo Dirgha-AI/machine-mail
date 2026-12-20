@@ -7,7 +7,7 @@ This NIP defines **MIMP** (*Machine Identity Mail Protocol*), a standard for asy
 
 It specifies four event kinds (`1401`, `1402`, `1403`, `10051`), a hardware secure-element signature binding (`secp256r1` / P-256), a prompt-injection-safe dual-plane payload structure, refundable anti-spam postage (`NIP-13` Proof-of-Work and `NIP-60` Cashu ecash), and a lossless mapping to RFC 5322 MIME headers for local loopback (`127.0.0.1` SMTP/IMAP/JMAP/MCP) bridges.
 
-> **Implementation note (2026-12-19):** Group epochs in `postboxd` use `GroupEpochRatchet` (an HKDF/SHA-256 epoch-key ratchet), not RFC 9420 MLS. Mentions of MLS/Marmot/OpenMLS below are interoperability targets or roadmap. BLE/LoRa are framing models and `iroh://` resolves to a local content-addressed store; see `docs/13-LANDSCAPE-AUDIT.md`.
+> **Implementation note (2026-12-19):** Group epochs in `postboxd` use `GroupEpochRatchet` (an HKDF/SHA-256 epoch-key ratchet), not RFC 9420 MLS. Mentions of MLS/Marmot/OpenMLS below are interoperability targets or roadmap. BLE/LoRa are framing models and `iroh://` resolves to a local content-addressed store.
 
 ---
 

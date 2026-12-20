@@ -7,7 +7,7 @@ Covers:
 - package metadata, deterministic CycloneDX SBOM and epoch handling;
 - reproducible wheel build comparison (and normalized sdist payload);
 - offline wheel install + console-script smoke in an isolated venv;
-- presence of the threat model / RFP / fix log / reproducible-build docs and
+- presence of the threat model / RFP / reproducible-build docs and
   the CI matrix + audit-gate wiring.
 """
 from __future__ import annotations
@@ -241,11 +241,9 @@ class TestAuditDocsAndCI(unittest.TestCase):
             "SECURITY.md",
             "docs/31-THREAT-MODEL.md",
             "docs/32-AUDIT-RFP.md",
-            "docs/33-SELF-AUDIT-FIX-LOG.md",
             "docs/34-REPRODUCIBLE-BUILDS.md",
             "docs/sbom.cdx.json",
             "docs/claim-evidence-map.tsv",
-            "docs/27-AUDIT-PREP.md",
         ):
             self.assertTrue((REPO_ROOT / rel).is_file(), rel)
 

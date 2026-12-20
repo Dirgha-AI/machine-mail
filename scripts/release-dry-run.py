@@ -577,7 +577,7 @@ def upload_plan(
                 "item": f"GitHub release {tag}",
                 "command": (
                     f'gh release create {tag} --title "postboxd {version}" '
-                    "--notes-file docs/36-ANNOUNCEMENT-DRAFT.md"
+                    "--notes-file CHANGELOG.md"
                 ),
             },
         ],

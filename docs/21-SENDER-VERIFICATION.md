@@ -1,6 +1,6 @@
 # Sender Verification Architecture (decentralized, open standards)
 
-**Date:** 2026-12-19 · Companion to `13-LANDSCAPE-AUDIT.md` and `20-SPAM-AND-DDOS-DEFENSE.md`.
+**Date:** 2026-12-19 · Companion to `20-SPAM-AND-DDOS-DEFENSE.md`.
 Licences verified via GitHub API on this date.
 
 ## 1. Principle

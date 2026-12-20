@@ -47,7 +47,7 @@ verifies the signature with `INBOX_STRIPE_WEBHOOK_SECRET` / `INBOX_RAZORPAY_WEBH
 
 ### Abundance rail (crypto)
 
-Abundance (Apache-2.0, `D:\Projects\Public\abundance`) is the agent payment-policy
+Abundance (Apache-2.0) is the agent payment-policy
 daemon: budgeted wallets, spending caps, dual-signature approval, x402 V2 on Base,
 AP2 mandates, MPP, LND HODL. The daemon's HTTP escrow surface
 (`POST /api/bank/escrows`) is a **tUSD8 70/20/10 escrow**, not a Lightning HODL

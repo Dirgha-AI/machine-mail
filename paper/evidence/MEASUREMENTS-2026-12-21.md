@@ -3,13 +3,13 @@
 Single-host measurements taken for the Machine Mail v0.1.1 preprint on Machine A:
 
 - Windows 10 Pro (build 19045), 8 GB RAM, no GPU
-- CPython 3.12.6 (`C:\Users\ABC\AppData\Roaming\uv\python\cpython-3.12.6-windows-x86_64-none\python.exe`)
-- Repository `D:\Projects\Public\machine-mail` at HEAD `7f0e2bd` (tag `v0.1.1`)
+- CPython 3.12.6
+- Repository `github.com/Dirgha-AI/machine-mail` at HEAD `7f0e2bd` (tag `v0.1.1`)
 - `PYTHONDONTWRITEBYTECODE=1`; database, certificates and temporary files written to a
   temporary directory outside the repository; no repository files were modified by the
   measurements.
 
-The owner instructed that no heavy processes be run on this laptop for the paper (no full
+To keep the paper build light, no heavy processes were run on the test machine (no full
 test suite, no long-running servers, no heavy renders, no large downloads). The
 measurements below are therefore small and bounded: an in-process SMTP probe of 10 sends,
 one short console start terminated immediately after sampling, and static AST/import
@@ -88,13 +88,13 @@ subprocess from the repository root; polled `/healthz` every 50 ms until the fir
 | SQLite after shutdown | 4,096 B (db) + 61,832 B (wal) + 32,768 B (shm) = 98,696 B (about 96.4 KiB) |
 
 Load sensitivity: the 2026-12-20 rehearsal report recorded 10.054 s from process start to
-the first healthy response on the same laptop while other worker processes were running
+the first healthy response on the same test machine while other processes were running
 (and 39.19 s for a second console); the README quotes roughly 3 s. The 1.274 s value is a
 single observation on a quiet host and is a lower bound, not a typical value.
 
 ## 4. Dated project observations reused in the paper (not re-measured here)
 
-From `D:\Programs\Capy\workspace\DEMO-REHEARSAL-REPORT.md` (2026-12-20 23:48-23:56 local):
+From the 2026-12-20 rehearsal report (project record; 23:48-23:56 local):
 
 - Live relay round trip via `wss://relay.primal.net`: publish 9.72 s (`PUBLISHED 1 0`);
   pull #1 (4 s after publish) 7.35 s, `imported: 0`, `queried: 0`; pull #2 (4 s later)
@@ -106,9 +106,9 @@ From `D:\Programs\Capy\workspace\DEMO-REHEARSAL-REPORT.md` (2026-12-20 23:48-23:
 - MCP `initialize` + `tools/list`: 2.20 s; 23 tools at that time (before `inbox_compose`).
 - Phone was offline at check time; PWA install on the physical phone was not run.
 
-From `D:\Programs\Capy\workspace\AGENT-DEMO-REHEARSAL.md` (2026-12-21):
+From the 2026-12-21 agent rehearsal report (project record):
 
-- opencode (`nexus-fireworks/auto`) with project-level MCP config running
+- opencode (auto-selecting model router) with project-level MCP config running
   `python -m inbox mcp --api http://127.0.0.1:8090`: 13 s wall clock, exit 0, first
   attempt. Tools: `inbox_list_threads`, `inbox_get_thread` (`th-c011`), `inbox_compose`
   (reply, appended as `th-c011-r2`), `inbox_compose` (new thread `th-c018`, "Agent

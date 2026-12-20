@@ -578,7 +578,7 @@ function buildHtml() {
         <div class="section-head">
           <div>
             <p class="eyebrow">02 · Headline measurements</p>
-            <h2>Dated observations, one laptop, honest error bars</h2>
+            <h2>Dated observations, one test machine, honest error bars</h2>
             <p>Fresh single-host measurements were taken on 2026-12-21; field observations are dated 2026-12-19 to 2026-12-21 and come from project records. None is a benchmark.</p>
           </div>
         </div>
@@ -605,7 +605,7 @@ function buildHtml() {
               <h3 class="figure-title">Figure 4. Test tree, MCP surface and verification status at v0.1.1</h3>
             </div>
             <div class="svg-scroll">${buildTestTreeSvg()}</div>
-            <p class="figure-caption">The full suite was not re-run for this paper (owner constraint on heavy local processes). The recorded local v0.1.1 run reports 1,117 passed and 29 skipped, plus 2 wheel/package tests in the build venv; the CI matrix is configured for Ubuntu 3.11-3.13, Windows 3.12 and audit gates.</p>
+            <p class="figure-caption">The full suite was not re-run for this paper (to keep the build light). The recorded local v0.1.1 run reports 1,117 passed and 29 skipped, plus 2 wheel/package tests in the build venv; the CI matrix is configured for Ubuntu 3.11-3.13, Windows 3.12 and audit gates.</p>
           </div>
         </div>
       </div>
@@ -627,7 +627,7 @@ function buildHtml() {
             <p>Stock K-9 Mail on Android synced the INBOX over Tailscale with the self-signed certificate trusted as a user CA, saw the Sent mailbox (<code>\\Sent</code>) and showed replies as new UIDs. A live coding agent listed, read, replied and composed mail through the MCP HTTP bridge in 13 s. A NIP-59 gift wrap crossed a public relay and arrived as a <code>VERIFIED_MACHINE</code> thread.</p>
           </div>
           <div class="takeaway">
-            <h3>2. Measured on one laptop</h3>
+            <h3>2. Measured on one test machine</h3>
             <p>Loopback SMTP round trip median 216.4 ms (n = 10), console start to first healthy response 1.274 s, working set 26.76 MB, demo database 98,696 bytes, 1,150 test functions across 88 modules, 24 MCP tools. These are single-run observations on Windows 10 with 8 GB RAM and Python 3.12.6.</p>
           </div>
           <div class="takeaway">
@@ -675,7 +675,7 @@ function buildHtml() {
     <div class="wrap footer-inner">
       <div>
         <p class="footer-brand">Machine Mail by Dirgha</p>
-        <div>Preprint v0.1.1, 21 December 2026 · MIT OR Apache-2.0 · Pre-audit research release · Not yet submitted or published. Repository private pending owner approval.</div>
+        <div>Preprint v0.1.1, 21 December 2026 · Paper CC-BY-4.0 · Software MIT OR Apache-2.0 · Pre-audit research release · Source at github.com/Dirgha-AI/machine-mail</div>
       </div>
       <div class="footer-links">
         <a href="paper.md">paper.md</a>

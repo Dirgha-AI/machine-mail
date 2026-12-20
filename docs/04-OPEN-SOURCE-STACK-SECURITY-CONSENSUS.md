@@ -32,7 +32,7 @@ Every capability attributed to a blockchain in Phase 1 & Phase 2 can be achieved
 
 ## 2. Complete Survey of Open-Source Email & P2P Messaging Stacks (2026)
 
-If we want every device to have an email inbox without corporate middlemen (Gmail, AWS SES, SendGrid), what open-source stacks exist today, and how do they compare?
+If we want every device to have an email inbox without corporate middlemen (hosted mail and relay providers), what open-source stacks exist today, and how do they compare?
 
 ### 2.1 The 7 Contenders
 

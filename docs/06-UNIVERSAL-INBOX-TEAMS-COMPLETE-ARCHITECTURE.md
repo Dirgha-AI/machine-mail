@@ -6,7 +6,7 @@ This document explains:
 3. **Six practical real-world scenarios** across phones, servers, AI coding agents, and physical robots.
 4. **The Complete 6-Layer Architecture Blueprint.**
 
-> **Implementation status (2026-12-19):** This is an architecture/vision document. In `postboxd/` today, BLE/LoRa are Python framing models (no radio drivers), `iroh://` points at a local content-addressed store, only Windows CNG is a live hardware enclave, and group epochs use `GroupEpochRatchet` (HKDF/SHA-256), not RFC 9420 MLS. See `docs/13-LANDSCAPE-AUDIT.md` and `docs/14-SWOT-AND-EXPLAINER.md`.
+> **Implementation status (2026-12-19):** This is an architecture/vision document. In `postboxd/` today, BLE/LoRa are Python framing models (no radio drivers), `iroh://` points at a local content-addressed store, only Windows CNG is a live hardware enclave, and group epochs use `GroupEpochRatchet` (HKDF/SHA-256), not RFC 9420 MLS.
 
 ---
 
@@ -44,7 +44,7 @@ Just as `tailscaled` creates a virtual network interface (`tailscale0`) so unmod
 | :--- | :--- | :--- |
 | **Android / iOS Phone** | **Android Keystore (StrongBox)** / **Apple Secure Enclave** (`secp256r1` P-256) | Lightweight background app (`Postbox Mobile`) exposes a local `127.0.0.1` IMAP/SMTP account (works in Apple Mail / Thunderbird Mobile / FairEmail) *plus* a native push-notification inbox & QR scanner to join orgs. |
 | **Windows / macOS / Linux Laptop** | **Windows Hello TPM 2.0** / **Apple T2/M-Series Enclave** / **Linux `/dev/tpmrm0`** | Installed via `winget install postboxd`, `brew install postboxd`, or `apt install postboxd`. Auto-registers local IMAP/SMTP profile and `mcp-server-postbox` for Cursor/OpenCode/Claude. |
-| **Cloud VM / Bare-Metal Server / NAS** | **vTPM / Nitro Enclave / `systemd-creds`** sealed key | Replaces `postfix`/`msmtp`/SendGrid immediately. Every server gets `<hostname>@<org>.mimp` on boot so `cron`, `smartd`, `zfs`, and `Alertmanager` can email admins with zero AWS SES setup. |
+| **Cloud VM / Bare-Metal Server / NAS** | **vTPM / Nitro Enclave / `systemd-creds`** sealed key | Replaces `postfix`/`msmtp`/hosted mail relays immediately. Every server gets `<hostname>@<org>.mimp` on boot so `cron`, `smartd`, `zfs`, and `Alertmanager` can email admins with zero AWS SES setup. |
 | **Browser / Web App (Zero Install)** | **WebAuthn Passkey (`P-256`)** stored in device biometrics | A PWA (`postbox.local` or embedded JS widget) uses WebAuthn PRF/signing + WebSockets (Nostr) + WebTransport (Iroh, roadmap) to give any browser tab a hardware-backed inbox in 1 fingerprint tap. |
 | **Robot / Drone / Solar Inverter** | **Microchip `ATECC608B`** / **Infineon Optiga TPM** / **ESP32-S3 HMAC** | Linked into firmware or Yocto Linux image. Wakes up with `<serial>@<did:key:...>` over Wi-Fi, LTE, or 300 bps Reticulum LoRa radio. |
 
@@ -56,7 +56,7 @@ While device-to-device and org-internal traffic is **100% P2P (zero middlemen)**
 
 ## 2. Multi-Machine Organizations & Teams (`@<org>.mimp`)
 
-In the real world, devices do not live as isolated islands—they belong to a **household, a startup, a hospital, a factory, or a robotics fleet**. How do you build "Google Workspace / Slack for Humans + Servers + Robots" with **zero central server**?
+In the real world, devices do not live as isolated islands—they belong to a **household, a startup, a hospital, a factory, or a robotics fleet**. How do you build a team inbox for humans, servers and robots with **zero central server**?
 
 ### 2.1 The Cryptographic Org Tree (`Root Quorum` -> `UCAN Delegation` -> `epoch-key groups`)
 
@@ -79,12 +79,12 @@ In the real world, devices do not live as isolated islands—they belong to a **
 1. **Human-Readable Team & Device Names Without ICANN DNS:**
    - When you run `postbox org init acme`, your hardware key creates `did:key:z6MkAcmeRoot` and a **Signed Org Directory Manifest** (replicated across all devices in your org via epoch-key group sync / Willow CRDT).
    - Inside your org, every member device resolves `db-prod-01@dirgha.mail` or `alerts@dirgha.mail` directly from the signed local directory in **0.05 ms** (offline-capable!).
-   - Externally, anyone can address `salik@acme.did:key:z6MkAcmeRoot` without paying ICANN a dime.
+   - Externally, anyone can address `ops@acme.did:key:z6MkAcmeRoot` without paying ICANN a dime.
 2. **3-Second Device Onboarding (`postbox org join`):**
    - On a new server or robot: run `postbox org join <one-time-invite-code>` (or scan a QR code from your phone).
    - Your phone verifies the new device's **factory X.509 P-256 silicon certificate**, assigns its human alias (`db-prod-02@dirgha.mail`), issues its **UCAN capability certificate** (what it is allowed to email and what commands it can accept), and commits its key package into the relevant **team epoch groups** (RFC 9420 MLS via OpenMLS is roadmap).
 3. **Instant Cryptographic Revocation (<100 ms):**
-   - If a laptop is stolen, an employee leaves, or a field drone is captured: run `postbox org revoke cargo-drone-04`.
+   - If a device is stolen, an employee leaves, or a field drone is captured: run `postbox org revoke cargo-drone-04`.
    - This publishes a **revoke / epoch-rotation commit** and updates the signed Org Revocation List. The epoch ratchet immediately derives a new epoch key across all remaining devices that the compromised device mathematically cannot compute.
 
 ---
@@ -104,22 +104,22 @@ Unlike traditional email distribution lists (`all@company.com`), `@<org>.mimp` t
 
 ## 3. Six Practical Real-World Scenarios (How Devices & Humans Actually Use This)
 
-### Scenario 1: The DevOps / Homelab Fleet (Zero SendGrid, Zero PagerDuty)
-- **Devices Involved:** 3 Linux servers (`db-01`, `web-01`, `nas-01`), Salik's Windows workstation (`salik-pc@lab.mimp`), and Salik's Android phone (`salik-phone@lab.mimp`).
+### Scenario 1: The DevOps / Homelab Fleet (No Hosted Relay, No Paging SaaS)
+- **Devices Involved:** 3 Linux servers (`db-01`, `web-01`, `nas-01`), an admin's Windows workstation (`admin-pc@lab.mimp`), and the admin's Android phone (`admin-phone@lab.mimp`).
 - **How It Works:**
   1. At 03:14 AM, `smartd` on `nas-01` detects 4 uncorrectable sectors on `/dev/sdb`.
   2. Standard Linux `mailx` pipes the alert to `127.0.0.1:1025` (`postboxd`).
   3. `postboxd` signs the alert with `nas-01`'s TPM 2.0 key, attaches the `smartctl -x` log via `Iroh` *(roadmap; Blossom/local blob today)*, wraps it in the `#infra-ops@lab.mimp` team epoch cipher, and pushes it to 3 Nostr relays + the local LAN relay.
-  4. Salik's phone wakes up, verifies the TPM signature, and displays the email in K-9 Mail / Postbox Mobile.
-  5. Salik replies from his phone: `intent: zfs.replace_hot_spare { "faulted": "sdb", "spare": "sdf" }`, co-signed by his phone's Android Keystore P-256 chip.
-  6. `nas-01` verifies Salik's Admin UCAN + P-256 signature, initiates the ZFS resilver, and emails back a signed progress receipt. **Zero cloud middlemen touched.**
+  4. The admin's phone wakes up, verifies the TPM signature, and displays the email in K-9 Mail / Postbox Mobile.
+  5. The admin replies from the phone: `intent: zfs.replace_hot_spare { "faulted": "sdb", "spare": "sdf" }`, co-signed by the phone's Android Keystore P-256 chip.
+  6. `nas-01` verifies the admin UCAN + P-256 signature, initiates the ZFS resilver, and emails back a signed progress receipt. **Zero cloud middlemen touched.**
 
 ### Scenario 2: Multi-Agent Software Engineering Cluster (OpenCode / Local Coding Agents)
-- **Devices Involved:** Salik's laptop (`salik@studio.mimp`), a headless Ryzen build server (`builder-01@studio.mimp`), and 3 sandboxed coding agent containers (`agent-alpha`, `agent-beta`, `agent-gamma` subscribed to Anycast queue `tasks@studio.mimp`).
+- **Devices Involved:** An admin workstation (`admin@studio.mimp`), a headless Ryzen build server (`builder-01@studio.mimp`), and 3 sandboxed coding agent containers (`agent-alpha`, `agent-beta`, `agent-gamma` subscribed to Anycast queue `tasks@studio.mimp`).
 - **How It Works:**
-  1. While away from his desk, Salik emails `tasks@studio.mimp` from his phone: *"Run the MuJoCo thermal sweep on `actuator-atlas` for 15A–35A and email me the SVG plot."*
+  1. An operator emails `tasks@studio.mimp` from a phone: *"Run the MuJoCo thermal sweep on `actuator-atlas` for 15A–35A and email me the SVG plot."*
   2. `agent-beta` (currently idle) wins the **Anycast Claim Lock** on `tasks@studio.mimp` in 12 ms (`Claimed-By: agent-beta@studio.mimp`). `agent-alpha` and `agent-gamma` stay idle.
-  3. `agent-beta` runs the simulation on CPU, attaches the generated SVG figure via `Iroh` (`BLAKE3` hash) *(roadmap; Blossom/local blob today)*, and replies on the email thread to Salik's phone.
+  3. `agent-beta` runs the simulation on CPU, attaches the generated SVG figure via `Iroh` (`BLAKE3` hash) *(roadmap; Blossom/local blob today)*, and replies on the email thread to the operator's phone.
 
 ### Scenario 3: Factory / Warehouse Robotics Pool (Anycast Dispatch + Quorum Safety)
 - **Devices Involved:** 6 autonomous mobile robots (`amr-01`..`amr-06` in `haul-queue@plant.mimp`), 1 inventory camera (`cam-dock-B@plant.mimp`), and 2 floor supervisors' phones (`sup-1@plant.mimp`, `sup-2@plant.mimp`).
@@ -191,7 +191,7 @@ Unlike traditional email distribution lists (`all@company.com`), `@<org>.mimp` t
 |  • Async Envelopes (<64 KB): 1-of-N Explicit Store-and-Forward Relays             |
 |      - WAN : Commodity Nostr Relays (WebSocket) / SimpleX SMP Queues              |
 |      - LAN / Off-Grid : Reticulum LXMF Propagation Nodes (LoRa, Wi-Fi, Serial)    |
-|        (roadmap; LoRa is a framing model, see docs/13)                            |
+|        (roadmap; LoRa is a framing model)                                    |
 |  • Bulk Attachments (MB–GB): Iroh (iroh-net QUIC hole-punching + BLAKE3 blobs)    |
 |    (roadmap; Blossom/local blob store today)                                       |
 +===================================================================================+

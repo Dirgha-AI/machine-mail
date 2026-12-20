@@ -69,5 +69,4 @@ postboxd (engine)  --MIMP envelopes-->  inbox/bridge.py  -->  inbox/store.py
 3. Click **Invoice #8841** — legacy sender with a typed intent; Approve is disabled and blocked by the gate.
 4. Click **telemetry digest** — prompt-injection prose; quarantined; Slash forfeits the bond.
 5. Click **Drone-04 battery telemetry** — programmatic, auto-filed.
-6. Mention Fireworks Nexus: how the agent console was built with Nexus Auto routing
-   (coding agent), and where an LLM hook fits for summaries (never for the gate).
+6. Where an LLM hook fits: summaries only, never for the gate.

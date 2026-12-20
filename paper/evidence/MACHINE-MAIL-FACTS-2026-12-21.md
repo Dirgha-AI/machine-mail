@@ -1,7 +1,7 @@
 # Machine Mail — verified fact sheet (v0.1.1, 2026-12-21)
 
 Evidence sheet for the preprint `paper/paper.md`. Every entry was checked against the
-repository at `D:\Projects\Public\machine-mail` (HEAD `7f0e2bd`, tag `v0.1.1`) or a named
+repository at `github.com/Dirgha-AI/machine-mail` (HEAD `7f0e2bd`, tag `v0.1.1`) or a named
 project record on 2026-12-21. Nothing here is a security claim; see `SECURITY.md`.
 
 ## 1. Product, repository and release
@@ -9,7 +9,7 @@ project record on 2026-12-21. Nothing here is a security claim; see `SECURITY.md
 | Fact | Value | Source |
 |---|---|---|
 | Product name | Machine Mail (a Dirgha project); console: Dirgha Inbox; engine: `postboxd`; protocol: MIMP (Machine Identity Mail Protocol) | `README.md`, `CHANGELOG.md` |
-| Repository | `Dirgha-AI/machine-mail`, private | brief; `docs/32-AUDIT-RFP.md` |
+| Repository | `Dirgha-AI/machine-mail` (public) | `README.md`; `docs/32-AUDIT-RFP.md` |
 | Tags | `v0.1.0` = `292dcc78dd4c474e286642b616487fae9a573751` (2026-12-21 00:23:04 +0530); `v0.1.1` = `7f0e2bd5e53ed3ad67999f04d48fff1bee80176d` (2026-12-21 02:37:45 +0530) | `git rev-parse`, `git log` |
 | Package | `postboxd` 0.1.1, Python >= 3.11, zero runtime dependencies | `pyproject.toml` |
 | Licence | MIT OR Apache-2.0 | `pyproject.toml`, `LICENSE-MIT`, `LICENSE-APACHE` |
@@ -72,10 +72,10 @@ See `MEASUREMENTS-2026-12-21.md` and `measurements.json` for the full log.
 |---|---|---|
 | 2026-12-19 | 6 of 22 public Nostr relays answered from Machine A's network (27%): relay.primal.net, relay.ditto.pub, relay.nostrcheck.me, relay.snort.social, relay.nostr.place, relay.nostr.info | v0.5 draft / project record |
 | 2026-12-19 | Earlier loopback SMTP median 538.9 ms (n = 20, min 455.8, max 737.8), node init + enroll 81 ms, Inbox working set ~25 MB, 460 tests (133 Inbox) | v0.5 draft / project record |
-| 2026-12-20 | Live public-relay round trip via `wss://relay.primal.net`: publish 9.72 s (`PUBLISHED 1 0`); pull #1 (4 s later) 7.35 s `imported: 0`; pull #2 (4 s later) 4.45 s `imported: 1`, `th-imp-001`; about 25.5 s publish to imported; `trust: VERIFIED_MACHINE`, `trust_score: 850`; subject `mail.compose.v1`, triage `QUARANTINED` / reject by design | `D:\Programs\Capy\workspace\DEMO-REHEARSAL-REPORT.md` |
+| 2026-12-20 | Live public-relay round trip via `wss://relay.primal.net`: publish 9.72 s (`PUBLISHED 1 0`); pull #1 (4 s later) 7.35 s `imported: 0`; pull #2 (4 s later) 4.45 s `imported: 1`, `th-imp-001`; about 25.5 s publish to imported; `trust: VERIFIED_MACHINE`, `trust_score: 850`; subject `mail.compose.v1`, triage `QUARANTINED` / reject by design | 2026-12-20 rehearsal report (project record) |
 | 2026-12-20 | Rehearsal: server start to first `/healthz` 10.054 s under parallel load; second console 39.19 s; `k9-setup --self-check` 12.29 s (IMAP 1143, SMTP 14670; 1025 skipped errno 10013); MCP `tools/list` 2.20 s (23 tools before `inbox_compose`); phone offline | same |
 | 2026-12-21 | K-9 Mail on Android verified over Tailscale (INBOX, `Sent` via `\Sent`, replies as new UIDs) | `docs/29` |
-| 2026-12-21 | Live agent rehearsal (opencode, `nexus-fireworks/auto`): 13 s, exit 0, first attempt; 5 tool calls; `/api/state` 23 -> 24 threads; reply `th-c011-r2`; new thread `th-c018` "Agent check-in"; IMAP as `phone@dirgha.mail` EXISTS 2 -> 3, UIDs `["1","2"]` -> `["1","2","3"]`; 53-test subset OK | `D:\Programs\Capy\workspace\AGENT-DEMO-REHEARSAL.md` |
+| 2026-12-21 | Live agent rehearsal (opencode, auto-selecting model router): 13 s, exit 0, first attempt; 5 tool calls; `/api/state` 23 -> 24 threads; reply `th-c011-r2`; new thread `th-c018` "Agent check-in"; IMAP as `phone@dirgha.mail` EXISTS 2 -> 3, UIDs `["1","2"]` -> `["1","2","3"]`; 53-test subset OK | 2026-12-21 agent rehearsal report (project record) |
 
 ## 6. Limits carried into the paper (all stated in Section 6.3)
 

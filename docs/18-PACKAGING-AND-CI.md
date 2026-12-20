@@ -10,28 +10,27 @@ gets updated.
 
 | Environment | OS / interpreters | Role | Authoritative for |
 |---|---|---|---|
-| **Laptop** (this Windows machine) | Windows 11, Python 3.11–3.13 via `uv` | fast inner loop | Windows CNG (`bcrypt.dll`) signing, COM/serial ports, service-install script |
+| **Local Windows dev machine** | Windows, Python 3.11–3.13 via `uv` | fast inner loop | Windows CNG (`bcrypt.dll`) signing, COM/serial ports, service-install script |
 | **GitHub Actions** | `ubuntu-latest` 3.11/3.12/3.13 + `windows-latest` 3.12 | public gate on every push to `main` and every PR | cross-version compile + full unittest suite |
-| **dirgha-server** | Linux | authoritative Linux CI and release gate | the Linux run that must be green before a tag or release |
+| **Linux CI runner** | Linux | authoritative Linux CI and release gate | the Linux run that must be green before a tag or release |
 
-GitHub Actions is a gate, not the release authority: a green PR run does not
-authorise a release. dirgha-server's Linux run decides that.
+GitHub Actions is a gate, not the release authority: a green PR run is necessary
+but not sufficient. Run the full suite on Linux (3.11, 3.12, 3.13) before tagging.
 
 ## 2. How to run each
 
-**Laptop (PowerShell):**
+**Local (PowerShell):**
 
 ```powershell
-& "C:\Users\ABC\AppData\Roaming\uv\python\cpython-3.12.6-windows-x86_64-none\python.exe" -m compileall -q postboxd tests
-& "C:\Users\ABC\AppData\Roaming\uv\python\cpython-3.12.6-windows-x86_64-none\python.exe" -m unittest discover -s tests -p "test_*.py" -v
+python -m compileall -q postboxd tests
+python -m unittest discover -s tests -p "test_*.py" -v
 # or, with the launcher: py -m unittest discover -s tests -p "test_*.py" -v
 ```
 
 **GitHub Actions:** runs automatically on push to `main` and on pull requests.
-Inspect it with `gh run list --workflow tests` and `gh run watch`. Pushing to
-GitHub still requires Salik's explicit, per-instance permission.
+Inspect it with `gh run list --workflow tests` and `gh run watch`.
 
-**dirgha-server (Linux, authoritative):**
+**Linux CI runner (authoritative):**
 
 ```bash
 python -m compileall -q postboxd tests
@@ -40,7 +39,7 @@ python -m unittest discover -s tests -p "test_*.py" -v
 
 Repeat under each supported interpreter (3.11, 3.12, 3.13). The Windows-CNG
 tests (`tests/test_v05_sequential.py`, guarded by
-`@unittest.skipUnless(sys.platform == "win32", ...)`) skip here by design;
+`@unittest.skipUnless(sys.platform == "win32", ...)`) skip on Linux by design;
 that is why the GitHub workflow also runs one Windows job.
 
 ## 3. Extras matrix
@@ -82,8 +81,8 @@ exposed to Python, so blob transfer stays on the local content-addressed store.
   (`scripts/make_sbom.py`), reproducible wheel comparison
   (`scripts/repro_build.py`), and offline isolated-venv wheel install smoke
   (`scripts/package_smoke.py`). See `docs/34-REPRODUCIBLE-BUILDS.md`.
-- **YAML validation:** the file was parsed with the PyYAML 6.0.3 already present
-  on the laptop (never installed for this). PyYAML is not a project dependency
+- **YAML validation:** the file is parsed with PyYAML 6.0.3 when available
+  (never installed for this). PyYAML is not a project dependency
   and the workflow does not use it; on a machine without it, the file must be
   reviewed by hand.
 
@@ -93,16 +92,17 @@ Package metadata: name `postboxd`, version in `pyproject.toml` (single source),
 licence `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`), repo
 `https://github.com/Dirgha-AI/machine-mail`.
 
-1. Full suite green on the laptop (Windows) and on dirgha-server (Linux) for
-   3.11/3.12/3.13; GitHub Actions green on `main`.
+1. Full suite green on Linux (3.11/3.12/3.13) and Windows; GitHub Actions green
+   on `main`.
 2. `CHANGELOG.md` updated; version bumped in `pyproject.toml`.
 3. Commit and tag authored as **Salik Shah** (`git config user.name "Salik Shah"`,
    `git config user.email "793369+salikshah@users.noreply.github.com"`).
 4. Annotated tag `vX.Y.Z`. A published tag is never force-pushed; defects are
    fixed in a new PATCH release.
-5. Push branch and tag only with Salik's explicit "push/publish" for that request.
-6. `gh release create vX.Y.Z --title "vX.Y.Z" --notes-file <notes>` after approval.
-7. PyPI: the `postboxd` name reservation is **pending approval**. Once approved:
-   `python -m build`, then `twine upload dist/*` (also approval-gated).
+5. Push the branch and tag when releasing.
+6. `gh release create vX.Y.Z --title "vX.Y.Z" --notes-file <notes>` (draft first,
+   then publish).
+7. PyPI: the `postboxd` name reservation is **pending**. Once enabled:
+   `python -m build`, then `twine upload dist/*`.
 8. Post-release: fresh venv `pip install postboxd==X.Y.Z`, smoke-test
-   `postbox --help` and the quickstart, update `docs/15` and the status page.
+   `postbox --help` and the quickstart, update `CHANGELOG.md` and the status page.

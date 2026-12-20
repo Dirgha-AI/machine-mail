@@ -5,9 +5,7 @@
 `postboxd` / MIMP is a pre-1.0 research prototype. **No independent security
 audit has been completed.** The audit scope template is
 [`docs/32-AUDIT-RFP.md`](docs/32-AUDIT-RFP.md); the threat model is
-[`docs/31-THREAT-MODEL.md`](docs/31-THREAT-MODEL.md); issues found and fixed
-during internal self-audit are in
-[`docs/33-SELF-AUDIT-FIX-LOG.md`](docs/33-SELF-AUDIT-FIX-LOG.md). Do not use
+[`docs/31-THREAT-MODEL.md`](docs/31-THREAT-MODEL.md). Do not use
 this software to protect sensitive production traffic, and do not describe it
 as audited, secure or production-ready.
 
@@ -132,8 +130,8 @@ affected module, reproduction, and impact. Expect an acknowledgement within
     per-user mailbox isolation are not implemented yet (ROADMAP M1.1). Bind it
     to loopback or a trusted LAN/tailnet only; the browser console is not
     protected by `INBOX_AUTH_KEYS` (ROADMAP M0.2).
-11. **No independent audit has been completed.** The RFP and self-audit log
-    are preparation artifacts, not an audit report. There is no audit result
+11. **No independent audit has been completed.** The audit scope document is a
+    preparation artifact, not an audit report. There is no audit result
     to cite yet.
 12. **Wire-format and protocol limits.** NIP-59-style sealed envelopes use a
     JSON envelope content encoding verified against NIP-44 v2 conformance

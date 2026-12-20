@@ -1,11 +1,9 @@
 # Releasing Machine Mail
 
-This document covers verifying the tree, regenerating the SBOM, tagging a release,
-pushing it and creating the GitHub release for `postboxd` (Machine Mail / Dirgha Inbox).
-The full owner-gated checklist is in
-[docs/35-RELEASE-CHECKLIST.md](docs/35-RELEASE-CHECKLIST.md); packaging details are in
-[docs/18-PACKAGING-AND-CI.md](docs/18-PACKAGING-AND-CI.md) and reproducible builds in
-[docs/34-REPRODUCIBLE-BUILDS.md](docs/34-REPRODUCIBLE-BUILDS.md).
+This document covers verifying the tree, regenerating the SBOM, tagging a release
+and creating the GitHub release for `postboxd` (Machine Mail / Dirgha Inbox).
+Packaging details are in [docs/18-PACKAGING-AND-CI.md](docs/18-PACKAGING-AND-CI.md)
+and reproducible builds in [docs/34-REPRODUCIBLE-BUILDS.md](docs/34-REPRODUCIBLE-BUILDS.md).
 
 ## 1. Version sources
 
@@ -17,23 +15,22 @@ All current-release sources must agree before tagging:
 | `postboxd/__init__.py` | `__version__` |
 | `inbox/__init__.py` | `__version__` (bump it with the others) |
 | `CHANGELOG.md` | newest released heading, e.g. ``## [`v0.1.1`] - 2026-12-21`` |
-| `docs/35-RELEASE-CHECKLIST.md` | `<!-- release-version: 0.1.1 -->` marker |
 
 `scripts/release-dry-run.py --check-only` enforces `pyproject.toml`,
-`postboxd/__init__.py`, the newest released `CHANGELOG.md` heading and every
-`release-version: X.Y.Z` marker. Keep `inbox/__init__.py` in step by hand.
+`postboxd/__init__.py`, the newest released `CHANGELOG.md` heading and any
+`release-version: X.Y.Z` marker found in `README.md` or `docs/*.md`. Keep
+`inbox/__init__.py` in step by hand.
 
 ## 2. Pre-flight
 
 - [ ] Version bumped in every source above and `CHANGELOG.md` cut.
 - [ ] Version sources agree: `python scripts/release-dry-run.py --check-only`
-- [ ] Full suite green on Windows and on `dirgha-server` (Linux 3.11, 3.12, 3.13):
+- [ ] Full suite green on Linux (Python 3.11, 3.12, 3.13) and Windows:
       `python -m unittest discover -s tests -p "test_*.py"`
 - [ ] CI matrix green on `main` (Ubuntu 3.11 / 3.12 / 3.13 + Windows 3.12 + audit gates).
 - [ ] Offline rehearsal passes (build, isolated install, entry points, SBOM):
       `python scripts/release-dry-run.py`
-- [ ] Working tree is clean and committed as **Salik Shah**
-      (`git config user.name "Salik Shah"`, `git config user.email "793369+salikshah@users.noreply.github.com"`).
+- [ ] Working tree is clean and committed.
 - [ ] The tag does not already exist: `git tag -l "v$VERSION"` prints nothing.
 
 The dry run makes no network call and uploads nothing; the tests run it with sockets
@@ -60,11 +57,12 @@ confirms it is deterministic.
 - **Never rewrite, move or force-push a published tag.** Fix defects in a new PATCH
   release (example: `v0.1.0` -> `v0.1.1` was a PATCH for K-9 Sent/reply sync, SMTP parsing,
   console redesign and the 24-tool MCP `inbox_compose` addition).
-- Tags are authored as Salik Shah; commits must link to GitHub `salikshah`.
+- Commits and tags are authored as **Salik Shah**
+  (`git config user.name "Salik Shah"`, `git config user.email "793369+salikshah@users.noreply.github.com"`).
 
-## 5. Push and GitHub release
+## 5. Publish and GitHub release
 
-Only the owner publishes. After explicit per-instance approval:
+Publishing is a maintainer action. When the release is approved:
 
 ```bash
 git push origin main
@@ -83,21 +81,17 @@ Release assets, when built: sdist, wheel, `sbom.cdx.json` and `SHA256SUMS` — n
 ## 6. PyPI
 
 Not yet. The `postboxd` name reservation is pending; no trusted publisher or release
-workflow is active. When approved, follow section 7 of
-[docs/35-RELEASE-CHECKLIST.md](docs/35-RELEASE-CHECKLIST.md) (PyPI trusted publishing via
-the protected `pypi` environment, owner-gated).
+workflow is active. When enabled, publish with PyPI trusted publishing via a protected
+`pypi` environment.
 
-## 7. Owner-gated rules
+## 7. Release rules
 
-- Pushing to any remote, creating a tag on a remote, publishing a release, flipping the
-  repository from private to public, uploading to PyPI and announcing all require the
-  owner's explicit, per-instance approval.
-- A release checklist or dry run prepares a release; it never authorises one.
-- No competitor names in release notes, changelogs or announcements.
+- A dry run prepares a release; it does not publish one.
+- Published tags are immutable: fix defects in a new PATCH release.
+- Release notes and changelogs describe technical changes only.
 
 ## 8. Current state
 
-- **v0.1.1** — commit `7f0e2bd`, tag `v0.1.1` pushed to the private `origin`; a draft
-  GitHub release exists (not published).
-- **v0.1.0** — tagged at commit `292dcc7` (first release tag under the Machine Mail name).
-- Repository is **private**; PyPI publishing is not enabled.
+- **v0.1.1** — current release.
+- **v0.1.0** — first release tag under the Machine Mail name.
+- PyPI publishing is not enabled yet.

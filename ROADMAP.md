@@ -1,8 +1,7 @@
 # ROADMAP — Machine Mail / Dirgha Inbox
 
-**Status:** pre-audit research release (`v0.6.x`). This document is a plan only.
-**Phase 2 freeze:** no refactors to core protocol, crypto, or payment code until the
-hackathon demo video is recorded. Everything below is sequenced after that.
+**Status:** research preview (`v0.1.1`). This document is a plan only; nothing
+below is implemented unless the code and tests say so.
 
 **Guiding constraints (do not break):**
 

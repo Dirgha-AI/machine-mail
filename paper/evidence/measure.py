@@ -20,7 +20,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-REPO = Path(r"D:\Projects\Public\machine-mail")
+REPO = Path(os.environ.get("MACHINE_MAIL_REPO", Path(__file__).resolve().parents[2]))
 PY = sys.executable
 OUT = Path(__file__).resolve().parent / "measurements.json"
 res: dict = {"python": sys.version.split()[0], "platform": sys.platform}

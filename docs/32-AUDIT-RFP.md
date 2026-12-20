@@ -9,22 +9,21 @@ the end stay empty until a firm answers; do not fill them with estimates.
 ## 1. Project and contact
 
 - **Project:** Machine Mail (`postboxd` / MIMP) + Inbox console.
-- **Repository:** `Dirgha-AI/machine-mail` (private at the time of writing;
-  the auditor gets read access under NDA).
+- **Repository:** `Dirgha-AI/machine-mail` (public; the auditor gets read access to the
+  frozen commit under NDA if required).
 - **Licence:** MIT OR Apache-2.0.
 - **Language/runtime:** Python 3.11+ stdlib-only core; optional Rust
   `mls-sidecar` (OpenMLS).
 - **Maintainer:** Salik Shah.
 - **Preparation artifacts:** `SECURITY.md` (what is and is not guaranteed),
   `docs/31-THREAT-MODEL.md` (assets, actors, trust boundaries, STRIDE),
-  `docs/33-SELF-AUDIT-FIX-LOG.md` (issues already found and fixed),
   `docs/claim-evidence-map.tsv` (public claim -> test/code evidence).
 
 ## 2. Goal
 
 An independent review of the cryptography and application security of the
 pre-1.0 codebase, producing a severity-ranked report and a re-check of the
-remediation. The output feeds a public release and grant applications; it must
+remediation. The output is a public report; it must
 be honest about what was and was not reviewed.
 
 This is **not** a certification or a "security guarantee". Do not phrase the
@@ -140,8 +139,8 @@ Subject: `Quote request: security audit of Machine Mail (postboxd) v0.x`
 >
 > Could you reply with: availability, fixed fee or day rate with an estimate,
 > team size, expected duration, two references for comparable work, and
-> whether you would do the re-check? The repository is private; I will send
-> access under NDA after a mutual fit check.
+> whether you would do the re-check? The repository is public; I will share the
+> frozen commit and supporting material after a mutual fit check.
 >
 > Thank you,
 > Salik Shah

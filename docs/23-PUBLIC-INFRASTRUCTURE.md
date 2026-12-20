@@ -1,6 +1,6 @@
 # How Machine Mail becomes public infrastructure
 
-**Date:** 2026-12-19 · Companion to `13`, `20`, `21`, `22`.
+**Date:** 2026-12-19 · Companion to `20` and `21`.
 
 ## 1. The gates Machine Mail replaces
 
@@ -8,7 +8,7 @@
 |---|---|---|
 | Domain registration (ICANN/registrars) | Registrars, ICANN | Self-certifying `did:key` identity; `@<org>.mimp` is local; `.mimp.to` alias optional |
 | SMTP relay + IP reputation (SPF/DKIM/DMARC, IP pools) | Cloud providers, blacklist operators | Signed envelopes over relays/mesh; reputation is local (TrustGrid) and portable |
-| Mailbox hosting (Gmail/Outlook/AgentMail/SendGrid) | Cloud SaaS, KYC | The device is the mail server; loopback SMTP/IMAP/JMAP/MCP |
+| Mailbox hosting (hosted mail and relay providers) | Cloud SaaS, KYC | The device is the mail server; loopback SMTP/IMAP/JMAP/MCP |
 | Spam filtering (central blacklists) | Gmail/Microsoft/Cloudflare | Proof-of-work + Cashu postage bonds + UCAN capabilities + local content checks |
 | Identity verification (phone/email OTP, KYC) | Platforms | Hardware-attested did:key + attestation VCs + key-transparency log |
 | App distribution (stores) | Apple/Google | Optional; the daemon is a package |
@@ -25,8 +25,7 @@ Public infrastructure is not just open source. It needs:
 4. **Neutral trust infrastructure** - a public key-transparency log with witnesses
    (Sigsum/Tessera style), so no single party can show a split view.
 5. **Abuse resistance that does not require surveillance** - the five layers in `docs/20`.
-6. **Governance and funding** - open process, independent audit, grant support (OpenSats,
-   NLnet, OTF, Spiral, Sovereign Tech Fund later).
+6. **Governance** - open process and independent audit.
 7. **Adoption** - real users: self-hosters, robotics fleets, AI agent builders, NGOs.
 
 ## 3. The architecture that makes it a rail (combining everything)
@@ -45,11 +44,11 @@ the trust is a log proof, the cost is a postage bond, the safety is a capability
 
 ## 4. Public-infrastructure roadmap (after v0.2.0)
 
-1. Publish the protocol as a draft NIP / IETF-style document; open the repo publicly.
+1. Publish the protocol as a draft NIP / IETF-style document.
 2. Stand up a public key-transparency log (witnessed) and an enrollment CA with a real
    (non-demo) root.
 3. Run public relays + a postage mint integration; publish a testnet playbook.
-4. Independent security audit (budget in grants).
+4. Independent security audit.
 5. Interop test suite against chatmail, Marmot/MDK, Cashu Nutshell, nostr relays.
 6. Governance: maintainer + advisors, public roadmap, RFC process.
 

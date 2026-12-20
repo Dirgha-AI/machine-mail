@@ -2,8 +2,7 @@
 
 **Status:** living document, last reviewed 2026-12-19. This is a self-assessment,
 not an independent review. The external audit is not done; its scope is in
-`docs/32-AUDIT-RFP.md`. Findings from this document that needed code changes are
-tracked in `docs/33-SELF-AUDIT-FIX-LOG.md`.
+`docs/32-AUDIT-RFP.md`.
 
 **Method:** STRIDE (Spoofing, Tampering, Repudiation, Information disclosure,
 Denial of service, Elevation of privilege) over assets, actors and trust

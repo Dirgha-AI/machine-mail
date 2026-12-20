@@ -198,7 +198,7 @@
     "final": "https://github.com/greenmail-mail-test/greenmail"
   },
   {
-    "name": "Mail-0/Zero",
+    "name": "open-source webmail project (ref 35)",
     "url": "https://github.com/Mail-0/Zero",
     "status": 200,
     "final": "https://github.com/Mail-0/Zero"
@@ -210,7 +210,7 @@
     "final": "https://github.com/openagentemail/openagentemail"
   },
   {
-    "name": "AgentMail",
+    "name": "hosted agent-email service (ref 37)",
     "url": "https://agentmail.to",
     "status": 200,
     "final": "https://www.agentmail.to/"

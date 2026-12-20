@@ -1,4 +1,4 @@
-"""HTTP reachability check for paper reference URLs (no secrets, read-only GET/HEAD)."""
+"""HTTP reachability check for paper reference URLs (no credentials, read-only GET/HEAD)."""
 import json
 import sys
 import urllib.error
@@ -38,9 +38,9 @@ URLS = [
     ("Stalwart", "https://github.com/stalwartlabs/stalwart"),
     ("Mailpit", "https://github.com/axllent/mailpit"),
     ("GreenMail", "https://github.com/greenmail-mail-test/greenmail"),
-    ("Mail-0/Zero", "https://github.com/Mail-0/Zero"),
+    ("open-source webmail project (ref 35)", "https://github.com/Mail-0/Zero"),
     ("OpenAgentEmail", "https://github.com/openagentemail/openagentemail"),
-    ("AgentMail", "https://agentmail.to"),
+    ("hosted agent-email service (ref 37)", "https://agentmail.to"),
     ("mcp-email-server", "https://github.com/Wh1isper/mcp-email-server"),
     ("Bitchat", "https://github.com/permissionlesstech/bitchat"),
     ("Reticulum", "https://github.com/markqvist/Reticulum"),

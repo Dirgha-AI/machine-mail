@@ -14,7 +14,7 @@ A decentralized machine email protocol without an economic layer immediately col
 | :--- | :--- | :--- |
 | **`$PEAQ` / `USDT` (peaq Pay / Tether WDK)** | Native network gas, staking, and machine-to-machine settlement currency. | **1. Anti-Spam Micro-Postage:** Refundable stake attached to cold emails.<br>**2. Service Settlement:** Attached to RFQ/Order emails to pay the machine for physical work. |
 | **Machine NFT (`did:peaq` Twin)** | Unique on-chain non-fungible digital twin bound to the physical machine's `P-256` Secure Element key. | **Root Inbox Ownership:** Defines the canonical `#mimp-inbox` endpoint, revenue vault address, and operator delegation rules. |
-| **Machine RWA Tokens (`$mRWA-<UNIT>`)** | Fractional, compliant ownership shares minted via the **peaq Machine RWA Framework** (deposited Machine NFT -> fractional ERC-20/RWA shares). | **Token-Gated Shareholder Inbox Access:** Holding `$mRWA` tokens grants cryptographic rights to email the machine for signed yield reports, telemetry audits, and governance votes. |
+| **Machine RWA Tokens (`$mRWA-<UNIT>`)** | Fractional, compliant ownership shares minted via the **peaq Machine RWA Framework** (deposited Machine NFT -> fractional ERC-20/RWA shares). | **Token-Gated Shareholder Inbox Access:** Holding `$mRWA` tokens carries cryptographic rights to email the machine for signed yield reports, telemetry audits, and governance votes. |
 
 ---
 

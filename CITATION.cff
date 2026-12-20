@@ -20,8 +20,7 @@ abstract: >-
   refundable postage, paired with the Dirgha Inbox console and a 24-tool MCP
   server. It is a zero-dependency Python 3.11+ standard library project released
   as a pre-audit research release under MIT OR Apache-2.0; no independent
-  security audit has been completed. The repository Dirgha-AI/machine-mail is
-  private at the time of release.
+  security audit has been completed.
 keywords:
   - Machine Mail
   - AI agent email

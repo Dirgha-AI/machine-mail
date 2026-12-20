@@ -1,4 +1,4 @@
-"""Release-readiness tests for MM14: dry run, checklist, announcement, egress.
+"""Release-readiness tests for MM14: dry run, version sources, egress.
 
 The full dry run is executed with a ``sitecustomize`` guard that makes every
 outbound socket operation raise, in the dry-run process and in every Python
@@ -23,8 +23,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "release-dry-run.py"
-CHECKLIST = REPO_ROOT / "docs" / "35-RELEASE-CHECKLIST.md"
-ANNOUNCEMENT = REPO_ROOT / "docs" / "36-ANNOUNCEMENT-DRAFT.md"
 
 GUARD_SOURCE = '''"""No-egress guard for the release dry-run tests (injected via PYTHONPATH)."""
 import os
@@ -185,70 +183,6 @@ class TestVersionMismatchFixture(unittest.TestCase):
             mismatches = "\n".join(data["version"]["mismatches"])
             for stale in ("9.9.8", "9.9.7", "9.9.6"):
                 self.assertIn(stale, mismatches)
-
-
-class TestChecklistCoverage(unittest.TestCase):
-    REQUIRED_SECTIONS = (
-        "1. Version bump",
-        "2. Changelog cut",
-        "3. Test matrix",
-        "4. Build",
-        "5. Sign",
-        "6. SBOM attach",
-        "7. PyPI trusted publisher",
-        "8. Announcement",
-        "11. Rollback plan",
-    )
-
-    def test_checklist_covers_every_owner_action(self) -> None:
-        text = CHECKLIST.read_text(encoding="utf-8")
-        for section in self.REQUIRED_SECTIONS:
-            self.assertIn(section, text)
-
-        # Every checkbox item must carry a runnable command or an owner action.
-        items = [
-            item
-            for item in re.split(r"\n(?=- \[ \])", text)
-            if item.startswith("- [ ]")
-        ]
-        self.assertGreaterEqual(len(items), 20)
-        for item in items:
-            self.assertTrue(
-                "`" in item or "[OWNER:" in item,
-                f"step has neither a command nor an owner action: {item[:120]}",
-            )
-
-        owners = " ".join(
-            match.lower()
-            for match in re.findall(r"\[OWNER:(.*?)\]", text, flags=re.S)
-        )
-        for topic in ("publish", "pypi", "announce", "yank", "sign"):
-            self.assertIn(topic, owners)
-
-    def test_checklist_version_marker_matches_pyproject(self) -> None:
-        text = CHECKLIST.read_text(encoding="utf-8")
-        marker = re.search(r"release-version:\s*v?(\d+\.\d+\.\d+)", text)
-        self.assertIsNotNone(marker)
-        self.assertEqual(marker.group(1), project_version())
-
-
-class TestAnnouncementDraft(unittest.TestCase):
-    def test_owner_placeholders_and_no_invented_metrics(self) -> None:
-        text = ANNOUNCEMENT.read_text(encoding="utf-8")
-        self.assertIn("[OWNER:", text)
-        # The version stays a placeholder until the release owner fills it.
-        self.assertNotIn(project_version(), text)
-
-        stripped = re.sub(r"\[OWNER:.*?\]", "", text, flags=re.S)
-        stripped = re.sub(r"`[^`]*`", "", stripped)
-        for pattern in (
-            r"\d+\s*%",
-            r"\d+\s+(?:tests?|users?|stars?|downloads?|contributors?)",
-        ):
-            self.assertIsNone(
-                re.search(pattern, stripped),
-                f"announcement contains an unbacked metric matching {pattern!r}",
-            )
 
 
 class TestEgressGuard(unittest.TestCase):

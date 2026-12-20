@@ -9,12 +9,12 @@ inboxes, and the agent-mail taxonomy from the closest open-source peer:
 
 | Source | Licence | What was borrowed |
 |---|---|---|
-| **Mail-0/Zero** (`Mail-0/Zero`, 10.9k★) | MIT | Design tokens (dark palette, radii, Geist font stack) from `apps/mail/app/globals.css`, and the Gmail-style 3-pane layout (folder sidebar, thread list with avatar/star/snippet, reading pane, compose) |
+| **MIT-licensed open-source webmail client** | MIT | Design tokens (dark palette, radii, Geist font stack) and the Gmail-style 3-pane layout (folder sidebar, thread list with avatar/star/snippet, reading pane, compose) |
 | **OpenAgentEmail** (`openagentemail/openagentemail`) | Apache-2.0 | Task states (`submitted`, `working`, `input-required`, `completed`, `failed`), the **UNTRUSTED EXTERNAL EMAIL** nonce fence for external content, the mail / task / approval tool split, and the rule that an approval records a decision and never executes it |
 | **Wh1isper/mcp-email-server** | BSD-3 | MCP tool naming and allowlist-style surface |
 | **Gmail / Linear / Superhuman-style inbox** | patterns | List + detail split, filter tabs, search, `j`/`k` navigation, `a`/`r`/`s` quick actions, trust chips |
 | **Proton Bridge / Nostr Mail Bridge** | GPL-3.0 / MIT | Loopback and SMTP↔Nostr bridge concepts (not code) |
-| **Dirgha Avatars + relay/swarm** (`D:\Projects\Public\dirgha\public`, `docs/architecture/AVATARS.md`, `AVATARS-RELAYS.md`) | own project | Avatar teammates (role, instructions, model, status, colour, memory) and the relay-swarm pattern: independent legs propose, a host-side evaluator scores, only the best is promoted |
+| **Dirgha Avatars + relay/swarm** (internal design notes) | own project | Avatar teammates (role, instructions, model, status, colour, memory) and the relay-swarm pattern: independent legs propose, a host-side evaluator scores, only the best is promoted |
 
 No GPL/AGPL code was copied. The visual design is original (dark, zero-asset,
 vanilla JS) so the app runs offline with no build step.
@@ -67,7 +67,7 @@ defines 24 tools; the core ones:
 
 ## 5. What is still roadmap
 
-- Real LLM-backed Avatar proposals (Fireworks Nexus) behind the same evaluator.
+- Real LLM-backed Avatar proposals behind the same evaluator.
 - Team chat / captain actions (from Dirgha Avatars) mapped to thread assignment.
 
 Already implemented: persistent SQLite storage of avatar memory and budgets
