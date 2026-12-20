@@ -70,9 +70,18 @@ exposed to Python, so blob transfer stays on the local content-addressed store.
 - **Matrix:** `ubuntu-latest` × 3.11/3.12/3.13, plus `windows-latest` × 3.12 via
   a matrix `include` (the Windows-CNG tests skip elsewhere). `fail-fast: false`.
 - **Job timeout:** `timeout-minutes: 20`.
-- **Steps:** `actions/checkout@v4`, `actions/setup-python@v5`, then
-  `python -m compileall -q postboxd tests`, then
+- **Steps:** `actions/checkout@v4`, `actions/setup-python@v5`, CI-only
+  `setuptools`/`build` tooling, then
+  `python -m compileall -q postboxd inbox tests scripts`, then
   `python -m unittest discover -s tests -p "test_*.py" -v`.
+- **Audit gates job:** a separate `audit-gates` job runs on `ubuntu-latest`
+  and `windows-latest` with Python 3.12: claim-to-evidence map
+  (`scripts/check_claim_map.py`), license scan (`scripts/check_licenses.py`,
+  zero runtime deps / zero copyleft runtime), package metadata
+  (`scripts/check_metadata.py`), deterministic CycloneDX SBOM
+  (`scripts/make_sbom.py`), reproducible wheel comparison
+  (`scripts/repro_build.py`), and offline isolated-venv wheel install smoke
+  (`scripts/package_smoke.py`). See `docs/34-REPRODUCIBLE-BUILDS.md`.
 - **YAML validation:** the file was parsed with the PyYAML 6.0.3 already present
   on the laptop (never installed for this). PyYAML is not a project dependency
   and the workflow does not use it; on a machine without it, the file must be

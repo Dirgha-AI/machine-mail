@@ -1,5 +1,16 @@
 # Changelog — Postboxd (`MIMP`)
 
+## [Unreleased] — 2026-12-19 (MM13 audit prep & hardening)
+
+- Threat model (`docs/31-THREAT-MODEL.md`) covering keys, relay, storage, network transports, enclaves, payments and build/supply chain; every STRIDE row has a mitigation/test or an explicit accepted risk.
+- `SECURITY.md` rewritten to match actual behaviour (signed-request auth opt-in, SSE exemption, gateway login/TLS posture, demo CA, group-epoch ratchet vs RFC 9420 MLS, enclave coverage, at-rest key, webhook/rate-limit/key-transparency/UCAN scope, no independent audit).
+- Claim-to-evidence map (`docs/claim-evidence-map.tsv`, 39 claims: 22 mapped, 15 partial, 2 gaps) and `scripts/check_claim_map.py`; checker now validates source files, claim text and evidence references, with negative tests. README claims tightened (23-tool MCP count, NIP-59 encoding caveat, hardware-backed did:key scope, gateway/paid-inbox limits).
+- Audit RFP template (`docs/32-AUDIT-RFP.md`) with three empty quote-request placeholders (no quotes requested/received; no audit performed) and internal self-audit fix log (`docs/33-SELF-AUDIT-FIX-LOG.md`); earlier `docs/27` marked superseded, stale ticks removed.
+- Reproducible build check (`scripts/repro_build.py`, `docs/34-REPRODUCIBLE-BUILDS.md`): wheel is byte-identical under `SOURCE_DATE_EPOCH`; raw sdist non-determinism documented with a normalized payload digest gate.
+- Deterministic CycloneDX 1.5 SBOM (`scripts/make_sbom.py`, committed sample `docs/sbom.cdx.json`), license scan gate (0 runtime deps, 0 copyleft runtime), package metadata gate (`scripts/check_metadata.py`) and offline isolated-venv wheel install smoke (`scripts/package_smoke.py`).
+- CI (`.github/workflows/tests.yml`): unit-test matrix Python 3.11-3.13 on Linux + 3.12 on Windows plus an `audit-gates` job on Linux and Windows running the claim map, license, metadata, SBOM, reproducibility and package-smoke gates.
+- Tests: `tests/test_audit_hardening.py` for claim map, license gate, metadata/SBOM, reproducibility compare and package smoke.
+
 ## [Unreleased] — 2026-12-19 (MM6 transport truth)
 
 - **Transport capability registry** (`postboxd/transport_registry.py`): every bearer declares availability plus an honesty label (`real` / `simulated` / `mock` / `unavailable`) and a licence boundary (`permissive` / `injectable-only` / `not-bundled`). Exposed as `postbox transports [--json] [--blossom-url URL]`; docs and UIs read the same matrix instead of over-claiming.

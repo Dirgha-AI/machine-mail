@@ -27,7 +27,42 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Install build tooling (CI only, not a runtime dependency)
+        run: python -m pip install --upgrade setuptools build
       - name: Compile check
-        run: python -m compileall -q postboxd tests
+        run: python -m compileall -q postboxd inbox tests scripts
       - name: Unit tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
+
+  audit-gates:
+    name: audit-gates / ${{ matrix.os }} / py${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install build tooling (CI only, not a runtime dependency)
+        run: python -m pip install --upgrade setuptools build
+      - name: Claim-to-evidence map
+        run: python scripts/check_claim_map.py
+      - name: License scan gate (0 copyleft runtime)
+        run: python scripts/check_licenses.py
+      - name: Package metadata check
+        run: python scripts/check_metadata.py
+      - name: Generate CycloneDX SBOM
+        run: python scripts/make_sbom.py --output dist/sbom.cdx.json
+        env:
+          SOURCE_DATE_EPOCH: "315532800"
+      - name: Reproducible wheel build
+        run: python scripts/repro_build.py
+        env:
+          SOURCE_DATE_EPOCH: "315532800"
+      - name: Offline wheel install smoke
+        run: python scripts/package_smoke.py
