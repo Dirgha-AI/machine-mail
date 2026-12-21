@@ -35,6 +35,73 @@ a restart; rotating the password invalidates every session. Mutating requests
 authenticated by the session cookie must send `X-CSRF-Token`, which is
 HMAC-SHA256(signing_key, "csrf:<session jti>"). Signed-request clients stay
 exempt from CSRF. Failed logins are rate-limited per IP (10 per minute).
+
+Role-based access control (per-route roles)
+-------------------------------------------
+Every authenticated request is checked against a minimum role derived from
+``(method, path)`` by ``required_role_for``. Roles are ordered
+viewer < approver < admin:
+
+    viewer    read-only: any GET/HEAD/OPTIONS, plus POST /jmap (read-only
+              JMAP queries travel over POST by design).
+    approver  viewer + POST on operational / paid-action routes:
+              /mcp, /api/action, /api/verification/decide, /api/swarm,
+              /api/assign, /api/star, /api/label, /api/trash, /api/archive,
+              /api/bulk, /api/price, /api/bid, /api/auction/close,
+              /api/withdraw.
+    admin     everything, including POST /api/compose, /api/attach,
+              /api/reset, /api/avatar/*, /api/import, /api/x402/settle,
+              /api/verification/observe and any unknown mutating route
+              (unknown mutating routes default to admin).
+
+The same matrix applies to signed-request keys (INBOX_AUTH_KEYS /
+INBOX_AUTH_KEYS_FILE), console session cookies (INBOX_CONSOLE_ROLE) and
+proxy-authenticated headers. A valid identity whose role is below the required
+role receives HTTP 403 with JSON
+``{"error": "forbidden", "required": "<role>", "role": "<current>"}``.
+For cookie sessions the CSRF check still runs first; the role check runs after
+auth + CSRF. Public GET paths (health, metrics, the shell and installable-app
+assets) and provider webhooks remain exempt as before. When no auth mechanism
+is configured (no keys, no console password, no proxy auth) every route stays
+open, exactly as before.
+
+Console session role
+--------------------
+Console sessions carry the role from INBOX_CONSOLE_ROLE (default "admin";
+accepted values viewer/approver/admin; an unrecognized non-empty value falls
+back to the least-privileged role "viewer"). A session cookie is only valid for
+the role the process is currently configured with.
+
+Reverse-proxy / OIDC-style header auth (optional)
+-------------------------------------------------
+For deployments behind Authelia, oauth2-proxy, Caddy or Cloudflare Access:
+
+    INBOX_PROXY_AUTH=1              enable proxy header auth
+    INBOX_TRUST_PROXY=1             REQUIRED for proxy headers to be trusted
+    INBOX_PROXY_USER_HEADER         identity header (default X-Forwarded-User)
+    INBOX_PROXY_ROLE_HEADER         role header (default X-Forwarded-Role)
+    INBOX_PROXY_DEFAULT_ROLE        role when the role header is missing or
+                                    unrecognized (default "approver"; an
+                                    invalid value falls back to "viewer")
+    INBOX_PROXY_ADMIN_ROLES         comma-separated group names mapped to the
+                                    admin role (default:
+                                    admin,admins,administrator,root)
+
+Trust rule: proxy headers are honoured ONLY when BOTH INBOX_PROXY_AUTH=1 and
+INBOX_TRUST_PROXY=1. If INBOX_PROXY_AUTH=1 is set without INBOX_TRUST_PROXY=1
+the headers are ignored and the request takes the normal auth path (warning:
+never enable proxy auth on an origin that is reachable directly, or clients
+can spoof the identity header). When active and the user header carries a
+non-empty value, the request is treated as authenticated with that identity
+and role, without a session cookie or CSRF token (like signed-request clients).
+Role header values admin/approver/viewer map directly (case-insensitive, and a
+comma-separated list picks the highest recognized role); values listed in
+INBOX_PROXY_ADMIN_ROLES map to admin; anything else resolves to
+INBOX_PROXY_DEFAULT_ROLE. When the user header is absent, normal auth applies.
+No OIDC token exchange happens here: the proxy is responsible for validating
+the upstream identity and stripping client-supplied copies of these headers.
+The role is still enforced by required_role_for (viewer GET-only, approver
+operational POSTs, admin everything).
 """
 from __future__ import annotations
 
@@ -65,16 +132,67 @@ AUTH_SCHEME = "nostr"
 DEFAULT_TOLERANCE = 120  # seconds of clock skew allowed on created_at
 
 ROLES = ("admin", "approver", "viewer")
+ROLE_RANK = {"viewer": 1, "approver": 2, "admin": 3}
 
-# Paths an "approver" may not POST to (admin-only mutations).
-APPROVER_POST_DENY = frozenset(
+# POST paths that are read-only: a "viewer" may call them even though they use
+# POST (JMAP method calls travel over POST by design).
+READ_ONLY_POST_PATHS = frozenset({"/jmap"})
+
+# POST paths an "approver" may call (operational decisions and paid actions).
+# Every other mutating route -- compose, attach, reset, avatar config, import,
+# settlement and any unknown route -- requires "admin".
+APPROVER_POST_ALLOW = frozenset(
     {
-        "/api/withdraw",
+        "/mcp",
+        "/api/action",
+        "/api/verification/decide",
+        "/api/swarm",
+        "/api/assign",
+        "/api/star",
+        "/api/label",
+        "/api/trash",
+        "/api/archive",
+        "/api/bulk",
         "/api/price",
-        "/api/avatar/budget",
-        "/api/reset",
+        "/api/bid",
+        "/api/auction/close",
+        "/api/withdraw",
     }
 )
+
+
+def required_role_for(method: str, path: str) -> str:
+    """Minimum role required for ``(method, path)``: viewer, approver or admin.
+
+    Policy (see the module docstring for the full matrix):
+      * GET / HEAD / OPTIONS                  -> viewer
+      * POST /jmap (read-only JMAP queries)   -> viewer
+      * POST allowlisted operational actions  -> approver
+      * every other request (compose, attach, reset, avatar config, import,
+        settlement, unknown routes, PUT/PATCH/DELETE, ...) -> admin
+    """
+    m = (method or "").upper()
+    p = urlparse(path or "").path or "/"
+    if m in ("GET", "HEAD", "OPTIONS"):
+        return "viewer"
+    if m == "POST":
+        if p in READ_ONLY_POST_PATHS:
+            return "viewer"
+        if p in APPROVER_POST_ALLOW:
+            return "approver"
+        return "admin"
+    return "admin"
+
+
+def role_satisfies(role: str | None, required: str) -> bool:
+    """True when ``role`` is at least ``required`` in the viewer<approver<admin order."""
+    if not role or not required:
+        return False
+    r = str(role).strip().lower()
+    q = str(required).strip().lower()
+    if r not in ROLE_RANK or q not in ROLE_RANK:
+        return False
+    return ROLE_RANK[r] >= ROLE_RANK[q]
 
 
 class AuthError(Exception):
@@ -265,9 +383,10 @@ def load_keys_from_env() -> dict[str, str]:
 class AuthPolicy:
     """Role-based authorization over the Inbox HTTP API.
 
-    viewer   : GET only
-    approver : GET, and POST except the admin-only mutation paths
-    admin    : everything
+    The policy is expressed by :func:`required_role_for`: viewer (read-only,
+    plus POST /jmap), approver (viewer + operational/paid POST actions),
+    admin (everything). ``can`` returns True when the caller's role satisfies
+    the route's minimum role.
     """
 
     def __init__(self, keys: dict[str, str] | None = None) -> None:
@@ -281,20 +400,161 @@ class AuthPolicy:
         return self.keys.get(pubkey.strip().lower())
 
     def can(self, role: str | None, method: str, path: str) -> bool:
-        if role is None or role not in ROLES:
+        if role is None:
             return False
-        m = method.upper()
-        if role == "admin":
-            return True
-        if role == "viewer":
-            return m == "GET"
-        if role == "approver":
-            if m == "GET":
-                return True
-            if m == "POST":
-                return path not in APPROVER_POST_DENY
-            return False
-        return False
+        required = required_role_for(method, path)
+        return role_satisfies(role, required)
+
+
+def env_flag(name: str) -> bool:
+    """Read a boolean environment variable ("1", "true", "yes", "on")."""
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+# ---------------------------------------------------------------------------
+# Optional reverse-proxy / OIDC-style header auth
+# ---------------------------------------------------------------------------
+
+PROXY_USER_HEADER_DEFAULT = "X-Forwarded-User"
+PROXY_ROLE_HEADER_DEFAULT = "X-Forwarded-Role"
+PROXY_DEFAULT_ROLE_DEFAULT = "approver"
+PROXY_ADMIN_ROLES_DEFAULT = ("admin", "admins", "administrator", "root")
+PROXY_TRUST_WARNING = (
+    "INBOX_PROXY_AUTH is enabled but INBOX_TRUST_PROXY is not set; "
+    "proxy identity headers are ignored"
+)
+
+
+def _header_value(headers: Any, name: str) -> str:
+    """Case-insensitive header lookup that also works with plain dicts."""
+    if not headers or not name:
+        return ""
+    try:
+        value = headers.get(name)
+    except Exception:
+        value = None
+    if value is not None:
+        return str(value)
+    lname = name.lower()
+    try:
+        items = headers.items()
+    except Exception:
+        return ""
+    for key, val in items:
+        if str(key).lower() == lname:
+            return str(val)
+    return ""
+
+
+class ProxyAuth:
+    """Reverse-proxy / OIDC-style header authentication (opt-in).
+
+    Active only when BOTH ``INBOX_PROXY_AUTH`` and ``INBOX_TRUST_PROXY`` are
+    truthy. If ``INBOX_PROXY_AUTH`` is enabled without ``INBOX_TRUST_PROXY``,
+    ``enabled`` is False (headers ignored, normal auth path applies) and
+    ``warning`` explains the misconfiguration.
+
+    Environment (read by :meth:`from_env`):
+      INBOX_PROXY_AUTH=1            enable proxy header auth
+      INBOX_TRUST_PROXY=1           required trust acknowledgement
+      INBOX_PROXY_USER_HEADER       identity header (default X-Forwarded-User)
+      INBOX_PROXY_ROLE_HEADER       role header (default X-Forwarded-Role)
+      INBOX_PROXY_DEFAULT_ROLE      fallback role for missing/unrecognized role
+                                    header (default "approver"; invalid -> "viewer")
+      INBOX_PROXY_ADMIN_ROLES       comma-separated group values mapped to admin
+                                    (default admin,admins,administrator,root)
+    """
+
+    def __init__(
+        self,
+        enabled: bool = False,
+        trust_proxy: bool = False,
+        user_header: str = PROXY_USER_HEADER_DEFAULT,
+        role_header: str = PROXY_ROLE_HEADER_DEFAULT,
+        admin_roles: Any = PROXY_ADMIN_ROLES_DEFAULT,
+        default_role: str = PROXY_DEFAULT_ROLE_DEFAULT,
+    ) -> None:
+        self.configured = bool(enabled)
+        self.trust_proxy = bool(trust_proxy)
+        self.user_header = str(user_header or "").strip() or PROXY_USER_HEADER_DEFAULT
+        self.role_header = str(role_header or "").strip() or PROXY_ROLE_HEADER_DEFAULT
+        if isinstance(admin_roles, str):
+            parts = admin_roles.split(",")
+        else:
+            parts = list(admin_roles or ())
+        self.admin_roles = frozenset(
+            str(p).strip().lower() for p in parts if str(p).strip()
+        ) | frozenset({"admin"})
+        dr = str(default_role or "").strip().lower()
+        if dr not in ROLES:
+            dr = "viewer"  # least privilege for a bad configuration value
+        self.default_role = dr
+        self.enabled = self.configured and self.trust_proxy
+        self.warning = (
+            PROXY_TRUST_WARNING if (self.configured and not self.trust_proxy) else ""
+        )
+
+    @classmethod
+    def from_env(cls) -> "ProxyAuth":
+        """Build from INBOX_PROXY_* / INBOX_TRUST_PROXY environment variables."""
+        enabled = env_flag("INBOX_PROXY_AUTH")
+        trust = env_flag("INBOX_TRUST_PROXY")
+        user_header = (
+            os.environ.get("INBOX_PROXY_USER_HEADER", "").strip()
+            or PROXY_USER_HEADER_DEFAULT
+        )
+        role_header = (
+            os.environ.get("INBOX_PROXY_ROLE_HEADER", "").strip()
+            or PROXY_ROLE_HEADER_DEFAULT
+        )
+        raw_admin = os.environ.get("INBOX_PROXY_ADMIN_ROLES", "").strip()
+        admin_roles = (
+            tuple(p.strip() for p in raw_admin.split(",") if p.strip())
+            if raw_admin
+            else PROXY_ADMIN_ROLES_DEFAULT
+        )
+        default_role = (
+            os.environ.get("INBOX_PROXY_DEFAULT_ROLE", "").strip()
+            or PROXY_DEFAULT_ROLE_DEFAULT
+        )
+        return cls(
+            enabled=enabled,
+            trust_proxy=trust,
+            user_header=user_header,
+            role_header=role_header,
+            admin_roles=admin_roles,
+            default_role=default_role,
+        )
+
+    def role_from_header(self, value: str | None) -> str:
+        """Map a role/group header value to viewer|approver|admin.
+
+        Literal role names map directly. Comma-separated values pick the
+        highest recognized role. Values in ``admin_roles`` map to admin.
+        Missing or unrecognized values resolve to ``default_role``.
+        """
+        tokens = [t.strip().lower() for t in str(value or "").split(",") if t.strip()]
+        best: str | None = None
+        for token in tokens:
+            if token in ROLES:
+                candidate = token
+            elif token in self.admin_roles:
+                candidate = "admin"
+            else:
+                continue
+            if best is None or ROLE_RANK[candidate] > ROLE_RANK[best]:
+                best = candidate
+        return best if best is not None else self.default_role
+
+    def identity_from_headers(self, headers: Any) -> tuple[str, str] | None:
+        """Return ``(user, role)`` when active and the user header is non-empty."""
+        if not self.enabled:
+            return None
+        user = _header_value(headers, self.user_header).strip()
+        if not user:
+            return None
+        raw_role = _header_value(headers, self.role_header)
+        return user, self.role_from_header(raw_role)
 
 
 # ---------------------------------------------------------------------------
@@ -336,6 +596,11 @@ class ConsoleAuth:
 
     Active only when a non-empty password is configured. State (failed-login
     counters and logout revocations) is per-process and thread-safe.
+
+    Sessions carry a single console role from ``INBOX_CONSOLE_ROLE`` (default
+    "admin"; values viewer/approver/admin; an unrecognized non-empty value
+    falls back to "viewer"). A cookie is only accepted while its role matches
+    the currently configured role.
     """
 
     def __init__(
@@ -344,7 +609,12 @@ class ConsoleAuth:
         ttl_hours: float = DEFAULT_CONSOLE_TTL_HOURS,
         max_fails: int = CONSOLE_LOGIN_MAX_FAILS,
         fail_window: float = CONSOLE_LOGIN_WINDOW,
+        role: str = "admin",
     ) -> None:
+        role_norm = str(role or "admin").strip().lower()
+        if role_norm not in ROLES:
+            raise ValueError(f"invalid console role {role!r} (must be one of {ROLES})")
+        self.role = role_norm
         self._password = password or ""
         self._password_digest = (
             hashlib.sha256(self._password.encode("utf-8")).digest() if self._password else b""
@@ -367,8 +637,10 @@ class ConsoleAuth:
 
     @classmethod
     def from_env(cls) -> "ConsoleAuth":
-        """Build from INBOX_CONSOLE_PASSWORD / INBOX_CONSOLE_PASSWORD_FILE and
-        INBOX_CONSOLE_TTL_HOURS. Returns a disabled instance when unset."""
+        """Build from INBOX_CONSOLE_PASSWORD / INBOX_CONSOLE_PASSWORD_FILE,
+        INBOX_CONSOLE_TTL_HOURS and INBOX_CONSOLE_ROLE. Returns a disabled
+        instance when the password is unset. An unrecognized INBOX_CONSOLE_ROLE
+        falls back to the least-privileged role "viewer"."""
         password = os.environ.get("INBOX_CONSOLE_PASSWORD", "").strip()
         if not password:
             path = os.environ.get("INBOX_CONSOLE_PASSWORD_FILE", "").strip()
@@ -384,7 +656,14 @@ class ConsoleAuth:
                 parsed = DEFAULT_CONSOLE_TTL_HOURS
             if parsed > 0:
                 ttl = parsed
-        return cls(password, ttl_hours=ttl)
+        raw_role = os.environ.get("INBOX_CONSOLE_ROLE", "").strip().lower()
+        if not raw_role:
+            role = "admin"
+        elif raw_role in ROLES:
+            role = raw_role
+        else:
+            role = "viewer"  # least privilege for an invalid configuration value
+        return cls(password, ttl_hours=ttl, role=role)
 
     # -- password -----------------------------------------------------------
     def check_password(self, candidate: str) -> bool:
@@ -408,7 +687,7 @@ class ConsoleAuth:
             raise ValueError("console auth is disabled")
         ts = time.time() if now is None else now
         payload = {
-            "role": "admin",
+            "role": self.role,
             "iat": int(ts),
             "exp": int(ts) + self.ttl_seconds,
             "jti": secrets.token_hex(16),
@@ -431,7 +710,7 @@ class ConsoleAuth:
             payload = json.loads(_b64url_decode(b64).decode("utf-8"))
         except Exception:
             return None
-        if not isinstance(payload, dict) or payload.get("role") != "admin":
+        if not isinstance(payload, dict) or payload.get("role") != self.role:
             return None
         exp = payload.get("exp")
         jti = payload.get("jti")

@@ -25,7 +25,11 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXPECTED_NAME = "postboxd"
 EXPECTED_EXTRAS = {"crypto", "pgp", "iroh", "serial"}
-EXPECTED_SCRIPTS = {"postbox": "postboxd.cli:main", "inbox": "inbox.__main__:main"}
+EXPECTED_SCRIPTS = {
+    "postbox": "postboxd.cli:main",
+    "inbox": "inbox.__main__:main",
+    "machine-mail": "inbox.__main__:main",
+}
 PEP440 = re.compile(r"^\d+(\.\d+)*((a|b|rc)\d+)?(\.post\d+)?(\.dev\d+)?$")
 
 

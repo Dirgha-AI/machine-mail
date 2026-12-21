@@ -121,7 +121,7 @@ python -m inbox mcp --api http://127.0.0.1:8090  # bridge tools to a running ser
 - **Demo:** [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md) — exact commands and the 4-minute walkthrough.
 - **Roadmap:** [ROADMAP.md](ROADMAP.md) — pending hardening work and known blockers.
 - **Release notes:** [CHANGELOG.md](CHANGELOG.md) · release process: [RELEASE.md](RELEASE.md).
-- **Documentation:** [docs/](docs/) holds 34 design, audit, deployment and research documents. Good starting points: [Inbox](docs/24-INBOX.md), [Avatars and swarm](docs/25-INBOX-AGENTS-AVATARS.md), [Android and external mail](docs/29-ANDROID-AND-EXTERNAL-MAIL.md), [agent tooling](docs/31-AGENT-TOOLING.md), [free deployment](docs/30-FREE-DEPLOYMENT.md), [agent setup](docs/38-AGENT-SETUP.md), [mail triggers](docs/39-MAIL-TRIGGERS.md), [feature gaps and open source](docs/40-FEATURE-GAPS-AND-OPEN-SOURCE.md), [threat model](docs/31-THREAT-MODEL.md), [reproducible builds](docs/34-REPRODUCIBLE-BUILDS.md), [claim-evidence map](docs/claim-evidence-map.tsv).
+- **Documentation:** [docs/](docs/) holds 35 design, audit, deployment and research documents. Good starting points: [Inbox](docs/24-INBOX.md), [Avatars and swarm](docs/25-INBOX-AGENTS-AVATARS.md), [Android and external mail](docs/29-ANDROID-AND-EXTERNAL-MAIL.md), [agent tooling](docs/31-AGENT-TOOLING.md), [free deployment](docs/30-FREE-DEPLOYMENT.md), [agent setup](docs/38-AGENT-SETUP.md), [mail triggers](docs/39-MAIL-TRIGGERS.md), [feature gaps and open source](docs/40-FEATURE-GAPS-AND-OPEN-SOURCE.md), [final gap analysis](docs/41-FINAL-GAP-ANALYSIS.md), [threat model](docs/31-THREAT-MODEL.md), [reproducible builds](docs/34-REPRODUCIBLE-BUILDS.md), [claim-evidence map](docs/claim-evidence-map.tsv).
 
 ## FAQ
 
@@ -159,7 +159,7 @@ Run `python -m inbox mcp` for MCP over stdio, or `python -m inbox mcp --api http
 - **Payments:** rails are mock-tested with no live provider keys; refund-on-reply and slash are escrow-engine policy methods not yet called by the store/compose reply path.
 - **Mail gateway:** TLS-required with scoped app passwords, seven mailboxes, durable per-message UIDs (`UIDVALIDITY=3`), per-message flags, `STORE`/`EXPUNGE`, `SEARCH` criteria and real `IDLE` push. Per-user mailbox isolation is not implemented yet ([ROADMAP M1.1](ROADMAP.md)). Legacy internet mail needs a domain + MX/DKIM gateway.
 - **Transports and groups:** NIP-77 is a hook only; BLE/LoRa/Iroh are framing models or optional extras; MLS is an OpenMLS sidecar (in-process epochs are a ratchet, not RFC 9420).
-- **Tests and CI:** 1,387 test functions across 99 test modules. CI matrix: Ubuntu 3.11 / 3.12 / 3.13 + Windows 3.12 + audit gates + public-doc neutrality and budget gates (`scripts/check_docs_neutral.py`, `scripts/check_budgets.py`).
+- **Tests and CI:** 1,481 test functions across 103 test modules. CI matrix: Ubuntu 3.11 / 3.12 / 3.13 + Windows 3.12 + audit gates + public-doc neutrality and budget gates (`scripts/check_docs_neutral.py`, `scripts/check_budgets.py`).
 
 ## Repository map
 
@@ -167,8 +167,8 @@ Run `python -m inbox mcp` for MCP over stdio, or `python -m inbox mcp --api http
 |---|---|
 | `inbox/` | Dirgha Inbox console, store, triage, gate, Avatars/swarm, Paid Inbox, Nostr bridge, MCP server, auth, IMAP/SMTP gateway, PWA, `k9_setup.py` |
 | `postboxd/` | MIMP engine: crypto (secp256k1/P-256/NIP-44/NIP-59), Double Ratchet, Nostr relay, firewall/UCAN, postage, key transparency, email interop, OpenMLS sidecar client |
-| `tests/` | 99 test modules, 1,387 test functions |
-| `docs/` | 34 design, audit, deployment and research documents, plus `claim-evidence-map.tsv` and `sbom.cdx.json` |
+| `tests/` | 103 test modules, 1,481 test functions |
+| `docs/` | 35 design, audit, deployment and research documents, plus `claim-evidence-map.tsv` and `sbom.cdx.json` |
 | `docs/assets/`, `docs/screenshots/` | README banner and console screenshots |
 | `paper/` | v0.1.1 preprint: `paper.md`, `paper.pdf`, `paper.html`, `evidence/` |
 | `rust/mls-sidecar/` | OpenMLS sidecar (JSON-lines stdio) |

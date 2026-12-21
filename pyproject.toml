@@ -60,6 +60,7 @@ Issues = "https://github.com/Dirgha-AI/machine-mail/issues"
 [project.scripts]
 postbox = "postboxd.cli:main"
 inbox = "inbox.__main__:main"
+machine-mail = "inbox.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["postboxd*", "inbox*"]

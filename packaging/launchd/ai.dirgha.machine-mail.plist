@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Machine Mail (Dirgha Inbox) LaunchAgent template (macOS, per user).
+       packaging/install.sh substitutes __PYTHON__, __APP_DIR__, __DATA_DIR__ and
+       __LOG_DIR__ and copies the result to ~/Library/LaunchAgents/.
+       Manual use: edit the paths below, then
+         cp packaging/launchd/ai.dirgha.machine-mail.plist ~/Library/LaunchAgents/
+         launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.dirgha.machine-mail.plist
+         curl http://127.0.0.1:8090/healthz
+       Console login (optional): add INBOX_CONSOLE_PASSWORD_FILE (or
+       INBOX_CONSOLE_PASSWORD) to EnvironmentVariables below; launchd does not
+       read shell env files. Without it the console is an unauthenticated local
+       demo bound to 127.0.0.1 — keep it loopback or put an authenticating TLS
+       proxy in front. -->
+  <key>Label</key>
+  <string>ai.dirgha.machine-mail</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__PYTHON__</string>
+    <string>-m</string>
+    <string>inbox</string>
+    <string>serve</string>
+    <string>--host</string>
+    <string>127.0.0.1</string>
+    <string>--port</string>
+    <string>8090</string>
+    <string>--db</string>
+    <string>__DATA_DIR__/inbox.db</string>
+    <string>--no-mailgw</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__APP_DIR__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PYTHONPATH</key>
+    <string>__APP_DIR__</string>
+    <key>PYTHONUNBUFFERED</key>
+    <string>1</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>__LOG_DIR__/machine-mail.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>__LOG_DIR__/machine-mail.err.log</string>
+</dict>
+</plist>

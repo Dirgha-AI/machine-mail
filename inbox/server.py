@@ -21,8 +21,12 @@ from .auth import (
     AuthError,
     AuthPolicy,
     ConsoleAuth,
+    ProxyAuth,
+    env_flag,
     load_keys_from_env,
     parse_cookies,
+    required_role_for,
+    role_satisfies,
     verify_signed_request,
 )
 from .pwa import icon_png, manifest, service_worker
@@ -344,7 +348,8 @@ class InboxHTTPServer(ThreadingHTTPServer):
 
     def __init__(self, addr: tuple[str, int], store: InboxStore, limiter: TokenBucketLimiter | None = None,
                  auth: AuthPolicy | None = None, console: ConsoleAuth | None = None,
-                 rate_limits: HttpRateLimits | None = None, quotas: QuotaLimits | None = None) -> None:
+                 rate_limits: HttpRateLimits | None = None, quotas: QuotaLimits | None = None,
+                 proxy_auth: ProxyAuth | None = None) -> None:
         self.store = store
         # Per-IP token bucket; generous defaults so a browser (HTML + API + SSE)
         # never notices, while floods get 429.
@@ -354,8 +359,11 @@ class InboxHTTPServer(ThreadingHTTPServer):
         self.auth = auth if auth is not None else AuthPolicy(load_keys_from_env())
         # Optional browser console login (INBOX_CONSOLE_PASSWORD / _FILE).
         self.console = console if console is not None else ConsoleAuth.from_env()
+        # Opt-in reverse-proxy / OIDC-style header auth (INBOX_PROXY_AUTH=1
+        # only takes effect together with INBOX_TRUST_PROXY=1).
+        self.proxy_auth = proxy_auth if proxy_auth is not None else ProxyAuth.from_env()
         # Opt-in API rate limits and storage quotas (both disabled by default).
-        self.trust_proxy = os.environ.get("INBOX_TRUST_PROXY", "").strip() == "1"
+        self.trust_proxy = env_flag("INBOX_TRUST_PROXY")
         self.rate_limits = rate_limits if rate_limits is not None else HttpRateLimits.from_env()
         self.quotas = quotas if quotas is not None else QuotaLimits.from_env()
         super().__init__(addr, _Handler)
@@ -424,39 +432,61 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _signed_auth(self, method: str, body: bytes) -> tuple[int | None, str | None]:
+    def _signed_auth(
+        self, method: str, body: bytes
+    ) -> tuple[int | None, str | None, str | None, str | None]:
         """Check signed-request auth without writing a response.
 
-        Returns (None, None) when signed-request auth is not configured,
-        (200, pubkey) when valid and permitted, (403, None) when the role is
-        not allowed, or (401, None) when verification/role lookup failed.
+        Returns ``(code, pubkey, role, required)``:
+          (None, None, None, None) when signed-request auth is not configured,
+          (200, pubkey, role, required) when valid and permitted,
+          (403, None, role, required) when the role is below the route's
+          minimum role, or (401, None, None, None) when verification/role
+          lookup failed.
         """
         policy = getattr(self.server, "auth", None)
         if policy is None or not policy.enabled:
-            return None, None
+            return None, None, None, None
         path = urlparse(self.path).path
         # Exemptions: the console shell, health and the installable-app assets
         # are public; the SSE stream cannot carry an Authorization header from
         # EventSource; provider webhooks authenticate with their own HMAC.
         if method == "GET" and path in PUBLIC_GET_PATHS:
-            return 200, None
+            return 200, None, None, None
         if method == "POST" and path.startswith("/api/webhooks/"):
-            return 200, None
+            return 200, None, None, None
         try:
             pubkey = verify_signed_request(
                 self.headers.get("Authorization", ""), method, self.path, body
             )
         except AuthError:
-            return 401, None
+            return 401, None, None, None
         role = policy.role_for(pubkey)
         if role is None:
-            return 401, None
+            return 401, None, None, None
+        required = required_role_for(method, path)
         if not policy.can(role, method, path):
-            # JMAP queries travel over POST but are read-only, so any
-            # authenticated role (viewer included) may call them.
-            if not (method == "POST" and path in READ_ONLY_POST_PATHS):
-                return 403, None
-        return 200, pubkey
+            return 403, None, role, required
+        return 200, pubkey, role, required
+
+    def _proxy_identity(self) -> tuple[str, str] | None:
+        """Trusted reverse-proxy identity ``(user, role)`` or None."""
+        proxy = getattr(self.server, "proxy_auth", None)
+        if proxy is None or not proxy.enabled:
+            return None
+        return proxy.identity_from_headers(self.headers)
+
+    @staticmethod
+    def _role_allowed(role: str | None, method: str, path: str) -> tuple[bool, str]:
+        """Return (allowed, required_role) for a role against a route."""
+        required = required_role_for(method, path)
+        return role_satisfies(role, required), required
+
+    def _send_forbidden(self, role: str | None, required: str) -> None:
+        self._json(
+            403,
+            {"error": "forbidden", "required": required, "role": role or ""},
+        )
 
     def _authorize(self, method: str, body: bytes) -> bool:
         """Enforce signed-request auth when enabled. Returns True when the
@@ -464,11 +494,11 @@ class _Handler(BaseHTTPRequestHandler):
         policy = getattr(self.server, "auth", None)
         if policy is None or not policy.enabled:
             return True
-        code, _ = self._signed_auth(method, body)
+        code, _pub, role, required = self._signed_auth(method, body)
         if code == 200:
             return True
         if code == 403:
-            self._json(403, {"error": "forbidden"})
+            self._send_forbidden(role, required or required_role_for(method, urlparse(self.path).path))
         else:
             self._json(401, {"error": "auth required"})
         return False
@@ -679,40 +709,64 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(429, {"error": "rate limited"})
             return
         console = self._console()
+        proxy_id = self._proxy_identity()
         if console is not None:
             if path == "/login":
                 self._login_page(200)
                 return
             if path == "/":
+                if proxy_id is not None:
+                    self._html(200, render_shell(""))
+                    return
                 session = self._session()
                 if session is None:
                     self._login_page(401)
                     return
                 self._html(200, render_shell(console.csrf_for(session)))
                 return
+            session = self._session()
             if path == "/api/events":
-                # EventSource sends the session cookie; signed headers cannot be
-                # attached by the browser, so a valid console session is required.
-                if self._session() is None:
+                # EventSource sends the session cookie (or arrives through the
+                # trusted proxy); signed headers cannot be attached by the browser.
+                if proxy_id is None and session is None:
                     self._json(401, {"error": "auth required"})
                     return
             elif path not in CONSOLE_PUBLIC_GET_PATHS:
-                if self._session() is None:
-                    code, _ = self._signed_auth("GET", b"")
+                if proxy_id is not None:
+                    allowed, required = self._role_allowed(proxy_id[1], "GET", path)
+                    if not allowed:
+                        self._send_forbidden(proxy_id[1], required)
+                        return
+                elif session is not None:
+                    role = str(session.get("role", "admin"))
+                    allowed, required = self._role_allowed(role, "GET", path)
+                    if not allowed:
+                        self._send_forbidden(role, required)
+                        return
+                else:
+                    code, _pub, role, required = self._signed_auth("GET", b"")
                     if code != 200:
                         if path.startswith("/api/") or path in JMAP_GET_PATHS:
                             if code == 403:
-                                self._json(403, {"error": "forbidden"})
+                                self._send_forbidden(
+                                    role, required or required_role_for("GET", path)
+                                )
                             else:
                                 self._json(401, {"error": "auth required"})
                         else:
                             self._login_page(401)
                         return
         else:
-            auth = getattr(self.server, "auth", None)
-            if auth is not None and auth.enabled and path not in PUBLIC_GET_PATHS:
-                if not self._authorize("GET", b""):
+            if proxy_id is not None:
+                allowed, required = self._role_allowed(proxy_id[1], "GET", path)
+                if not allowed:
+                    self._send_forbidden(proxy_id[1], required)
                     return
+            else:
+                auth = getattr(self.server, "auth", None)
+                if auth is not None and auth.enabled and path not in PUBLIC_GET_PATHS:
+                    if not self._authorize("GET", b""):
+                        return
         if path == "/.well-known/jmap":
             # Read-only JMAP session resource (RFC 8620 section 2).
             from .jmap import session_resource
@@ -902,24 +956,44 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             # Provider webhooks authenticate with their own HMAC and stay exempt.
             if not path.startswith("/api/webhooks/"):
+                proxy_id = self._proxy_identity()
                 session = self._session()
-                if session is not None:
+                if proxy_id is not None:
+                    allowed, required = self._role_allowed(proxy_id[1], "POST", path)
+                    if not allowed:
+                        self._send_forbidden(proxy_id[1], required)
+                        return
+                elif session is not None:
                     if path not in CSRF_EXEMPT_POST_PATHS and not console.verify_csrf(
                         session, self.headers.get("X-CSRF-Token", "")
                     ):
                         self._json(403, {"error": "csrf required"})
                         return
+                    role = str(session.get("role", "admin"))
+                    allowed, required = self._role_allowed(role, "POST", path)
+                    if not allowed:
+                        self._send_forbidden(role, required)
+                        return
                 else:
-                    code, _ = self._signed_auth("POST", raw_bytes)
+                    code, _pub, role, required = self._signed_auth("POST", raw_bytes)
                     if code != 200:
                         if code == 403:
-                            self._json(403, {"error": "forbidden"})
+                            self._send_forbidden(
+                                role, required or required_role_for("POST", path)
+                            )
                         else:
                             self._json(401, {"error": "auth required"})
                         return
         else:
-            if not self._authorize("POST", raw_bytes):
-                return
+            if not path.startswith("/api/webhooks/"):
+                proxy_id = self._proxy_identity()
+                if proxy_id is not None:
+                    allowed, required = self._role_allowed(proxy_id[1], "POST", path)
+                    if not allowed:
+                        self._send_forbidden(proxy_id[1], required)
+                        return
+                elif not self._authorize("POST", raw_bytes):
+                    return
         # Auth/CSRF passed: apply opt-in API rate limits before any mutation
         # (and before parsing the body). Webhooks are exempt.
         if not path.startswith("/api/webhooks/"):

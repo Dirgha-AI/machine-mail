@@ -18,9 +18,17 @@ services:
     volumes:
       - inbox-data:/data
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUNBUFFERED: "1"
+      # Optional console login / signed-request auth. Leave empty to keep the
+      # local demo behaviour; set them in your shell or an untracked .env file
+      # (never commit secrets). INBOX_CONSOLE_PASSWORD_FILE expects a path
+      # inside the container if you mount a secret file into /data or similar.
+      INBOX_CONSOLE_PASSWORD: "${INBOX_CONSOLE_PASSWORD:-}"
+      INBOX_AUTH_KEYS: "${INBOX_AUTH_KEYS:-}"
     healthcheck:
       test:
         - CMD

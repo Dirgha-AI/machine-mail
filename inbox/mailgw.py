@@ -15,6 +15,11 @@ Security model
 * **SASL over TLS only.** ``AUTH=PLAIN`` / ``AUTH=LOGIN`` (IMAP) and
   ``AUTH PLAIN`` / ``AUTH LOGIN`` (SMTP) are advertised and accepted only
   once the connection is protected.
+* **Opt-in inbound authentication.** With ``INBOX_INBOUND_VERIFY=1`` a locally
+  delivered message is checked with SPF/DKIM/DMARC (:mod:`inbox.inbound`); the
+  verdict is stored on the thread and a failing DMARC policy quarantines it
+  (delivered, visible in Quarantine, refused by the approval gate) instead of
+  being dropped. Off by default, so existing behaviour is unchanged.
 
 The TLS context and the authenticator are injectable, so deployments can
 supply their own certificate material or credential backend without changing
@@ -28,6 +33,7 @@ import email
 import email.parser
 import email.policy
 import html as html_lib
+import os
 import re
 import select
 import socketserver
@@ -40,6 +46,7 @@ from typing import Any, Callable, Protocol
 
 from .attachments import MAX_ATTACHMENT_BYTES
 from .demo import QUARANTINED
+from .inbound import quarantine_decision, verify_inbound
 from .outbound import OutboundRelay, deliver_outbound, render_message
 from .store import (
     InboxStore,
@@ -64,6 +71,21 @@ IDLE_MAX_SECONDS = 30 * 60
 #: Bump when the UID allocation layout changes so clients (K-9) invalidate caches.
 #: 3 = durable per-message UIDs stored on the message (was: positional UIDs).
 IMAP_UIDVALIDITY = 3
+
+#: Resolver handed to inbound authentication (see :mod:`inbox.inbound`).
+#: ``None`` uses real DNS; tests inject a plain ``name -> [txt, ...]`` callable.
+INBOUND_RESOLVER: Any = None
+
+
+def inbound_verify_enabled() -> bool:
+    """True when ``INBOX_INBOUND_VERIFY=1`` opts into SPF/DKIM/DMARC checking.
+
+    Default off: with the variable unset, SMTP delivery behaves exactly as it
+    did before inbound authentication existed (no extra DNS, no new fields).
+    """
+    raw = (os.environ.get("INBOX_INBOUND_VERIFY") or "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
 
 
 class Authenticator(Protocol):
@@ -2175,6 +2197,16 @@ class _SMTPHandler(_MailHandler):
             )
             if code != 200:
                 raise ValueError(payload.get("error") or "rejected")
+            if not payload.get("deduped"):
+                # Inbound authentication is opt-in and only for local recipients;
+                # it can quarantine the thread but never drops the message.
+                self._apply_inbound_auth(
+                    store,
+                    str((payload.get("thread") or {}).get("id") or ""),
+                    raw_msg,
+                    mail_from,
+                    rcpt_to or [to_addr],
+                )
             delivery = None
             if not payload.get("deduped"):
                 # A deduped submit (same client resending within 10 s) must not
@@ -2224,6 +2256,77 @@ class _SMTPHandler(_MailHandler):
         message = thread["messages"][-1]
         delivery = deliver_outbound(store, thread, message, relay, recipients=external)
         return delivery
+
+    # ---- inbound authentication (SPF / DKIM / DMARC) ----------------------
+    def _apply_inbound_auth(
+        self,
+        store: InboxStore,
+        thread_id: str,
+        raw_msg: bytes,
+        mail_from: str,
+        recipients: list[str],
+    ) -> None:
+        """Authenticate a just-stored inbound message and stamp/quarantine it.
+
+        Runs only when ``INBOX_INBOUND_VERIFY=1`` and at least one recipient is
+        local (mail we deliver ourselves). The verdict is recorded on the thread
+        and its newest message (``auth`` + ``auth_verdict``); a quarantine
+        decision marks the thread quarantined so it shows in the Quarantine view
+        and the approval gate refuses it, but the message stays delivered. Raw
+        message bytes are never rewritten.
+
+        Every failure path is swallowed: an authentication problem must not turn
+        a successful delivery into an SMTP error.
+        """
+        if not inbound_verify_enabled() or not thread_id:
+            return
+        try:
+            if not any(_is_local_address(addr, store.org) for addr in recipients):
+                return
+            client_ip = self.client_address[0] if self.client_address else None
+            try:
+                auth = verify_inbound(
+                    raw_msg, mail_from or "", client_ip, resolver=INBOUND_RESOLVER
+                )
+            except Exception as exc:  # noqa: BLE001 - never lose mail over auth
+                auth = {
+                    "verdict": "none",
+                    "spf": {"result": "temperror", "reason": f"{type(exc).__name__}: {exc}"},
+                    "dkim": {"result": "temperror", "reason": "verify-failed"},
+                    "dmarc": {"result": "temperror", "policy": None, "reason": "verify-failed"},
+                    "legacy_sender": True,
+                    "reasons": [f"verify-error: {type(exc).__name__}: {exc}"],
+                }
+            verdict = str(auth.get("verdict") or "none")
+            policy = (auth.get("dmarc") or {}).get("policy")
+            decision = quarantine_decision(
+                verdict, policy, legacy_sender=bool(auth.get("legacy_sender", True))
+            )
+            thread = next(
+                (t for t in list(store.threads) if str(t.get("id")) == str(thread_id)),
+                None,
+            )
+            if thread is None:
+                return
+            auth_record = dict(auth)
+            auth_record["decision"] = decision
+            thread["auth"] = auth_record
+            thread["auth_verdict"] = verdict
+            messages = thread.get("messages") or []
+            if messages and isinstance(messages[-1], dict):
+                messages[-1]["auth"] = auth_record
+            if decision == "quarantine":
+                # The approval gate keys off triage/trust (not the quarantined
+                # flag alone), so an unauthenticated sender is marked untrusted
+                # as well; set_quarantined persists the whole thread.
+                thread["trust"] = QUARANTINED
+                store.set_quarantined(str(thread_id), True)
+            else:
+                persist = getattr(store, "_persist", None)
+                if callable(persist):
+                    persist()
+        except Exception:  # noqa: BLE001 - authentication is best effort
+            return
 
 
 # ---------------------------------------------------------------------------

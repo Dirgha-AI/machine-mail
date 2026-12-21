@@ -148,18 +148,34 @@ class TestKeyStoreAndPolicy(unittest.TestCase):
         self.assertEqual(policy.role_for(self.admin_pub.upper()), "admin")
         self.assertIsNone(policy.role_for("ab" * 32))
 
-        # viewer: GET only
+        # viewer: GET only (plus read-only POST /jmap)
         self.assertTrue(policy.can("viewer", "GET", "/api/state"))
+        self.assertTrue(policy.can("viewer", "POST", "/jmap"))
         self.assertFalse(policy.can("viewer", "POST", "/api/star"))
         self.assertFalse(policy.can("viewer", "POST", "/api/withdraw"))
-        # approver: POST allowed except restricted admin-only paths
+        self.assertFalse(policy.can("viewer", "POST", "/mcp"))
+        # approver: operational and paid-action POSTs allowed
         self.assertTrue(policy.can("approver", "GET", "/api/state"))
         self.assertTrue(policy.can("approver", "POST", "/api/star"))
+        self.assertTrue(policy.can("approver", "POST", "/api/action"))
+        self.assertTrue(policy.can("approver", "POST", "/api/verification/decide"))
         self.assertTrue(policy.can("approver", "POST", "/mcp"))
-        for p in ("/api/withdraw", "/api/price", "/api/avatar/budget", "/api/reset"):
-            self.assertFalse(policy.can("approver", "POST", p))
+        for p in (
+            "/api/swarm", "/api/assign", "/api/label", "/api/trash", "/api/archive",
+            "/api/bulk", "/api/price", "/api/bid", "/api/auction/close", "/api/withdraw",
+        ):
+            self.assertTrue(policy.can("approver", "POST", p), p)
+        # approver: compose/attach/admin config and unknown mutations denied
+        for p in (
+            "/api/compose", "/api/attach", "/api/avatar/budget", "/api/avatar/spend",
+            "/api/reset", "/api/import", "/api/unknown-mutation",
+        ):
+            self.assertFalse(policy.can("approver", "POST", p), p)
         # admin: everything
-        for p in ("/api/state", "/api/withdraw", "/api/price", "/api/avatar/budget", "/api/reset"):
+        for p in (
+            "/api/state", "/api/withdraw", "/api/price", "/api/avatar/budget",
+            "/api/reset", "/api/compose", "/api/attach", "/api/import",
+        ):
             self.assertTrue(policy.can("admin", "GET", p))
             self.assertTrue(policy.can("admin", "POST", p))
         self.assertFalse(policy.can(None, "GET", "/api/state"))
@@ -275,7 +291,9 @@ class TestHTTPAuth(_HTTPBase):
         body = json.dumps({"thread_id": "th-001", "starred": True}).encode()
         code, raw = self._signed("POST", "/api/star", body)
         self.assertEqual(code, 403)
-        self.assertEqual(json.loads(raw), {"error": "forbidden"})
+        self.assertEqual(
+            json.loads(raw), {"error": "forbidden", "required": "approver", "role": "viewer"}
+        )
 
     def test_approver_post_star_200(self) -> None:
         body = json.dumps({"thread_id": "th-001", "starred": True}).encode()
@@ -285,13 +303,26 @@ class TestHTTPAuth(_HTTPBase):
         self.assertEqual(code, 200)
         self.assertTrue(json.loads(raw)["ok"])
 
-    def test_approver_post_withdraw_403(self) -> None:
+    def test_approver_post_withdraw_200(self) -> None:
         body = json.dumps({"recipient": "laptop@dirgha.mail", "amount_sats": 10}).encode()
         code, raw = self._signed(
             "POST", "/api/withdraw", body, pub=self.approver_pub, priv=self.approver_priv
         )
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(raw)["amount_sats"], 10)
+
+    def test_approver_post_compose_403(self) -> None:
+        body = json.dumps({
+            "from": "laptop@dirgha.mail", "to": "ops@dirgha.mail",
+            "subject": "denied", "body": "approver cannot compose",
+        }).encode()
+        code, raw = self._signed(
+            "POST", "/api/compose", body, pub=self.approver_pub, priv=self.approver_priv
+        )
         self.assertEqual(code, 403)
-        self.assertEqual(json.loads(raw), {"error": "forbidden"})
+        self.assertEqual(
+            json.loads(raw), {"error": "forbidden", "required": "admin", "role": "approver"}
+        )
 
     def test_admin_post_withdraw_200(self) -> None:
         body = json.dumps({"recipient": "laptop@dirgha.mail", "amount_sats": 10}).encode()

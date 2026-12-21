@@ -1,0 +1,66 @@
+# Machine Mail (Dirgha Inbox) — systemd unit (system mode).
+#
+# Install (system service, Linux; needs root once):
+#   sudo useradd --system --home-dir /var/lib/machine-mail --shell /usr/sbin/nologin machine-mail
+#   sudo mkdir -p /etc/machine-mail
+#   # put the source tree at /opt/machine-mail (or pip-install postboxd and drop PYTHONPATH)
+#   sudo install -m 0644 packaging/systemd/machine-mail.service /etc/systemd/system/machine-mail.service
+#   sudo install -m 0600 /dev/null /etc/machine-mail/env    # then edit it (see below)
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now machine-mail.service
+#   curl http://127.0.0.1:8090/healthz
+#
+# Environment (/etc/machine-mail/env, read by EnvironmentFile below; keep it 0600):
+#   INBOX_CONSOLE_PASSWORD=change-me                           # console login password (optional)
+#   INBOX_CONSOLE_PASSWORD_FILE=/etc/machine-mail/console.pw   # or a file holding the password
+#   INBOX_AUTH_KEYS={"<pubkey_hex>":"admin"}                   # signed /api + /mcp auth (optional)
+#   INBOX_AUTH_KEYS_FILE=/etc/machine-mail/auth-keys.json
+# Without a password or auth keys the console is an unauthenticated local demo:
+# keep --host 127.0.0.1 and put an authenticating TLS proxy in front for remote use.
+#
+# User-level variant (no root; what packaging/install.sh writes to
+# ~/.config/systemd/user/machine-mail.service):
+#   - drop User=, Group=, StateDirectory=, StateDirectoryMode=, ProtectSystem=,
+#     ProtectHome= and PrivateTmp= (some distributions restrict unprivileged user
+#     namespaces, which those directives need in a user unit);
+#   - replace /var/lib/machine-mail with ~/.local/share/machine-mail/data;
+#   - replace /opt/machine-mail with the app directory (checkout or venv app copy);
+#   - replace /usr/bin/env python3 with the venv python (absolute path);
+#   - replace /etc/machine-mail/env with ~/.config/machine-mail/env;
+#   - replace WantedBy=multi-user.target with WantedBy=default.target;
+#   - systemctl --user daemon-reload && systemctl --user enable --now machine-mail.service
+#     (loginctl enable-linger "$USER" keeps it running after logout).
+
+[Unit]
+Description=Machine Mail (Dirgha Inbox) - local agent mail console
+Documentation=https://github.com/Dirgha-AI/machine-mail
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=machine-mail
+Group=machine-mail
+WorkingDirectory=/opt/machine-mail
+Environment=PYTHONPATH=/opt/machine-mail
+EnvironmentFile=-/etc/machine-mail/env
+ExecStart=/usr/bin/env python3 -m inbox serve --host 127.0.0.1 --port 8090 --db /var/lib/machine-mail/inbox.db --no-mailgw
+StateDirectory=machine-mail
+StateDirectoryMode=0750
+Restart=on-failure
+RestartSec=5
+
+# Hardening: the service only needs its SQLite directory under /var/lib/machine-mail.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/machine-mail
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

@@ -158,3 +158,33 @@ licence `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`), repo
    `python -m build`, then `twine upload dist/*`.
 8. Post-release: fresh venv `pip install postboxd==X.Y.Z`, smoke-test
    `postbox --help` and the quickstart, update `CHANGELOG.md` and the status page.
+
+## 7. Install channels (E9-07)
+
+The core stays stdlib-only (`dependencies = []`); every channel below runs the
+same `python -m inbox serve` process and keeps the console bound to
+`127.0.0.1:8090` by default. Set `INBOX_CONSOLE_PASSWORD` (or
+`INBOX_CONSOLE_PASSWORD_FILE`) to require a console login, and put an
+authenticating TLS proxy in front before exposing the port beyond loopback.
+
+| Channel | Entry point | What it sets up |
+|---|---|---|
+| Console scripts | `pipx install .` or `pip install .` | `postbox`, `inbox` and `machine-mail` (`machine-mail serve ...`) |
+| User installer (Linux/macOS) | `sh packaging/install.sh` | pipx when present, else an offline venv at `~/.local/share/machine-mail/venv`; env template at `~/.config/machine-mail/env`; systemd user unit or macOS LaunchAgent |
+| systemd (system mode) | `packaging/systemd/machine-mail.service` | `machine-mail` service user, `StateDirectory=machine-mail`, `/etc/machine-mail/env`, hardening (`NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=strict`, `ReadWritePaths=/var/lib/machine-mail`) |
+| launchd (macOS) | `packaging/launchd/ai.dirgha.machine-mail.plist` | LaunchAgent `ai.dirgha.machine-mail`, `RunAtLoad`/`KeepAlive`, log files under `~/Library/Logs` |
+| Windows | `packaging/windows/install-service.ps1` | per-user Scheduled Task at logon (default) or `sc.exe` service with `-AsService`; `-Uninstall` removes it; parameters `-PythonPath`, `-RepoPath`, `-DbPath` |
+| Docker / Compose | `Dockerfile`, `docker-compose.yml` | non-root user `inbox` (uid 10001), `VOLUME /data`, `EXPOSE 8090`, stdlib `urllib` healthcheck on `/healthz`, no `pip install`, compose port `127.0.0.1:8090:8090` |
+| Nix flake | `flake.nix` | `nix run github:Dirgha-AI/machine-mail` (wraps `inbox serve`), `nix build` for `machine-mail`/`inbox`/`postbox`, `nix develop` with Python 3.12 + pytest |
+
+`packaging/install.sh --uninstall` removes the unit/plist, the venv or app copy
+and the pipx install, keeping the database and env file. The flake pins
+`nixpkgs` `nixos-24.11` and builds with `python312`; `doCheck = false` because
+the full suite lives in `tests/` and runs in CI and `nix develop`, not inside
+the package build.
+
+`tests/test_packaging.py` validates all of the above statically (pyproject
+metadata, unit/plist structure, Dockerfile `COPY` sources and runtime contract,
+compose ports/volume, flake markers, `sh -n` syntax when `sh` is available).
+Docker, Nix, systemd and launchd are not executed by the test suite: run each
+channel once on a host that has it before claiming it verified.

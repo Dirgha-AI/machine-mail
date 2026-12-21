@@ -551,11 +551,13 @@ class TestJmapHTTPSignedRoles(_HTTPMixin, unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(raw)["methodResponses"][0][1]["list"][0]["emailIds"], ["e1"])
 
-        # The viewer role is still GET-only everywhere else.
+        # The viewer role is still GET-only (plus read-only /jmap) everywhere else.
         body = json.dumps({"thread_id": "th-001", "starred": True}).encode()
         status, raw, _ = self._signed("POST", "/api/star", body)
         self.assertEqual(status, 403)
-        self.assertEqual(json.loads(raw), {"error": "forbidden"})
+        self.assertEqual(
+            json.loads(raw), {"error": "forbidden", "required": "approver", "role": "viewer"}
+        )
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ Machine Mail is a Dirgha project: a zero-dependency Python 3.11+ inbox stack mad
 - [Agent setup guide](docs/38-AGENT-SETUP.md): full deploy guide (Tailscale, Cloudflare Tunnel, LAN, VPS), services and troubleshooting.
 - [Mail triggers](docs/39-MAIL-TRIGGERS.md): wake a persistent agent session on new mail.
 - [Feature gaps and open source](docs/40-FEATURE-GAPS-AND-OPEN-SOURCE.md): known gaps and open-source posture.
+- [Final gap analysis](docs/41-FINAL-GAP-ANALYSIS.md): verified per-repo findings, consolidated gap register and next steps.
 - [Design paper](paper/paper.md): v0.1.1 preprint manuscript, 60 references.
 - [Paper overview](paper/README.md): evidence, measurements, reference log, build steps and publication plan.
 - [Demo runbook](DEMO_RUNBOOK.md): exact commands and the 4-minute walkthrough.
@@ -43,7 +44,7 @@ Machine Mail is a Dirgha project: a zero-dependency Python 3.11+ inbox stack mad
 - [scripts/check_budgets.py](scripts/check_budgets.py) and [scripts/check_docs_neutral.py](scripts/check_docs_neutral.py): CI lightness/budget and public-doc neutrality gates.
 - `inbox/`: Dirgha Inbox console, store, FTS5 search, gate, Avatars/swarm, Paid Inbox, Nostr bridge, MCP server, auth (signed requests + optional console session), IMAP/SMTP gateway and PWA.
 - `postboxd/`: MIMP engine: crypto, Double Ratchet, Nostr relay, firewall/UCAN, postage, key transparency, email interop and OpenMLS sidecar client.
-- `tests/`: 99 test modules, 1,387 test functions.
+- `tests/`: 103 test modules, 1,481 test functions.
 
 ## Facts
 
@@ -56,8 +57,8 @@ Machine Mail is a Dirgha project: a zero-dependency Python 3.11+ inbox stack mad
 - Metrics & backup: `GET /metrics` Prometheus text (public like `/healthz`: up, uptime, threads/messages/verified/quarantined/events totals, MCP tools total 24, Python info); `scripts/backup_restore.py backup --db PATH --out FILE`, `verify --archive FILE`, `restore --archive FILE --db PATH [--force]`, `inspect --archive FILE [--json]`.
 - Mail gateway: TLS-required IMAP4rev1 + SMTP with scoped app passwords; 7 mailboxes (INBOX, Sent `\Sent`, Drafts `\Drafts`, Trash `\Trash`, Archive `\Archive`, Priority, Quarantine); durable per-message UIDs (`UIDVALIDITY=3`, monotonic `UIDNEXT`, never reused); per-message flags (`\Seen`, `\Answered`, `\Flagged`, `\Deleted`; new mail arrives UNSEEN); `STORE`/`EXPUNGE`/`CLOSE`; `SEARCH`/`UID SEARCH` criteria; real `IDLE` push; `APPEND` per mailbox.
 - MCP: 24 tools; `python -m inbox mcp` (stdio), `POST /mcp`, or `python -m inbox mcp --api http://127.0.0.1:8090` to bridge to a running server. Tools include `inbox_list_threads`, `inbox_get_thread`, `inbox_triage_thread`, `inbox_compose`, `inbox_act`, `inbox_run_swarm`, `inbox_place_bid`, `inbox_attach` and `inbox_import_rumor`; resource `inbox://taxonomy`.
-- Tests: 1,387 test functions across 99 test modules. CI matrix: Ubuntu 3.11 / 3.12 / 3.13 + Windows 3.12 + audit gates + `gates` job (public-doc neutrality via `scripts/check_docs_neutral.py`, budget harness via `scripts/check_budgets.py --soft --json`).
-- Docs: 34 Markdown files in `docs/` (plus `claim-evidence-map.tsv` and `sbom.cdx.json`).
+- Tests: 1,481 test functions across 103 test modules. CI matrix: Ubuntu 3.11 / 3.12 / 3.13 + Windows 3.12 + audit gates + `gates` job (public-doc neutrality via `scripts/check_docs_neutral.py`, budget harness via `scripts/check_budgets.py --soft --json`).
+- Docs: 35 Markdown files in `docs/` (plus `claim-evidence-map.tsv` and `sbom.cdx.json`).
 - Paper: `paper/paper.pdf`, v0.1.1 preprint, 60 references.
 - Dated observations: live public Nostr relay round trip 2026-12-20; K-9 Mail on Android 2026-12-21 (INBOX and Sent synced, unread state shown, replies arrive as new UIDs).
 - Limits: not production-ready and not independently audited. No independent security audit; pure-Python curve math is not constant-time; `FACTORY_CA_IS_DEMO`; payment rails are mock-tested with no live keys; refund-on-reply and slash are escrow-engine methods not yet called by the compose reply path; legacy internet mail needs a domain + MX/DKIM gateway; outbound SMTP relay and MIME multipart support are not shipped yet (in progress); BLE/LoRa/Iroh are framing models or optional extras; MLS lives in an OpenMLS sidecar (in-process epochs are a ratchet, not RFC 9420); no native Android APK (PWA + K-9 gateway); IMAP has durable UIDs, 7 mailboxes, flags, SEARCH and IDLE but no per-user mailbox isolation yet; `INBOX_AUTH_KEYS` signed requests protect API/MCP clients, console login is opt-in via `INBOX_CONSOLE_PASSWORD` and has no per-route roles/OIDC/2FA; NIP-59 third-party wire interop is not tested.
@@ -68,3 +69,4 @@ Machine Mail is a Dirgha project: a zero-dependency Python 3.11+ inbox stack mad
 - [Screenshots](docs/screenshots/inbox-main.png): console views (main, mobile, quarantine, light, thread).
 - [Reproducible builds](docs/34-REPRODUCIBLE-BUILDS.md): deterministic wheel/sdist builds and SBOM.
 - [Release guide](RELEASE.md): version sources, SBOM, tagging and release steps.
+                                                                                                                                         

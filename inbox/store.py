@@ -14,6 +14,7 @@ import threading
 from email.utils import getaddresses
 from typing import Any
 
+from . import notify as webhook
 from .attachments import AttachmentStore
 from .avatars import AvatarRegistry
 from .demo import ORG, QUARANTINED, VERIFIED_MACHINE, build_demo_threads
@@ -777,6 +778,28 @@ class InboxStore:
         return 200, metas
 
     # ---- Gmail-like actions: compose, star, trash -------------------------
+    def _emit_new_mail(self, event: str, thread: dict[str, Any], message: dict[str, Any]) -> None:
+        """Fire the outbound new-mail webhook for a just-committed message.
+
+        Fire-and-forget: :mod:`inbox.notify` enqueues on a daemon thread and
+        swallows every failure, so delivery never depends on a webhook receiver
+        (and is a no-op when ``INBOX_NEW_MAIL_WEBHOOK`` is unset).
+        """
+        try:
+            webhook.notify_new_mail(
+                event=event,
+                thread_id=str(thread.get("id") or ""),
+                message_id=str(message.get("id") or ""),
+                from_addr=str(message.get("from") or thread.get("from") or ""),
+                to_addr=str(message.get("to") or thread.get("to") or ""),
+                subject=str(thread.get("subject") or ""),
+                body=str(message.get("human_markdown") or ""),
+                created_at=int(message.get("created_at") or 0),
+                folder=str(thread.get("folder") or "inbox"),
+            )
+        except Exception:  # a webhook must never break mail delivery
+            pass
+
     def compose(self, from_addr: str, to_addr: str, subject: str, body: str, reply_to_thread: str | None = None,
                 attachments: list[str] | None = None, folder: str | None = None) -> tuple[int, dict[str, Any]]:
         """Compose a new thread or reply.
@@ -820,6 +843,9 @@ class InboxStore:
                 thread["replied"] = True
                 self._event(thread["id"], "reply", f"reply to {to_addr}")
                 self._persist()
+                # A reply is new mail too: fire the outbound webhook (no-op unless
+                # INBOX_NEW_MAIL_WEBHOOK is configured; never blocks this call).
+                self._emit_new_mail("new_reply", thread, msg)
                 return 200, {"ok": True, "thread": self._thread_summary(thread), "replied": True}
             sender = from_addr or f"laptop@{self.org}"
             local_recipient = to_addr.lower().endswith("@" + self.org.lower())
@@ -874,6 +900,10 @@ class InboxStore:
             self.threads.insert(0, thread)
             self._event(tid, "compose", f"new message to {to_addr}")
             self._persist()
+            # Only mail that lands in INBOX is a delivery: a compose saved to
+            # Sent (external recipient) or Drafts must not wake a consumer.
+            if target_folder == "inbox":
+                self._emit_new_mail("new_mail", thread, msg)
             return 200, {"ok": True, "thread": self._thread_summary(thread)}
 
     def set_star(self, thread_id: str, starred: bool) -> tuple[int, dict[str, Any]]:
