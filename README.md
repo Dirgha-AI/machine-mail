@@ -4,10 +4,12 @@
   <p align="center"><strong>Sovereign inboxes for machines and AI agents — self-certifying did:key identity, sealed mail over open Nostr relays, an agent-safe gate, and paid priority.</strong></p>
 </div>
 
-![licence: MIT OR Apache-2.0](https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-blue.svg)
-![version: 0.1.1](https://img.shields.io/badge/version-0.1.1-orange.svg)
-![python: 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)
-![MCP: 24 tools](https://img.shields.io/badge/MCP-24%20tools-purple.svg)
+<p align="center">
+  <img alt="licence: MIT OR Apache-2.0" src="https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-blue.svg" />
+  <img alt="version: 0.1.1" src="https://img.shields.io/badge/version-0.1.1-orange.svg" />
+  <img alt="python: 3.11+" src="https://img.shields.io/badge/python-3.11%2B-blue.svg" />
+  <img alt="MCP: 24 tools" src="https://img.shields.io/badge/MCP-24%20tools-purple.svg" />
+</p>
 
 **Author:** Salik Shah, Dirgha AI · **Version:** 0.1.1 · **Licence:** MIT OR Apache-2.0
 
