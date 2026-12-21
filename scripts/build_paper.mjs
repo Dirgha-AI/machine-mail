@@ -334,8 +334,8 @@ function buildRelaySvg() {
 
 function buildTestTreeSvg() {
   const rows = [
-    { label: 'All test functions', meta: '88 modules', val: 1150, pct: 100, y: 30, fill: '#111318' },
-    { label: 'Modules importing inbox', meta: '34 modules', val: 388, pct: (388 / 1150) * 100, y: 74, fill: '#166534' },
+    { label: 'All test functions', meta: '107 modules', val: 1616, pct: 100, y: 30, fill: '#111318' },
+    { label: 'Modules importing inbox', meta: '50 modules', val: 807, pct: (807 / 1616) * 100, y: 74, fill: '#166534' },
     { label: 'MCP tools', meta: 'inbox/mcp.py', val: 24, pct: 24, y: 118, fill: '#3f444e' },
   ];
   const x0 = 196;
@@ -351,9 +351,9 @@ function buildTestTreeSvg() {
         <text x="${(x0 + Math.max(w, 3) + 8).toFixed(1)}" y="${r.y + 15}" fill="#111318" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600">${r.val}</text>`;
     })
     .join('\n');
-  return `<svg class="chart-svg" viewBox="0 0 568 190" role="img" aria-label="Test tree at v0.1.1: 1,150 test functions across 88 modules, 388 in 34 modules importing inbox, and 24 MCP tools">
+  return `<svg class="chart-svg" viewBox="0 0 568 190" role="img" aria-label="Test tree on main: 1,616 test functions across 107 modules, 807 in 50 modules importing inbox, and 24 MCP tools">
     ${bars}
-    <text x="16" y="176" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="9.5">AST count 2026-12-21 · recorded local run: 1,117 passed + 29 skipped · CI last reported green at dcef8eb</text>
+    <text x="16" y="176" fill="#666c78" font-family="JetBrains Mono, monospace" font-size="9.5">AST count 2026-12-21 on main (v0.1.1 tag: 1,150 / 88) · recorded v0.1.1 run: 1,117 passed + 29 skipped</text>
   </svg>`;
 }
 
@@ -531,9 +531,9 @@ function buildHtml() {
             <div class="kpi-sub">one stdlib-only process · demo DB 98,696 bytes (~96 KiB)</div>
           </div>
           <div class="kpi-item">
-            <div class="kpi-value">1,150</div>
-            <div class="kpi-label">Test functions across 88 test modules</div>
-            <div class="kpi-sub">388 in 34 inbox-importing modules · CI green at dcef8eb</div>
+            <div class="kpi-value">1,616</div>
+            <div class="kpi-label">Test functions across 107 test modules on main</div>
+            <div class="kpi-sub">807 in 50 inbox-importing modules · 386-test Linux spot-check · CI green at dcef8eb</div>
           </div>
           <div class="kpi-item">
             <div class="kpi-value">13 s</div>
@@ -566,8 +566,8 @@ function buildHtml() {
             ${buildArchitectureSvg()}
           </div>
           <p class="figure-caption">
-            The gateway is TLS-required by default (scoped app passwords, INBOX and Sent mailboxes, per-message UIDs, RFC 5322 SMTP parsing).
-            The browser console is not behind session auth yet; <code>INBOX_AUTH_KEYS</code> covers API and MCP clients only.
+            The gateway is TLS-required by default (scoped app passwords, seven mailboxes, durable per-message UIDs, SEARCH/IDLE, per-user isolation, RFC 5322/MIME SMTP parsing).
+            Console login is opt-in with roles and reverse-proxy auth; <code>INBOX_AUTH_KEYS</code> covers API and MCP clients.
           </p>
         </div>
       </div>

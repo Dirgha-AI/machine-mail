@@ -34,19 +34,20 @@ project record on 2026-12-21. Nothing here is a security claim; see `SECURITY.md
   `RemoteInboxStore`; `--db` local SQLite mode; live opencode rehearsal 13 s.
 - QR onboarding encoder extended to versions 1-12, up to 367 bytes (`postboxd/qr_onboarding.py`).
 - Phosphor Icons (MIT) inline in `inbox/ui.py`; DakYak PWA icons (192, 512, maskable)
-  base64-embedded in `inbox/pwa.py`; service-worker cache `inbox-shell-v3` (`inbox/pwa.py`).
-- Tests: 1,150 test functions across 88 test modules (AST count, 2026-12-21).
+  base64-embedded in `inbox/pwa.py`; service-worker cache `inbox-shell-v3` at the v0.1.1 tag (`inbox-shell-v4` on post-release `main`).
+- Tests: at the v0.1.1 tag, 1,150 test functions across 88 test modules; on post-release `main` (waves R1–R6, 2026-12-21), 1,616 test functions across 107 test modules (AST count).
 
 ## 3. Counts verified on disk (2026-12-21)
 
 | Item | Value | How |
 |---|---|---|
-| Test modules | 88 (`tests/test_*.py`) | file count |
-| Test functions | 1,150 | Python AST (`def test_*` at module or class level) |
-| Modules importing `inbox` | 34 modules, 388 test functions | import scan + AST |
-| MCP tools | 24 | `len(inbox.mcp.TOOLS)` |
+| Test modules | `main`: 107 (`tests/test_*.py`); v0.1.1 tag: 88 | file count |
+| Test functions | `main`: 1,616; v0.1.1 tag: 1,150 | Python AST (`def test_*` at module or class level) |
+| Modules importing `inbox` | `main`: 50 modules, 807 test functions; tag: 34 modules, 388 functions | import scan + AST |
+| MCP tools | 24 (+ 4 prompts, 3 resources on `main`) | `len(inbox.mcp.TOOLS)` |
 | `postboxd/` Python files | 54 | directory listing |
-| `inbox/` Python files | 22 | directory listing |
+| `inbox/` Python files | 30 on `main` (22 at the v0.1.1 tag) | directory listing |
+| Post-release Linux spot-check | 22 affected modules, 386 tests, 0 failures (Python 3.12, 2026-12-21) | test harness record for this revision |
 | Claim-evidence map | 39 claims: 22 mapped, 15 partial, 2 gap | `docs/claim-evidence-map.tsv` |
 | CI matrix | Ubuntu 3.11, 3.12, 3.13; Windows 3.12; audit gates on Ubuntu + Windows 3.12 | `.github/workflows/tests.yml` |
 | CI last reported green | `main` at commit `dcef8eb` | `README.md` (project record; not re-run here) |

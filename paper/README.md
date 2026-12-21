@@ -10,24 +10,27 @@ daemon (`postboxd`, MIMP) with device-rooted `did:key` identity, NIP-59-style se
 envelopes, a split-plane agent firewall with UCAN-gated typed intents, refundable postage
 and a gated paid inbox, paired with a zero-dependency console, a TLS-required IMAP/SMTP
 gateway (verified with K-9 Mail on Android over Tailscale), a PWA and a 24-tool MCP
-server with a live HTTP bridge (rehearsed with a live coding agent). It separates what is
-verified, what is measured, what is recorded from earlier dated observations and what is
-explicitly not claimed.
+server with a live HTTP bridge (rehearsed with a live coding agent). A revision line covers
+post-v0.1.1 `main` (waves R1–R6, unreleased): seven mailboxes with durable UIDs/SEARCH/IDLE,
+FTS5 search, read-only JMAP, opt-in outbound DKIM relay and inbound SPF/DKIM/DMARC + MX
+listener, an allowlist HTML sanitiser, schema migrations, RBAC/proxy auth, quotas and signed
+webhooks, plus a cloud-sandbox deployment experiment. It separates what is verified, what is
+measured, what is recorded from earlier dated observations and what is explicitly not claimed.
 
 ## Files
 
 - [`paper.md`](paper.md) — manuscript source (Markdown, no YAML front matter, Savvy style:
   H1 title, author line, status line, `## Abstract`, numbered sections, 60 numbered
-  references, Appendices A-D). ~11,460 words including tables and references (prose
-  ~9,870 + table cells ~1,590); main text (Abstract to Acknowledgments) ~9,600 words.
+  references, Appendices A-D). ~12,975 words including tables (prose ~11,143 + table
+  cells ~1,832), 10 tables and 60 references.
 - [`paper.html`](paper.html) — **review copy regenerated directly from `paper.md`** via
   [`scripts/build_paper.mjs`](../scripts/build_paper.mjs) (Node.js zero-dependency
   Markdown→HTML renderer with safe HTML escaping and `paper.css`). Includes hero, KPI
   strip, inline SVG architecture and measurement figures, sticky TOC rail and the full
-  manuscript. 144,241 bytes.
+  manuscript. 158,253 bytes.
 - [`paper.pdf`](paper.pdf) — A4 review copy printed from `paper.html` with headless Chrome
-  (`--print-to-pdf`), one quick render on 2026-12-21: 37 pages, 1,659,941 bytes
-  (~1.66 MB). See "Build" below for the exact command.
+  (`--print-to-pdf`), re-rendered on 2026-12-21 after the R1–R6 revision: 41 pages,
+  1,836,725 bytes (~1.84 MB). See "Build" below for the exact command.
 - [`paper.css`](paper.css) — print and screen stylesheet for the review copies (adapted
   from the Savvy paper stylesheet).
 - [`evidence/`](evidence/) — evidence documents for this paper:
@@ -84,13 +87,15 @@ to resolve for exact typography and falls back to system fonts offline.
 | Release | `v0.1.1` = commit `7f0e2bd` (2026-12-21 02:37 +0530); `v0.1.0` = `292dcc7` | `git rev-parse`, `git log` |
 | Package | `postboxd` 0.1.1, Python >= 3.11, zero runtime dependencies, MIT OR Apache-2.0 | `pyproject.toml` |
 | Demo organisation | `dirgha.mail` (`laptop@`, `phone@`, `linux@dirgha.mail`) | `CHANGELOG.md`, `DEMO_RUNBOOK.md` |
-| Test tree | 88 test modules, 1,150 test functions (AST); 34 modules importing `inbox` with 388 functions | counted 2026-12-21 |
+| Test tree | `main`: 107 test modules, 1,616 test functions (AST); 50 modules importing `inbox` with 807 functions. v0.1.1 tag: 88 modules, 1,150 functions; 34 modules importing `inbox` with 388 functions | counted 2026-12-21 |
+| Post-release Linux spot-check | 22 affected test modules, 386 tests, 0 failures (Python 3.12, 2026-12-21) | project record of this revision |
 | MCP tools | 24 (includes `inbox_compose`) | `len(inbox.mcp.TOOLS)` |
 | CI | Ubuntu 3.11 / 3.12 / 3.13 + Windows 3.12 + audit gates; README records green on `main` at `dcef8eb` | `.github/workflows/tests.yml`, `README.md` |
 | Recorded v0.1.1 local run | 1,117 passed, 29 skipped; 2 wheel/package tests in build venv (not re-run for the paper) | project record |
 | Loopback SMTP round trip (fresh) | median 216.4 ms, min 199.5, max 232.2, mean 215.9 (n = 10); 11/11 delivered; mesh + two nodes init/enroll 212.5 ms | `evidence/measurements.json` |
 | Console startup / footprint (fresh) | 1.274 s to first healthy `/healthz`; working set 26.76 MB (peak 26.79 MB); `GET /` 57,201 bytes in 3.5 ms | `evidence/measurements.json` |
-| PWA assets (fresh) | manifest 716 B; `sw.js` 2,099 B (`inbox-shell-v3`); icons 10,934 / 32,746 / 29,860 B | `evidence/measurements.json` |
+| PWA assets (fresh) | manifest 716 B; `sw.js` 2,099 B (`inbox-shell-v3` at v0.1.1; `inbox-shell-v4` on `main`); icons 10,934 / 32,746 / 29,860 B | `evidence/measurements.json` |
+| Cloud sandbox experiment (2026-12-21) | Instabox Free microVM: create → ready 2 s; `serve` → first healthy 101 ms; RSS 36,840 KiB; 20.95 MiB archive pushed in 33.11 s; TLS SMTP send 1,698 ms; relay publish → verified import same second / ≤1 poll cycle; phone ↔ sandbox replies verified (`VERIFIED_MACHINE`, 850) | [`evidence/INSTABOX-EXPERIMENT-2026-12-21.md`](evidence/INSTABOX-EXPERIMENT-2026-12-21.md) |
 | Demo DB after shutdown (fresh) | 98,696 B (4,096 DB + 61,832 WAL + 32,768 SHM), about 96.4 KiB | `evidence/measurements.json` |
 | Live relay round trip (2026-12-20) | publish 9.72 s; pull #1 7.35 s (`imported: 0`); pull #2 4.45 s (`imported: 1`, `th-imp-001`); ~25.5 s total; `VERIFIED_MACHINE`, trust 850 | 2026-12-20 rehearsal report (project record) |
 | K-9 Mail on Android (2026-12-21) | Verified over Tailscale: INBOX synced, `Sent` via `\Sent`, replies as new UIDs | 2026-12-21 device verification record |
@@ -102,11 +107,13 @@ to resolve for exact typography and falls back to system fonts offline.
 Facts deliberately *not* claimed in the paper: MLS conformance (the in-process group
 ratchet is an HKDF/SHA-256 epoch construction, not RFC 9420), production hardware
 attestation (demo factory CA, `FACTORY_CA_IS_DEMO`), constant-time pure-Python crypto,
-real BLE/LoRa/Iroh drivers, external internet mail delivery, live payment-rail settlement
-(rails are mock-tested; `refund_on_reply` and slash escrow-engine methods are not called by
-the store/compose reply path), a native Android APK, Thunderbird desktop verification, a
-physical-phone PWA install, or browser-console session auth (`INBOX_AUTH_KEYS` protects
-API/MCP clients only).
+real BLE/LoRa/Iroh drivers, a complete internet mail service (the opt-in MX listener is
+receive-only cleartext without STARTTLS or DKIM signing; inbound SPF/DKIM/DMARC is a subset
+with no ARC; outbound relay is opt-in), live payment-rail settlement (rails are mock-tested;
+`refund_on_reply` and slash escrow-engine methods are not called by the store/compose reply
+path), a native Android APK, Thunderbird desktop verification, a physical-phone PWA install,
+a built-in console OIDC login flow or 2FA (console session login, roles and proxy/OIDC
+header auth are opt-in), or a relay fee market / public witness operator.
 
 ## Reference verification log
 

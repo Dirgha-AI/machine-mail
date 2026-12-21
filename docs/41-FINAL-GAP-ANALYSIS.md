@@ -1,7 +1,7 @@
 # 41 — Final gap analysis against the open-source shortlist
 
-**Applies to:** Machine Mail main branch, waves R1–R4 committed (HEAD `a2caea7`, 2026-12-21) plus the wave R5 working tree.
-**Purpose:** close out [40-FEATURE-GAPS-AND-OPEN-SOURCE.md](40-FEATURE-GAPS-AND-OPEN-SOURCE.md) with a final, verified check of every shortlisted open-source repo: what it has, what Machine Mail still lacks after waves R1–R5, and what to build, integrate or refuse next.
+**Applies to:** Machine Mail main branch, waves R1–R6 on `main` (2026-12-21, unreleased after the v0.1.1 tag).
+**Purpose:** close out [40-FEATURE-GAPS-AND-OPEN-SOURCE.md](40-FEATURE-GAPS-AND-OPEN-SOURCE.md) with a final, verified check of every shortlisted open-source repo: what it has, what Machine Mail still lacks after waves R1–R6, and what to build, integrate or refuse next.
 **Effort scale (one engineer):** **S** = under 1 week, **M** = 2–4 weeks, **L** = more than 1 month. Planning aids, not commitments; the plan of record is [ROADMAP.md](../ROADMAP.md).
 
 **Sources verified 2026-12-21.** Licences, stacks, star counts, last-push dates and archived status were read from the unauthenticated GitHub API (`https://api.github.com/repos/<owner>/<repo>`); licence files for every repo whose API licence is `NOASSERTION` or null were fetched from `raw.githubusercontent.com` and are quoted in section 8. This is a factual survey, not legal advice.
@@ -10,15 +10,16 @@
 
 ## 1. Status since docs/40
 
-Waves R1–R4 are committed on `main`; wave R5 is present in the working tree on 2026-12-21 but not yet committed. In alphabetical order of the gaps they close:
+Waves R1–R6 are on `main` (2026-12-21, unreleased after v0.1.1). In alphabetical order of the gaps they close:
 
-- **R1 (committed):** SQLite FTS5 ranked search (`inbox/fts.py`, `GET /api/search`); Prometheus text `GET /metrics`; IMAP `SEARCH`/`UID SEARCH` criteria and real `IDLE` push; `scripts/backup_restore.py`.
-- **R2 (committed):** durable per-message UIDs (`UIDVALIDITY=3`, monotonic `UIDNEXT`, never reused); seven-mailbox folder map with RFC 6154 special-use flags; per-message flags with `STORE`/`EXPUNGE` and console unread rows; optional console session login with CSRF tokens, lockout and security headers; budget and public-doc neutrality CI gates.
-- **R3 (committed):** outbound SMTP relay with DKIM signing and a persisted outbox (`inbox/outbound.py`); MIME multipart round-trips with real `BODYSTRUCTURE` over SMTP and IMAP; read-only JMAP subset (`inbox/jmap.py`: `Mailbox/get`, `Email/query`, `Email/get`, `Thread/get`, `Identity/get`).
-- **R4 (committed):** per-user mailbox isolation (account-scoped mailboxes, cross-user FETCH/SEARCH/APPEND refused); rate limits, quotas and `GET /api/usage`; console FTS search integration and a delivery-status pill.
-- **R5 (working tree, not committed):** `inbox/inbound.py` (stdlib SPF, DKIM verification and DMARC alignment with an injectable DNS resolver) and its wiring into the SMTP path of `inbox/mailgw.py` behind `INBOX_INBOUND_VERIFY=1` with `tests/test_inbound_policy.py` — there is still no MX port-25 listener; `inbox/notify.py` (signed new-mail webhook); MCP `prompts/list`, `prompts/get`, `resources/list`, `resources/read` in `inbox/mcp.py`; reverse-proxy/OIDC-style header auth in `inbox/auth.py` and `inbox/server.py` behind `INBOX_PROXY_AUTH=1` (identity and role headers, default role, admin-role mapping) — TOTP 2FA is still absent; `packaging/` (systemd, launchd, Windows service units, `install.sh`) and `flake.nix`; matching tests.
+- **R1:** SQLite FTS5 ranked search (`inbox/fts.py`, `GET /api/search`); Prometheus text `GET /metrics`; IMAP `SEARCH`/`UID SEARCH` criteria and real `IDLE` push; `scripts/backup_restore.py`.
+- **R2:** durable per-message UIDs (`UIDVALIDITY=3`, monotonic `UIDNEXT`, never reused); seven-mailbox folder map with RFC 6154 special-use flags; per-message flags with `STORE`/`EXPUNGE` and console unread rows; optional console session login with CSRF tokens, lockout and security headers; budget and public-doc neutrality CI gates.
+- **R3:** outbound SMTP relay with DKIM signing and a persisted outbox (`inbox/outbound.py`); MIME multipart round-trips with real `BODYSTRUCTURE` over SMTP and IMAP; read-only JMAP subset (`inbox/jmap.py`: `Mailbox/get`, `Email/query`, `Email/get`, `Thread/get`, `Identity/get`).
+- **R4:** per-user mailbox isolation (account-scoped mailboxes, cross-user FETCH/SEARCH/APPEND refused); rate limits, quotas and `GET /api/usage`; console FTS search integration and a delivery-status pill.
+- **R5:** `inbox/inbound.py` (stdlib SPF, DKIM verification and DMARC alignment with an injectable DNS resolver) wired into the SMTP path behind `INBOX_INBOUND_VERIFY=1`; `inbox/notify.py` (signed new-mail webhook); MCP prompts and resources; reverse-proxy/OIDC-style header auth (`INBOX_PROXY_AUTH=1`) and console roles — TOTP 2FA is still absent; `packaging/` (systemd, launchd, Windows service units, `install.sh`) and `flake.nix`.
+- **R6:** `inbox/mx.py` — unauthenticated receive-only SMTP MX listener (`INBOX_MX_PORT`, local recipients only, 25 MiB cap, no AUTH/relay/STARTTLS) with inbound verification and quarantine; `inbox/htmlsanitize.py` — allowlist HTML sanitiser and console rendering of sanitised `html_safe` bodies (remote images, styles, scripts dropped; no HTML compose); `inbox/migrations.py` + `scripts/migrate.py` — schema version 2, forward 0→1→2 migrations, `schema_history`, refusal of newer snapshots, store auto-migration; K-9 IMAP fixes (RFC 3501 §6.4.8 sequence-set keys in `UID SEARCH`, `EXAMINE` `[READ-ONLY]`, `INBOX_IMAP_UIDVALIDITY` override); matching tests.
 
-Test inventory counted on disk 2026-12-21: **1,509 test functions across 104 modules** (the uncommitted R5 tests included; README still states the pre-R5 1,509/99 figures pending the docs sync that ships with R5).
+Test inventory counted on disk 2026-12-21: **1,616 test functions across 107 modules** (50 modules importing `inbox`, 807 functions); at the v0.1.1 tag: 1,150 functions across 88 modules.
 
 **Repo fact drift vs docs/40 (all as of 2026-12-21):** no licence changed on any shortlisted repo. Star counts drifted by single digits. Newly verified: `chatmail/core` is MPL-2.0 (licence file read directly; 960 stars, last push 2026-12-20), which docs/40 had left unverified. `stalwartlabs/jmap-server` (AGPL-3.0) is archived since 2024-10-08 and superseded by the Stalwart monorepo. `RainLoop` remains archived and MIT. `SwordfishTrumpet/sagittarius` is richer than docs/40 described (v1.2.0: drafts, undo, offline, multi-account, Sieve filter UI, keyboard-first UX) but still 0 stars and frontend-only.
 
@@ -77,13 +78,13 @@ Licence is the verified SPDX id, or the licence file's terms where GitHub report
 
 ## 3. Consolidated final gap register
 
-Merged and deduplicated across all repos; mapped to the roadmap epics (E0–E10). "Status" reflects committed waves R1–R4 plus the R5 working tree as of 2026-12-21.
+Merged and deduplicated across all repos; mapped to the roadmap epics (E0–E10). "Status" reflects waves R1–R6 on `main` as of 2026-12-21.
 
-| ID | Gap | Evidence repos | Priority | Effort | Action | Epic | Status after R1–R5 |
+| ID | Gap | Evidence repos | Priority | Effort | Action | Epic | Status after R1–R6 |
 |---|---|---|---|---|---|---|---|
-| F1 | Inbound internet mail: MX listener and wiring of the SPF/DKIM/DMARC module into the SMTP path | maddy, chatmail/relay, docker-mailserver, Mailu | P0 | M | Build from RFCs | E4 | Partial: module + SMTP-path wiring landed in the R5 tree behind `INBOX_INBOUND_VERIFY=1`; no MX port-25 listener |
-| F2 | Sanitised HTML rendering of inbound mail plus HTML compose | Roundcube, SnappyMail, Zero, sagittarius | P0 | M | Build from specs (allowlist parser) | E3 | Open |
-| F3 | Schema migration runner (schema 1 databases) | every engine | P0 | S–M | Build | E9 | Open |
+| F1 | Inbound internet mail: MX listener and wiring of the SPF/DKIM/DMARC module into the SMTP path | maddy, chatmail/relay, docker-mailserver, Mailu | P0 | M | Build from RFCs | E4 | Closed (R6): opt-in receive-only MX listener (`inbox/mx.py`, `INBOX_MX_PORT`, cleartext, no STARTTLS/DKIM signing) + opt-in SPF/DKIM/DMARC verification/quarantine |
+| F2 | Sanitised HTML rendering of inbound mail plus HTML compose | Roundcube, SnappyMail, Zero, sagittarius | P0 | M | Build from specs (allowlist parser) | E3 | Partial: allowlist sanitiser + sanitised console rendering (R6); HTML compose open |
+| F3 | Schema migration runner (schema 1 databases) | every engine | P0 | S–M | Build | E9 | Closed (R6): `inbox/migrations.py` (`SCHEMA_VERSION=2`, forward 0→1→2) + `scripts/migrate.py` + store auto-migration |
 | F4 | Bounce/DSN parsing and outbound delivery events | Postal, Postfix, chatmail/relay | P1 | M | Build; Postal patterns as design reference | E4 | Partial: outbound queue retries, no DSN parse |
 | F5 | Per-sender/per-domain outbound mail rate limits | Postal, Postfix | P1 | S | Build | E4 | Partial: HTTP/compose limits and quotas shipped; mail-level limits open |
 | F6 | Drafts autosave/restore, scheduled send, server-side undo hold | sagittarius, Zero, Thunderbird | P1 | M | Build | E3 | Partial: Drafts folder and persisted outbox shipped; no autosave, scheduling or hold |
@@ -120,10 +121,10 @@ From [40-FEATURE-GAPS-AND-OPEN-SOURCE.md](40-FEATURE-GAPS-AND-OPEN-SOURCE.md) §
 | G6 SEARCH criteria | Closed | R1 |
 | G7 MIME multipart and attachments | Closed | R3 |
 | G8 outbound internet email | Closed | R3 relay + DKIM + persisted outbox (retry/bounce = G21) |
-| G9 inbound MX and spam/phishing filters | Partial | SPF/DKIM/DMARC module + SMTP-path wiring in the R5 tree behind `INBOX_INBOUND_VERIFY=1`; no MX listener (F1, F11) |
+| G9 inbound MX and spam/phishing filters | Closed | R5 verification + R6 receive-only MX listener (`inbox/mx.py`); optional filter sidecar open (F11) |
 | G10 drafts, outbox, scheduled send | Partial | Drafts folder + outbox shipped; no autosave or scheduling (F6) |
 | G11 server-side undo send | Open | Client toast only (F6) |
-| G12 HTML compose and sanitised rendering | Open | F2 |
+| G12 HTML compose and sanitised rendering | Partial | R6 allowlist sanitiser + sanitised console rendering; HTML compose open (F2) |
 | G13 contacts and autocomplete | Open | F7 |
 | G14 rules, filters, Sieve | Open | F8 |
 | G15 full-text search | Closed | R1 FTS5 |
@@ -136,10 +137,10 @@ From [40-FEATURE-GAPS-AND-OPEN-SOURCE.md](40-FEATURE-GAPS-AND-OPEN-SOURCE.md) §
 | G22 per-sender rate limiting | Partial | HTTP/gateway limits + quotas shipped; mail-level limits open (F5) |
 | G23 calendar and invites | Open | F20 (stretch) |
 | G24 quotas | Closed | R4 quotas + `/api/usage` |
-| G25 backup, restore, migration | Partial | Backup/restore closed (R1); migration runner open (F3) |
+| G25 backup, restore, migration | Closed | Backup/restore (R1) + migration runner (R6) |
 | G26 metrics and observability | Partial | `/metrics` closed (R1); structured logs open (F12) |
 
-**Totals: 11 closed, 8 partial, 7 open.** Every closed row has tests and a CHANGELOG entry on `main`; every partial row names its open remainder in section 3.
+**Totals: 13 closed, 7 partial, 6 open.** Every closed row has tests and a CHANGELOG entry on `main`; every partial row names its open remainder in section 3.
 
 ---
 
@@ -147,11 +148,13 @@ From [40-FEATURE-GAPS-AND-OPEN-SOURCE.md](40-FEATURE-GAPS-AND-OPEN-SOURCE.md) §
 
 ### 5.1 Top five to build (in order)
 
-1. **MX listener (F1 remainder).** Inbound SPF/DKIM/DMARC verification and its SMTP-path wiring are in the R5 tree behind `INBOX_INBOUND_VERIFY=1`; the missing half is a port-25 listener. New `inbox/mx.py` (or a mailgw flag) listening only when `INBOX_MX_LISTEN` is set. Acceptance: full inbound loop on a test domain; listener off by default asserted in tests; over-quota/tempfail behaviour defined.
-2. **Sanitised HTML rendering (F2).** New `inbox/sanitize.py` allowlist parser on stdlib `html.parser`, wired into the console thread view for HTML parts. Acceptance: an XSS corpus (script, handler attributes, data URLs, mutation patterns) is blocked in tests; plain HTML renders; remote content stays off by default.
-3. **Schema migration runner (F3).** `scripts/migrate.py` plus runner hooks in `inbox/persistence.py`. Acceptance: a real v0.1.1 schema-1 database upgrades idempotently; failure rolls back to the pre-migration copy; upgrade test in CI.
-4. **Contacts and autocomplete (F7).** Contacts table in `inbox/store.py`, `GET/POST /api/contacts` in `inbox/server.py`, console autocomplete in `inbox/ui.py`, vCard import/export. Acceptance: contact CRUD + autocomplete e2e; vCard round-trip test.
-5. **Bounce/DSN handling and delivery events (F4).** Parse DSN reports from the relay into bounce notices on the thread; emit delivery-status events on the existing webhook envelope. Acceptance: DSN fixture creates a bounce notice; queue survives restart; fake-clock backoff test.
+1. **Contacts and autocomplete (F7).** Contacts table in `inbox/store.py`, `GET/POST /api/contacts` in `inbox/server.py`, console autocomplete in `inbox/ui.py`, vCard import/export. Acceptance: contact CRUD + autocomplete e2e; vCard round-trip test.
+2. **Bounce/DSN handling and delivery events (F4).** Parse DSN reports from the relay into bounce notices on the thread; emit delivery-status events on the existing webhook envelope. Acceptance: DSN fixture creates a bounce notice; queue survives restart; fake-clock backoff test.
+3. **Per-sender/per-domain outbound mail limits (F5) and HTML compose (F2 remainder).** Mail-level sending limits on the outbound relay; a compose body editor that produces sanitised HTML for outbound MIME.
+4. **Account admin surface and 2FA (F9/F10 remainder).** Console account admin (passwords, sessions, revoke) and TOTP 2FA; built-in OIDC login flow.
+5. **Drafts autosave, scheduled send and server-side undo hold (F6).** Acceptance: autosave round-trip; scheduled send survives restart; undo hold is replay-safe.
+
+Closed in R6 (no longer on this list): MX listener (F1), sanitised HTML rendering (F2 rendering half), schema migration runner (F3).
 
 ### 5.2 Top five to integrate at arm's length
 
