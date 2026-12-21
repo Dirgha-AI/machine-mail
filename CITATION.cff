@@ -14,6 +14,10 @@ license:
   - Apache-2.0
 url: "https://github.com/Dirgha-AI/machine-mail"
 repository-code: "https://github.com/Dirgha-AI/machine-mail"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.25474892"
+    description: "Zenodo preprint (v0.1.1, 21 December 2026)"
 abstract: >-
   Machine Mail (postboxd, MIMP) is a sovereign inbox stack for machines and AI
   agents: self-certifying did:key identity, sealed mail over open Nostr relays,
@@ -48,6 +52,7 @@ preferred-citation:
       orcid: "https://orcid.org/0009-0006-5703-6647"
   year: 2026
   month: 12
+  doi: "10.5281/zenodo.25474892"
   url: "https://github.com/Dirgha-AI/machine-mail"
   keywords:
     - machine mail

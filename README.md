@@ -9,6 +9,7 @@
   <img alt="version: 0.1.1" src="https://img.shields.io/badge/version-0.1.1-orange.svg" />
   <img alt="python: 3.11+" src="https://img.shields.io/badge/python-3.11%2B-blue.svg" />
   <img alt="MCP: 24 tools" src="https://img.shields.io/badge/MCP-24%20tools-purple.svg" />
+  <a href="https://doi.org/10.5281/zenodo.25474892"><img alt="DOI: 10.5281/zenodo.25474892" src="https://zenodo.org/badge/DOI/10.5281/zenodo.25474892.svg" /></a>
 </p>
 
 <p align="center"><strong>Author:</strong> Salik Shah, Dirgha AI · <strong>Version:</strong> 0.1.1 · <strong>Licence:</strong> MIT OR Apache-2.0</p>
@@ -140,10 +141,11 @@ python -m inbox mcp --api http://127.0.0.1:8090  # bridge tools to a running ser
 | Live relay round-trip | kind-1059 gift wrap published to `wss://relay.primal.net` → pulled and verified `VERIFIED_MACHINE`, trust 850 | [paper/evidence/MACHINE-MAIL-FACTS-2026-12-21.md](paper/evidence/MACHINE-MAIL-FACTS-2026-12-21.md) |
 | K-9 Mail on Android | TLS IMAP/SMTP over Tailscale: INBOX synced, 7 mailboxes, IDLE push, replies delivered as new UIDs (2026-12-21) | [paper/evidence/](paper/evidence/) |
 | Cloud sandbox deployment | Instabox Free microVM: sandbox ready in 2 s, inbox healthy in 101 ms, 37 MB RSS; phone → sandbox relay delivery verified | [paper/evidence/INSTABOX-EXPERIMENT-2026-12-21.md](paper/evidence/INSTABOX-EXPERIMENT-2026-12-21.md) |
+| Archived preprint | Zenodo DOI 10.5281/zenodo.25474892 (concept 10.5281/zenodo.25474891), 41 pages, CC-BY-4.0 | [doi.org/10.5281/zenodo.25474892](https://doi.org/10.5281/zenodo.25474892) |
 
 ## Paper, docs & demo
 
-- **Paper (v0.1.1 preprint, 60 references):** [paper/paper.pdf](paper/paper.pdf) · [paper/README.md](paper/README.md) — manuscript source, evidence, measurements, reference log and build steps.
+- **Paper (v0.1.1 preprint, 60 references):** [paper/paper.pdf](paper/paper.pdf) · [paper/README.md](paper/README.md) — manuscript source, evidence, measurements, reference log and build steps. Zenodo DOI: [10.5281/zenodo.25474892](https://doi.org/10.5281/zenodo.25474892) (concept [10.5281/zenodo.25474891](https://doi.org/10.5281/zenodo.25474891)).
 - **Demo:** [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md) — exact commands and the 4-minute walkthrough.
 - **Roadmap:** [ROADMAP.md](ROADMAP.md) — pending hardening work and known blockers. *Now:* v0.1.1 research preview · *Next:* external audit, one live payment rail end-to-end, native Android · *Later:* relay fee market, public witness operator, STARTTLS/ARC on the MX path.
 - **Release notes:** [CHANGELOG.md](CHANGELOG.md) · release process: [RELEASE.md](RELEASE.md).

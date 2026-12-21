@@ -143,19 +143,23 @@ All 60 references are cited in the body and numbered contiguously (verified by
 ## Citation
 
 Use [`CITATION.cff`](../CITATION.cff) at the repository root for the citation metadata
-(author, title, version 0.1.1, release date 2026-12-21, licence, repository URL). A Zenodo
-DOI will be added to the record on archival; cite the version tag `v0.1.1` or the DOI once
-minted.
+(author, title, version 0.1.1, release date 2026-12-21, licence, repository URL, DOI).
+The preprint is archived on Zenodo: **DOI [10.5281/zenodo.25474892](https://doi.org/10.5281/zenodo.25474892)**
+(concept DOI [10.5281/zenodo.25474891](https://doi.org/10.5281/zenodo.25474891), record
+[25474892](https://zenodo.org/records/25474892), published 2026-12-21). Cite the DOI or the
+version tag `v0.1.1`.
 
 ## Archival
 
-A Zenodo DOI will be minted on archival of the v0.1.1 preprint. The deposit metadata is in
+Archived on Zenodo on 2026-12-21: **DOI 10.5281/zenodo.25474892** (concept DOI
+10.5281/zenodo.25474891). The deposit metadata is in
 [`../.zenodo.json`](../.zenodo.json) and summarised here:
 
 | Field | Value |
 |---|---|
 | Title | Machine Mail: Device-Rooted Identity, Capability-Gated Agent Mail, Refundable Postage and a Paid Inbox in a Loopback Mail Daemon (Preprint v0.1.1) |
-| Creators | Salik Shah (Dirgha AI) |
+| Creators | Salik Shah (Dirgha AI; ORCID [0009-0006-5703-6647](https://orcid.org/0009-0006-5703-6647)) |
+| DOI | 10.5281/zenodo.25474892 (version); 10.5281/zenodo.25474891 (concept) |
 | Description | The paper abstract (verbatim; see `.zenodo.json` and `paper.md`) |
 | Keywords | machine mail; agentic email; did:key; Nostr; NIP-44; NIP-59; loopback mail daemon; IMAP; SMTP; MCP; capability-based security; prompt injection; paid inbox; refundable postage; Cashu; K-9 Mail; preprint |
 | Licence (paper text) | Creative Commons Attribution 4.0 International (`CC-BY-4.0`); the software itself is MIT OR Apache-2.0 |
@@ -163,29 +167,27 @@ A Zenodo DOI will be minted on archival of the v0.1.1 preprint. The deposit meta
 | Version | 0.1.1 |
 | Language | English (`eng`) |
 | Publication date | 2026-12-21 |
-| Related identifiers | `https://github.com/Dirgha-AI/machine-mail` (relation: documents), `https://github.com/Dirgha-AI/machine-mail/releases/tag/v0.1.1` (relation: isVersionOf) |
+| Related identifiers | `https://github.com/Dirgha-AI/machine-mail` (relation: documents), `https://github.com/Dirgha-AI/machine-mail/releases/tag/v0.1.1` (relation: isSupplementedBy) |
 
-Archival upload: upload `paper/paper.pdf` as the primary file (optionally also
-`paper/paper.md` and `paper/paper.html`), fill the fields from the table above or import
-`.zenodo.json`, and reserve a DOI if it is wanted in the release notes before publication.
-Zenodo mints the DOI; record it in the repository release notes.
+Archival upload: `paper/paper.pdf` (1.84 MB, 41 pages) was uploaded as the primary file on
+2026-12-21 with the metadata above; Zenodo minted DOI 10.5281/zenodo.25474892 (concept DOI
+10.5281/zenodo.25474891).
 
 ## Notes and open items
 
 - **Full test suite not re-run for the paper.** To keep the build light, no heavy
   processes were run for the paper. Static counting gives 1,150 test functions across 88
-  modules; the recorded v0.1.1 local run reports 1,117 passed and 29 skipped (1,146
-  outcomes; the 4-test difference is unexplained in the record), plus 2 wheel/package tests
-  in the build venv. The CI matrix was last reported green on `main` at `dcef8eb`. A fresh
+  modules at the v0.1.1 tag and 1,616 across 107 modules on post-release `main`; the
+  recorded v0.1.1 local run reports 1,117 passed and 29 skipped (1,146 outcomes; the
+  4-test difference is unexplained in the record), plus 2 wheel/package tests in the build
+  venv. For the revision, 22 affected modules (386 tests) passed on Linux (Python 3.12) on
+  2026-12-21. The CI matrix was last reported green on `main` at `dcef8eb`. A fresh
   full-suite run in CI is a reasonable follow-up.
 - **Claim-evidence map notes slightly stale for NIP-59.** `docs/claim-evidence-map.tsv`
   rows R04 and S17 still describe the envelope as JSON-envelope encoded; the changelog and
   code say the NIP-59 wire encoding has been conformant since v0.6.0 (bare NIP-44 v2
   string). The paper describes the code/changelog state and keeps the "partial" status
   because third-party NIP-59 interop is still untested.
-- **Root `README.md` header** still says Version 0.1.0 while `pyproject.toml` is 0.1.1 and
-  the content describes v0.1.1 features; the paper uses `pyproject.toml`, the changelog
-  and the tags.
 - **Thunderbird desktop** has not been run against the gateway; the paper says so.
 - **Physical-phone PWA install** was not verified (the phone was offline in the
   2026-12-20 rehearsal); the paper says so.
@@ -194,5 +196,5 @@ Zenodo mints the DOI; record it in the repository release notes.
 - **K-9 verification and agent rehearsal are single runs** recorded in project documents
   dated 2026-12-20 and 2026-12-21, not repeated trials; the paper says so in Section 5 and
   Section 7.
-- **No external audit or DOI yet.** No independent security audit has been completed, and
-  no Zenodo DOI has been minted at the time of writing.
+- **No external audit yet.** No independent security audit has been completed. The Zenodo
+  DOI was minted on 2026-12-21: 10.5281/zenodo.25474892 (concept 10.5281/zenodo.25474891).
