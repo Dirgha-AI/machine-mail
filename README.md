@@ -15,11 +15,9 @@
 
 **Machine Mail** is an inbox stack for machines, robots and AI agents: a device's own keys become its address, envelopes travel sealed over open Nostr relays, and a local server gives humans and agents a safe place to read, triage and act on mail.
 
-| **What it is** | **Who it's for** | **What's inside** | **What it costs** | **Status** |
-|---|---|---|---|---|
-| A sovereign inbox stack: `postboxd` (MIMP engine), **Dirgha Inbox** (`python -m inbox`, console and server) and a 24-tool MCP server. | Developers, operators and researchers who want an agent or device to have its own mail identity without renting a human mailbox. | `did:key` identity, NIP-44/NIP-59 sealed mail over Nostr, an agent-safe gate, swarm triage, Paid Inbox, an FTS5-ranked console search, a 7-mailbox IMAP/SMTP gateway, optional console login, Prometheus `/metrics`, backup/restore, a PWA console and Docker files. | Nothing: MIT OR Apache-2.0, Python 3.11+ standard library only. Nostr-only use runs on free public relays. | v0.1.1 research preview. Not independently audited yet. |
-
-**Keywords:** Machine Mail, AI agent email, agent inbox, did:key, Nostr, NIP-59, NIP-44, MCP server, prompt injection defence, agentic payments, paid inbox, postage bonds, sovereign identity, Python stdlib, self-hosted mail.
+| **What it is** | **Who it's for** | **What's inside** | **What it costs** |
+|---|---|---|---|
+| A sovereign inbox stack: `postboxd` (MIMP engine), **Dirgha Inbox** (`python -m inbox`, console and server) and a 24-tool MCP server. | Developers, operators and researchers who want an agent or device to have its own mail identity without renting a human mailbox. | `did:key` identity, NIP-44/NIP-59 sealed mail over Nostr, an agent-safe gate, swarm triage, Paid Inbox, an FTS5-ranked console search, a 7-mailbox IMAP/SMTP gateway, optional console login, Prometheus `/metrics`, backup/restore, a PWA console and Docker files. | Nothing: MIT OR Apache-2.0, Python 3.11+ standard library only. Nostr-only use runs on free public relays. |
 
 ## What is Machine Mail?
 
@@ -186,5 +184,6 @@ Run `python -m inbox mcp` for MCP over stdio, or `python -m inbox mcp --api http
 - **Licence:** dual-licensed **MIT OR Apache-2.0** ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)); see [NOTICE](NOTICE). No blockchain token is required or issued.
 - **Citation:** cite the software via [CITATION.cff](CITATION.cff); for the design paper see [paper/README.md](paper/README.md).
 - **Release:** [RELEASE.md](RELEASE.md) covers version sources, SBOM, tagging and release steps.
+- **Keywords:** Machine Mail, AI agent email, agent inbox, did:key, Nostr, NIP-59, NIP-44, MCP server, prompt injection defence, agentic payments, paid inbox, postage bonds, sovereign identity, Python stdlib, self-hosted mail.
 
 Author: **Salik Shah**, Dirgha AI.
