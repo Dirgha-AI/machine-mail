@@ -42,7 +42,11 @@ explicitly not claimed.
   - [`REFERENCE-VERIFICATION-2026-12-21.md`](evidence/REFERENCE-VERIFICATION-2026-12-21.md)
     — reference verification log for all 60 references;
   - [`urls.json`](evidence/urls.json), [`check_urls.py`](evidence/check_urls.py) — raw HTTP
-    status list and the script that produced it.
+    status list and the script that produced it;
+  - [`INSTABOX-EXPERIMENT-2026-12-21.md`](evidence/INSTABOX-EXPERIMENT-2026-12-21.md) —
+    cloud-sandbox deployment experiment (Instabox Free microVM): creation/transfer/server
+    timings and phone → sandbox relay-bridged delivery (`phone@dirgha.mail` →
+    `instabox@dirgha.mail`).
 - [`../scripts/build_paper.mjs`](../scripts/build_paper.mjs) — regenerates `paper.html`
   from `paper.md` and runs static checks (no YAML front matter, required header lines,
   contiguous references, every citation resolves, no uncited reference, table column
