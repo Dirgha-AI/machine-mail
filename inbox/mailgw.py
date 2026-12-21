@@ -70,7 +70,9 @@ IDLE_MAX_SECONDS = 30 * 60
 
 #: Bump when the UID allocation layout changes so clients (K-9) invalidate caches.
 #: 3 = durable per-message UIDs stored on the message (was: positional UIDs).
-IMAP_UIDVALIDITY = 3
+#: ``INBOX_IMAP_UIDVALIDITY`` overrides it (e.g. bump after restoring or resetting a
+#: database whose UID space changed, so clients drop stale cached UIDs).
+IMAP_UIDVALIDITY = int(os.environ.get("INBOX_IMAP_UIDVALIDITY", "3") or "3")
 
 #: Resolver handed to inbound authentication (see :mod:`inbox.inbound`).
 #: ``None`` uses real DNS; tests inject a plain ``name -> [txt, ...]`` callable.
@@ -1180,17 +1182,27 @@ class _SearchParser:
             return ("not", self._key())
         if word == "OR":
             return ("or", self._key(), self._key())
+        if re.fullmatch(r"[0-9,:*]+", token):
+            # Bare sequence-set search key (RFC 3501 search-key ::= ... / sequence-set).
+            # RFC 3501 section 6.4.8: in UID SEARCH the criteria keep their SEARCH
+            # meaning -- a bare range is message SEQUENCE numbers, only the UID
+            # keyword matches UIDs. K-9 sends "UID SEARCH 1:3 NOT DELETED" to get
+            # the UIDs of messages 1..3.
+            return ("seq", token)
         raise ValueError(f"unsupported search key {token!r}")
 
 
 class _SearchTarget:
     """Lazily rendered message used by SEARCH evaluation (one per entry)."""
 
-    __slots__ = ("entry", "uid", "store", "_raw", "_parsed", "_text", "_body")
+    __slots__ = ("entry", "uid", "seq", "count", "store", "_raw", "_parsed", "_text", "_body")
 
-    def __init__(self, entry: dict[str, Any], uid: int, store: InboxStore | None = None) -> None:
+    def __init__(self, entry: dict[str, Any], uid: int, store: InboxStore | None = None,
+                 *, seq: int = 0, count: int = 0) -> None:
         self.entry = entry
         self.uid = uid
+        self.seq = seq
+        self.count = count
         self.store = store
         self._raw: bytes | None = None
         self._parsed: email.message.Message | None = None
@@ -1299,6 +1311,8 @@ def _search_match(node: tuple[Any, ...], target: _SearchTarget, total: int) -> b
         return size > node[2] if node[1] == "larger" else size < node[2]
     if kind == "uid":
         return _uid_set_matches(str(node[1]), target.uid, total)
+    if kind == "seq":
+        return _uid_set_matches(str(node[1]), target.seq, target.count)
     return False
 
 
@@ -1527,7 +1541,8 @@ class _IMAPHandler(_MailHandler):
             self.wfile.write(f"* OK [UNSEEN {unseen[0]}] First unseen\r\n".encode())
         self.wfile.write(f"* OK [UIDVALIDITY {IMAP_UIDVALIDITY}] UIDs valid\r\n".encode())
         self.wfile.write(f"* OK [UIDNEXT {store.uidnext()}] Predicted next UID\r\n".encode())
-        self._ok(tag, f"[READ-WRITE] {cmd} completed")
+        # RFC 3501: EXAMINE is read-only; SELECT is read-write.
+        self._ok(tag, f"[{'READ-ONLY' if cmd == 'EXAMINE' else 'READ-WRITE'}] {cmd} completed")
 
     def _status(self, tag: str, rest: str, store: InboxStore) -> None:
         """RFC 3501 STATUS: only the requested items, in the requested order."""
@@ -1757,7 +1772,9 @@ class _IMAPHandler(_MailHandler):
         for seq, entry in enumerate(entries, start=1):
             try:
                 matched = _search_match(
-                    criteria, _SearchTarget(entry, entry["uid"], store), max_uid
+                    criteria,
+                    _SearchTarget(entry, entry["uid"], store, seq=seq, count=len(entries)),
+                    max_uid,
                 )
             except Exception:  # noqa: BLE001 - one odd message must not kill SEARCH
                 matched = False

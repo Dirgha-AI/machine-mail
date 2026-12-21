@@ -15,6 +15,8 @@ import re
 import shutil
 import socket
 import ssl
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -204,6 +206,33 @@ class TestK9StatusAndCapabilities(_GatewayCase):
         self.assertIn(b"MESSAGES 0", line)
         self.assertIn(b"UIDNEXT 1", line)
         self.assertIn(b"UNSEEN 0", line)
+
+    def test_examine_is_read_only_and_select_is_read_write(self) -> None:
+        raw = self._raw()
+        raw.send(b'a2 SELECT "INBOX"\r\n')
+        select_lines = raw.until(b"a2")
+        self.assertIn(b"[READ-WRITE]", select_lines[-1])
+        raw.send(b'a3 EXAMINE "INBOX"\r\n')
+        examine_lines = raw.until(b"a3")
+        self.assertIn(b"[READ-ONLY]", examine_lines[-1])
+
+    def test_uidvalidity_env_override_defaults_to_three(self) -> None:
+        # The constant is read at import time; prove the override in a fresh interpreter
+        # and the default (3) without the variable.
+        probe = (
+            "import os; os.environ.pop('INBOX_IMAP_UIDVALIDITY', None); "
+            "import inbox.mailgw as m; print(m.IMAP_UIDVALIDITY)"
+        )
+        proc = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), "3")
+        override = (
+            "import os; os.environ['INBOX_IMAP_UIDVALIDITY'] = '4'; "
+            "import inbox.mailgw as m; print(m.IMAP_UIDVALIDITY)"
+        )
+        proc = subprocess.run([sys.executable, "-c", override], capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), "4")
 
 
 class TestK9Fetch(_GatewayCase):

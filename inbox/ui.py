@@ -274,6 +274,30 @@ select:hover{border-color:var(--border-strong);color:var(--text)}
 .prose.q{background:var(--surface-2);border:1px solid var(--border-strong);border-radius:10px;padding:13px 15px;font-size:13.5px;line-height:1.62}
 .qnote{display:flex;align-items:center;gap:7px;margin-top:12px;font-size:12px;color:var(--text-2);font-weight:500;line-height:1.45}
 .qnote svg{color:var(--text-3)}
+/* ---------- sanitised HTML message body ---------- */
+.prose.htmlbody{white-space:normal}
+.htmlbody>*:first-child{margin-top:0}
+.htmlbody>*:last-child{margin-bottom:0}
+.htmlbody p{margin:0 0 12px}
+.htmlbody h1,.htmlbody h2,.htmlbody h3,.htmlbody h4{margin:18px 0 8px;color:var(--text);font-weight:650;letter-spacing:-.015em;line-height:1.3}
+.htmlbody h1{font-size:20px}
+.htmlbody h2{font-size:17.5px}
+.htmlbody h3{font-size:15.5px}
+.htmlbody h4{font-size:14.5px}
+.htmlbody a{color:var(--text);text-decoration:underline;text-underline-offset:2px;text-decoration-color:var(--border-strong)}
+.htmlbody a:hover{text-decoration-color:var(--text)}
+.htmlbody ul,.htmlbody ol{margin:0 0 12px;padding-left:22px}
+.htmlbody li{margin:3px 0}
+.htmlbody blockquote{margin:12px 0;padding:2px 0 2px 14px;border-left:3px solid var(--border-strong);color:var(--text-2)}
+.htmlbody hr{border:0;border-top:1px solid var(--border);margin:16px 0}
+.htmlbody code{font-family:var(--mono);font-size:.9em;background:var(--surface-2);border:1px solid var(--border);border-radius:5px;padding:1px 5px;color:var(--text-code);letter-spacing:0}
+.htmlbody pre{background:var(--code-bg);border:1px solid var(--border);border-radius:10px;padding:12px 14px;overflow:auto;margin:0 0 12px;font-size:12px;line-height:1.6;font-family:var(--mono);color:var(--text-code);letter-spacing:0;white-space:pre}
+.htmlbody pre code{background:transparent;border:0;border-radius:0;padding:0;font-size:inherit}
+.htmlbody table{border-collapse:collapse;width:100%;max-width:100%;margin:0 0 12px;font-size:13.5px;display:block;overflow-x:auto}
+.htmlbody th,.htmlbody td{border:1px solid var(--border);padding:7px 10px;text-align:left;vertical-align:top}
+.htmlbody th{background:var(--surface-2);color:var(--text);font-weight:600}
+.htmlbody td{color:var(--text-2)}
+.htmlbody strong,.htmlbody b{color:var(--text);font-weight:650}
 .atts{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
 .att{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:999px;background:var(--surface-2);border:1px solid var(--border);color:var(--text-2);font-size:12px;text-decoration:none;transition:border-color .12s,color .12s;max-width:100%}
 .att:hover{color:var(--text);border-color:var(--border-strong)}
@@ -501,6 +525,9 @@ window.fetch=function(input,init){
 (function(){try{const t=localStorage.getItem('inbox-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}})();
 const el=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+// Server-side sanitised HTML only. ``html_safe`` is produced by inbox.htmlsanitize;
+// raw ``html_body`` is never injected unless the backend marks it sanitised.
+function safeMsgHtml(mm){if(!mm)return '';if(typeof mm.html_safe==='string'&&mm.html_safe.trim())return mm.html_safe;if(mm.html_sanitized===true&&typeof mm.html_body==='string'&&mm.html_body.trim())return mm.html_body;return ''}
 function initials(s){const n=String(s||'?').split('@')[0].replace(/[^a-z0-9]+/gi,' ').trim().split(/\s+/);return ((n[0]||'?')[0]+(n[1]?n[1][0]:'')).toUpperCase()}
 function avTone(s){let h=0;const t=String(s||'');for(let i=0;i<t.length;i++)h=(h*33+t.charCodeAt(i))>>>0;return 'av-'+(h%3)}
 function av(s,size){const z=size||36;return `<div class="avatar ${avTone(s)}" style="width:${z}px;height:${z}px;flex-basis:${z}px;font-size:${Math.round(z*0.32)}px">${esc(initials(s))}</div>`}
@@ -643,8 +670,8 @@ async function openThread(id){SEL=id;if(isNarrow())el('sidebar').classList.add('
  const showVcard=!!(v.pending||(v.badge&&/unverified|failed|stale/i.test(v.badge.state||'')&&t.trust!=='VERIFIED_MACHINE'));
  const delivery=deliveryPill(t.delivery||cur.delivery);
  const vcard=showVcard?`<section class="card vcard"><h3>Sender verification</h3><div class="vmsg">${vBadge(v.badge.state,v.badge.detail)}<span>${esc(v.badge.detail||v.badge.description||'')}</span></div>${quarantineHtml(v.pending)}</section>`:'';
- const msgs=t.messages.map((mm,idx)=>{const last=idx===t.messages.length-1;const atts=(mm.attachments||[]).length?`<div class="atts">${mm.attachments.map(a=>`<a class="att" href="/api/attach/${esc(encodeURIComponent(a.hash))}" download="${esc(a.filename)}" title="Download ${esc(a.filename)} · ${esc(fmtSize(a.size))}" aria-label="Download ${esc(a.filename)} (${esc(fmtSize(a.size))})">${I.paperclip}<span class="attname">${esc(a.filename)}</span><span>${esc(fmtSize(a.size))}</span></a>`).join('')}</div>`:'';const sep=(idx===0&&!last)?'<div class="msgsep" role="separator" aria-label="Earlier messages"><span>Earlier message</span></div>':'';const mhead=last?'':`<div class="mhead">${av(mm.from,26)}<span class="mfrom">${esc(mm.from)}</span>${badge(mm.trust)}<span class="mtime">${fmtTime(mm.created_at)}</span></div>`;return `${sep}<article class="card msgcard">${mhead}
-  <div class="prose ${last&&q?'q':''}">${esc(mm.fenced_markdown||mm.human_markdown||'')}</div>
+ const msgs=t.messages.map((mm,idx)=>{const last=idx===t.messages.length-1;const atts=(mm.attachments||[]).length?`<div class="atts">${mm.attachments.map(a=>`<a class="att" href="/api/attach/${esc(encodeURIComponent(a.hash))}" download="${esc(a.filename)}" title="Download ${esc(a.filename)} · ${esc(fmtSize(a.size))}" aria-label="Download ${esc(a.filename)} (${esc(fmtSize(a.size))})">${I.paperclip}<span class="attname">${esc(a.filename)}</span><span>${esc(fmtSize(a.size))}</span></a>`).join('')}</div>`:'';const sep=(idx===0&&!last)?'<div class="msgsep" role="separator" aria-label="Earlier messages"><span>Earlier message</span></div>':'';const mhead=last?'':`<div class="mhead">${av(mm.from,26)}<span class="mfrom">${esc(mm.from)}</span>${badge(mm.trust)}<span class="mtime">${fmtTime(mm.created_at)}</span></div>`;const html=safeMsgHtml(mm);const prose=html?`<div class="prose htmlbody ${last&&q?'q':''}">${html}</div>`:`<div class="prose ${last&&q?'q':''}">${esc(mm.fenced_markdown||mm.human_markdown||'')}</div>`;return `${sep}<article class="card msgcard">${mhead}
+  ${prose}
   ${last&&q?`<div class="qnote">${I.lock}<span>Quarantined · this text can never trigger an action.</span></div>`:''}
   ${atts}</article>`}).join('');
  const pp=STATE.price_policy||{};

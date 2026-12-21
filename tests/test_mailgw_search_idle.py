@@ -384,6 +384,51 @@ class TestSearchCriteria(_GatewayCase):
         self.assertEqual(data[0].split(), [b"1", b"2", b"3"])
 
 
+class TestSequenceSetSearchKeys(_GatewayCase):
+    """RFC 3501 section 6.4.8: bare sequence-set criteria are message SEQUENCE
+    numbers even in UID SEARCH; only the UID keyword matches unique IDs."""
+
+    def test_bare_sequence_set_uses_sequence_numbers_in_both_modes(self) -> None:
+        raw = self._raw()
+        self.assertEqual(self._uid_search(raw, b"s1", b"1:2 NOT DELETED"), ["1", "2"])
+        self.assertEqual(self._uid_search(raw, b"s2", b"1:3 NOT DELETED"), ["1", "2", "3"])
+        self.assertEqual(self._uid_search(raw, b"s3", b"2:* NOT DELETED"), ["2", "3"])
+        self.assertEqual(self._uid_search(raw, b"s4", b"1,3 NOT DELETED"), ["1", "3"])
+        self.assertEqual(self._search(raw, b"s5", b"1:2 NOT DELETED"), ["1", "2"])
+        # The UID keyword still matches unique identifiers.
+        self.assertEqual(self._uid_search(raw, b"s6", b"UID 1:2 NOT DELETED"), ["1", "2"])
+        self.assertEqual(self._uid_search(raw, b"s7", b"UID 2:* NOT DELETED"), ["2", "3"])
+        # Intersection of a sequence range and a UID range (RFC 3501 example form).
+        self.assertEqual(self._uid_search(raw, b"s8", b"1:3 UID 2:3 NOT DELETED"), ["2", "3"])
+
+    def test_k9_sparse_uids_found_by_remote_count_range(self) -> None:
+        # K-9 syncs with "UID SEARCH 1:<remote message count> NOT DELETED" and
+        # expects the UIDs back even when UIDs are sparse (31, 32, 36 here).
+        threads = []
+        for tid, uid, subject in (("th-s1", 31, "one"), ("th-s2", 32, "two"), ("th-s3", 36, "three")):
+            thread = _thread(
+                tid, subject, "phone@dirgha.mail", "laptop@dirgha.mail", subject, _ts(2026, 12, 20)
+            )
+            thread["messages"][0]["uid"] = uid
+            threads.append(thread)
+        store = InboxStore(threads=threads)
+        passwords = AppPasswordStore(iterations=1000)
+        _record, secret = passwords.create(USERNAME)
+        gw = IMAPGateway(store, "127.0.0.1", 0, tls=self.tls, auth=MailAuth(passwords))
+        self.addCleanup(gw.stop)
+        host, port = gw.start()
+        raw = _RawClient(host, port)
+        self.addCleanup(raw.close)
+        self.assertTrue(raw.line().startswith(b"* OK"))
+        raw.send(
+            b'a0 LOGIN "' + USERNAME.encode("ascii") + b'" "' + secret.encode("ascii") + b'"\r\n'
+        )
+        self.assertTrue(raw.until(b"a0")[-1].startswith(b"a0 OK"))
+        self.assertEqual(self._uid_search(raw, b"s1", b"1:3 NOT DELETED"), ["31", "32", "36"])
+        self.assertEqual(self._uid_search(raw, b"s2", b"UID 1:3 NOT DELETED"), [])
+        self.assertEqual(self._uid_search(raw, b"s3", b"UID 31:33 NOT DELETED"), ["31", "32"])
+
+
 class TestIdlePush(_GatewayCase):
     def _select_inbox(self, raw: _RawClient) -> None:
         raw.send(b"s0 SELECT INBOX\r\n")

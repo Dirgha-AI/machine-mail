@@ -19,6 +19,7 @@ from .attachments import AttachmentStore
 from .avatars import AvatarRegistry
 from .demo import ORG, QUARANTINED, VERIFIED_MACHINE, build_demo_threads
 from .fts import FtsIndex, clamp_limit, fts5_available, scan_search
+from .migrations import SCHEMA_VERSION, migrate_snapshot
 from .paid import AbundanceRail, Bid, LocalLedgerRail, PaidInboxEngine, default_rails
 from .persistence import SqlitePersistence
 from .swarm import run_swarm
@@ -191,13 +192,29 @@ class InboxStore:
         # of the store, shared by every mailbox view (IMAP UIDs are per-account
         # unique in this gateway, so a message keeps one UID wherever it is shown).
         self._next_uid = 0
+        # Audit trail of schema migrations applied to this database (empty unless
+        # an older snapshot was upgraded; see inbox.migrations).
+        self._schema_history: list[dict[str, Any]] = []
         self.avatars = AvatarRegistry()
         self.verification = VerificationCenter()
         self.paid = PaidInboxEngine(default_rails())
         # Default policy: the operator's inbox accepts paid priority messages.
         self.paid.set_policy("laptop@dirgha.mail", base_price_sats=100, auction=True, slots=3)
         snapshot = self.persistence.load_snapshot() if self.persistence else None
+        # Snapshots written by an older build are migrated forward in memory
+        # (and written back once, below) before any state is restored, so the
+        # rest of this class only ever sees the current layout. A snapshot from a
+        # *newer* build raises ValueError here rather than being half-read.
+        migrated: list[dict[str, Any]] = []
         if snapshot:
+            try:
+                snapshot, migrated = migrate_snapshot(snapshot)
+            except ValueError:
+                # A snapshot from a newer build: refuse it cleanly instead of
+                # half-reading it, and do not leave the database handle open.
+                if self.persistence is not None:
+                    self.persistence.close()
+                raise
             self._restore(snapshot)
         else:
             self.threads = threads if threads is not None else build_demo_threads()
@@ -214,8 +231,9 @@ class InboxStore:
                 self._fts.sync(self.threads)
             except sqlite3.Error:
                 self._fts = None
-        if not snapshot or upgraded:
-            # A legacy snapshot upgraded to durable UIDs is written back at once.
+        if not snapshot or upgraded or migrated:
+            # A legacy snapshot upgraded to durable UIDs (or to the current
+            # schema) is written back at once, so the migration happens once.
             self._persist()
 
     # ---- persistence ------------------------------------------------------
@@ -225,6 +243,11 @@ class InboxStore:
         ab = self.paid.rails.get("abundance")
         abundance = ab.snapshot_state() if isinstance(ab, AbundanceRail) else {}
         return {
+            # Schema of *this document* (see inbox.migrations). Bumped 1 -> 2 when
+            # next_uid/outbox/events became guaranteed fields; an older build
+            # refuses a newer value instead of mis-reading it.
+            "schema_version": SCHEMA_VERSION,
+            "schema_history": list(self._schema_history),
             "org": self.org,
             "threads": self.threads,
             "events": self.events,
@@ -247,6 +270,8 @@ class InboxStore:
         }
 
     def _restore(self, snap: dict[str, Any]) -> None:
+        history = snap.get("schema_history")
+        self._schema_history = list(history) if isinstance(history, list) else []
         self.org = snap.get("org", self.org)
         self.threads = snap.get("threads") or []
         self.events = snap.get("events") or []
@@ -288,8 +313,31 @@ class InboxStore:
     def _persist(self) -> None:
         if self.persistence is not None:
             self.persistence.save_snapshot(self._snapshot())
+            self._sync_meta_schema_version()
         self._fts_sync()
         self._notify()
+
+    def _sync_meta_schema_version(self) -> None:
+        """Keep ``meta.schema_version`` level with the snapshot schema.
+
+        ``inbox.persistence`` seeds that row from its own (legacy) constant, so a
+        store writing schema-2 documents would otherwise leave the database's
+        self-description stale - and ``scripts/backup_restore.py`` copies that
+        row into every backup manifest. Cosmetic only: a failure never blocks a
+        save, because the snapshot itself is the source of truth.
+        """
+        persistence = self.persistence
+        if persistence is None:
+            return
+        try:
+            with persistence._lock, persistence._conn:
+                persistence._conn.execute(
+                    "INSERT INTO meta(key, value) VALUES ('schema_version', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (str(SCHEMA_VERSION),),
+                )
+        except sqlite3.Error:
+            pass
 
     def _fts_sync(self) -> None:
         """Keep the derived FTS5 index in step with the thread list."""

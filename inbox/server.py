@@ -1242,6 +1242,33 @@ def serve(host: str = "127.0.0.1", port: int = 8090, db_path: str | None = None,
                 except (OSError, ValueError) as exc:
                     print(f"  SMTP gateway      : disabled ({exc}); pass --smtp-port N or --no-mailgw", flush=True)
 
+    # Unauthenticated MX listener for inbound internet mail. Opt-in and off by
+    # default (INBOX_MX_PORT unset), so nothing here changes for existing runs.
+    from .mx import mx_config, start_mx_server
+
+    try:
+        mx_cfg = mx_config(store)
+        if mx_cfg is not None:
+            mx = start_mx_server(
+                store,
+                mx_cfg.host,
+                mx_cfg.port,
+                domain=mx_cfg.domain,
+                max_size=mx_cfg.max_size,
+                require_verify=mx_cfg.require_verify,
+                strict=mx_cfg.strict,
+            )
+            if mx is not None:
+                gateways.append(mx)
+                print(
+                    f"  MX listener       : {mx.host}:{mx.port} (inbound @{mx.domain}, "
+                    f"verify={'on' if mx.require_verify else 'off'}, "
+                    f"strict={'on' if mx.strict else 'off'}, no TLS)",
+                    flush=True,
+                )
+    except (OSError, ValueError) as exc:
+        print(f"  MX listener       : disabled ({exc})", flush=True)
+
     if not active_passwords:
         print(
             "  app passwords     : none - create one with "
