@@ -1094,7 +1094,7 @@ SERVICE_WORKER = r"""/* Inbox service worker - offline read cache boundary.
  * Never cached: /api/* (mail content), /api/events (SSE), non-GET requests.
  * Bump SHELL_CACHE when shipping a new shell.
  */
-const SHELL_CACHE = "inbox-shell-v3";
+const SHELL_CACHE = "inbox-shell-v4";
 const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-512-maskable.png"];
 const OFFLINE_HTML = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Offline - Machine Mail</title><body style='font:14px system-ui;background:#0a0a0b;color:#f5f5f7;padding:2rem'><h1 style='font-size:1.1rem'>Offline</h1><p>The console shell is cached, but mail content is never cached on this device. Reconnect to read or send mail.</p>";
 

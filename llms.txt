@@ -43,7 +43,7 @@ Machine Mail is a Dirgha project: a zero-dependency Python 3.11+ inbox stack mad
 - [scripts/check_budgets.py](scripts/check_budgets.py) and [scripts/check_docs_neutral.py](scripts/check_docs_neutral.py): CI lightness/budget and public-doc neutrality gates.
 - `inbox/`: Dirgha Inbox console, store, FTS5 search, gate, Avatars/swarm, Paid Inbox, Nostr bridge, MCP server, auth (signed requests + optional console session), IMAP/SMTP gateway and PWA.
 - `postboxd/`: MIMP engine: crypto, Double Ratchet, Nostr relay, firewall/UCAN, postage, key transparency, email interop and OpenMLS sidecar client.
-- `tests/`: 97 test modules, 1,358 test functions.
+- `tests/`: 99 test modules, 1,387 test functions.
 
 ## Facts
 
@@ -56,7 +56,7 @@ Machine Mail is a Dirgha project: a zero-dependency Python 3.11+ inbox stack mad
 - Metrics & backup: `GET /metrics` Prometheus text (public like `/healthz`: up, uptime, threads/messages/verified/quarantined/events totals, MCP tools total 24, Python info); `scripts/backup_restore.py backup --db PATH --out FILE`, `verify --archive FILE`, `restore --archive FILE --db PATH [--force]`, `inspect --archive FILE [--json]`.
 - Mail gateway: TLS-required IMAP4rev1 + SMTP with scoped app passwords; 7 mailboxes (INBOX, Sent `\Sent`, Drafts `\Drafts`, Trash `\Trash`, Archive `\Archive`, Priority, Quarantine); durable per-message UIDs (`UIDVALIDITY=3`, monotonic `UIDNEXT`, never reused); per-message flags (`\Seen`, `\Answered`, `\Flagged`, `\Deleted`; new mail arrives UNSEEN); `STORE`/`EXPUNGE`/`CLOSE`; `SEARCH`/`UID SEARCH` criteria; real `IDLE` push; `APPEND` per mailbox.
 - MCP: 24 tools; `python -m inbox mcp` (stdio), `POST /mcp`, or `python -m inbox mcp --api http://127.0.0.1:8090` to bridge to a running server. Tools include `inbox_list_threads`, `inbox_get_thread`, `inbox_triage_thread`, `inbox_compose`, `inbox_act`, `inbox_run_swarm`, `inbox_place_bid`, `inbox_attach` and `inbox_import_rumor`; resource `inbox://taxonomy`.
-- Tests: 1,358 test functions across 97 test modules. CI matrix: Ubuntu 3.11 / 3.12 / 3.13 + Windows 3.12 + audit gates + `gates` job (public-doc neutrality via `scripts/check_docs_neutral.py`, budget harness via `scripts/check_budgets.py --soft --json`).
+- Tests: 1,387 test functions across 99 test modules. CI matrix: Ubuntu 3.11 / 3.12 / 3.13 + Windows 3.12 + audit gates + `gates` job (public-doc neutrality via `scripts/check_docs_neutral.py`, budget harness via `scripts/check_budgets.py --soft --json`).
 - Docs: 34 Markdown files in `docs/` (plus `claim-evidence-map.tsv` and `sbom.cdx.json`).
 - Paper: `paper/paper.pdf`, v0.1.1 preprint, 60 references.
 - Dated observations: live public Nostr relay round trip 2026-12-20; K-9 Mail on Android 2026-12-21 (INBOX and Sent synced, unread state shown, replies arrive as new UIDs).

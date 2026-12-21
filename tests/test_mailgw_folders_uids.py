@@ -37,7 +37,11 @@ from inbox.mailauth import AppPasswordStore, MailAuth
 from inbox.mailgw import IMAPGateway, TLSConfig, _imap_list
 from inbox.store import InboxStore
 
-USERNAME = "phone@dirgha.mail"
+USERNAME = "laptop@dirgha.mail"
+# The fixture identity is the store's legacy-thread owner (``INBOX_OWNER``,
+# default ``laptop@{org}``), so the shared demo corpus stays in view: these
+# tests cover folder/UID mechanics, not per-identity isolation (which
+# tests/test_mailgw_user_isolation.py covers).
 UTC = datetime.timezone.utc
 MAILBOXES = ("INBOX", "Sent", "Drafts", "Trash", "Archive", "Priority", "Quarantine")
 
@@ -334,8 +338,10 @@ class TestDurableUids(_GatewayCase):
         self.assertEqual(self._search(raw, b"s3", b"UID 2:3", uid=True), ["2", "3"])
 
         # Prove a view numbers sequences from 1 while UIDs stay account-wide.
+        # The Sent copy must be authored by the session identity to be in its
+        # Sent view (see the isolation rules in inbox/mailgw.py).
         code, _out = self.store.compose(
-            "phone@dirgha.mail", "someone@example.org", "Outbound", "x", folder="sent"
+            "laptop@dirgha.mail", "someone@example.org", "Outbound", "x", folder="sent"
         )
         self.assertEqual(code, 200)
         raw.send(b"m1 SELECT Sent\r\n")

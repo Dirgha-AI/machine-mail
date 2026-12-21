@@ -85,7 +85,7 @@ class TestDakYakIcons(unittest.TestCase):
             self.assertEqual(icon["type"], "image/png")
 
     def test_service_worker_cache_version_bumped(self) -> None:
-        self.assertIn('const SHELL_CACHE = "inbox-shell-v3";', SERVICE_WORKER)
+        self.assertIn('const SHELL_CACHE = "inbox-shell-v4";', SERVICE_WORKER)
         shell = next(line for line in SERVICE_WORKER.splitlines() if line.strip().startswith("const SHELL ="))
         for path in ("/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-512-maskable.png"):
             self.assertIn(f'"{path}"', shell)

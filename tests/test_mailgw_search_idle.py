@@ -24,7 +24,10 @@ from inbox.mailauth import AppPasswordStore, MailAuth
 from inbox.mailgw import IMAPGateway, TLSConfig, _imap_list, _rfc822
 from inbox.store import InboxStore
 
-USERNAME = "phone@dirgha.mail"
+USERNAME = "laptop@dirgha.mail"
+# The fixture identity is the legacy-thread owner (default laptop@{org}), so the
+# shared demo corpus stays in this session's view; isolation is covered by
+# tests/test_mailgw_user_isolation.py.
 UTC = datetime.timezone.utc
 
 

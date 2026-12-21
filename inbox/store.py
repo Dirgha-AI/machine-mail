@@ -6,10 +6,12 @@ message is not quarantined. Untrusted prose can never unlock an action.
 """
 from __future__ import annotations
 
+import os
 import queue
 import secrets
 import sqlite3
 import threading
+from email.utils import getaddresses
 from typing import Any
 
 from .attachments import AttachmentStore
@@ -34,6 +36,141 @@ def _message_timestamp(thread: dict[str, Any], message: dict[str, Any]) -> int:
         except (TypeError, ValueError):
             continue
     return 0
+
+
+# ---------------------------------------------------------------------------
+# Ownership: which mailbox identity does a thread belong to?
+# ---------------------------------------------------------------------------
+#
+# This inbox is a single store shared by several device identities (one
+# app-password identity per device/user, e.g. ``phone@dirgha.mail`` and
+# ``laptop@dirgha.mail``). Historically every thread was visible to everyone;
+# the helpers below give each thread an owner and each view a rule, so the IMAP
+# gateway can scope its mailboxes to the authenticated identity.
+#
+# Ownership model
+# ---------------
+# * A thread is *addressed to* every address in its ``to`` field and in each
+#   message's ``to`` field (a reply can add a recipient).
+# * A thread is *sent by* every address in its ``from`` field and in each
+#   message's ``from`` field.
+# * A thread with no top-level ``to`` is a **legacy thread** (the demo seed
+#   ``th-001``..``th-006`` and pre-ownership snapshots): it belongs to the
+#   default owner, ``INBOX_OWNER`` from the environment when set, otherwise
+#   ``laptop@{store.org}``. A reply's own ``to`` does not end its legacy status.
+# * :func:`thread_owner` reports the mailbox a thread chiefly belongs to (first
+#   recipient, else the default owner). :func:`thread_owned_by` answers the
+#   visibility question used by the gateway: recipient, sender or legacy owner.
+
+#: Environment variable overriding the owner of legacy (recipient-less) threads.
+INBOX_OWNER_ENV = "INBOX_OWNER"
+
+
+def address_keys(value: Any) -> list[str]:
+    """Normalised addr-specs from a store field (``"A <a@b>, c@d"`` -> a@b, c@d).
+
+    Store fields hold a single address in practice; headers may carry a list,
+    which is why this parses instead of splitting on the last ``@``. Keys are
+    lower-cased so comparisons are case-insensitive. Anything unparsable is
+    kept, lower-cased, as its own key (a bare ``laptop`` is still a name).
+    """
+    text = str(value or "").strip()
+    if not text:
+        return []
+    keys: list[str] = []
+    for _display, addr in getaddresses([text]):
+        key = (addr or "").strip().lower()
+        if key and key not in keys:
+            keys.append(key)
+    if not keys:
+        fallback = text.strip("<>").strip().lower()
+        if fallback:
+            keys.append(fallback)
+    return keys
+
+
+def address_key(value: Any) -> str:
+    """Single normalised identity from a field (first parsed address)."""
+    keys = address_keys(value)
+    return keys[0] if keys else ""
+
+
+def default_owner(org: str) -> str:
+    """Mailbox identity that owns legacy threads with no recipient."""
+    configured = (os.environ.get(INBOX_OWNER_ENV) or "").strip()
+    return (configured or f"laptop@{org}").lower()
+
+
+def thread_is_legacy(thread: dict[str, Any]) -> bool:
+    """True when a thread has no *top-level* recipient (demo / pre-ownership mail).
+
+    Replies carry their own ``to``; a message-level recipient must not turn a
+    legacy thread into a normal one, or answering a demo thread would move it
+    out of the owner's INBOX.
+    """
+    return not address_keys(thread.get("to"))
+
+
+def thread_recipients(thread: dict[str, Any]) -> list[str]:
+    """Every identity a thread was delivered to (thread ``to`` + message ``to``)."""
+    out = address_keys(thread.get("to"))
+    for message in thread.get("messages") or []:
+        if not isinstance(message, dict):
+            continue
+        for key in address_keys(message.get("to")):
+            if key not in out:
+                out.append(key)
+    return out
+
+
+def thread_senders(thread: dict[str, Any]) -> list[str]:
+    """Every identity that authored a message in the thread (``from`` fields)."""
+    out = address_keys(thread.get("from"))
+    for message in thread.get("messages") or []:
+        if not isinstance(message, dict):
+            continue
+        for key in address_keys(message.get("from")):
+            if key not in out:
+                out.append(key)
+    return out
+
+
+def thread_owner(thread: dict[str, Any], store: Any = None) -> str:
+    """Mailbox identity a thread chiefly belongs to.
+
+    The first top-level recipient when the thread has one, else the default
+    owner of legacy (recipient-less) threads. This is not a visibility decision
+    on its own: a Sent copy addressed to an external recipient belongs to *its
+    sender* for mailbox purposes, which is why :func:`thread_owned_by` also
+    accepts senders.
+    """
+    if not thread_is_legacy(thread):
+        return address_keys(thread.get("to"))[0]
+    return default_owner(getattr(store, "org", ORG) if store is not None else ORG)
+
+
+def thread_owned_by(thread: dict[str, Any], user: str | None, store: Any = None) -> bool:
+    """True when ``user`` may see ``thread`` in a shared view (Trash/Archive/...).
+
+    ``user`` is ``None`` for an unauthenticated/admin session, which owns
+    everything (the historical behaviour). Otherwise a thread is visible to a
+    user who is a recipient, an author, or — for a legacy thread with no
+    top-level recipient — the default owner.
+    """
+    if not user:
+        return True
+    me = address_key(user)
+    if not me:
+        return True
+    if me in thread_recipients(thread):
+        return True
+    if me in thread_senders(thread):
+        return True
+    return thread_is_legacy(thread) and me == thread_owner(thread, store)
+
+
+#: Internal alias kept for call sites that mirror the gateway's private style.
+_thread_owned_by = thread_owned_by
 
 
 class InboxStore:
@@ -264,12 +401,19 @@ class InboxStore:
                 return 200, {"ok": True, "flags": dict(merged)}
             return 404, {"error": "message not found"}
 
-    def expunge_deleted(self) -> int:
-        """Drop trashed threads and \\Deleted messages for good (IMAP EXPUNGE)."""
+    def expunge_deleted(self, thread_ids: set[str] | None = None) -> int:
+        """Drop trashed threads and \\Deleted messages for good (IMAP EXPUNGE).
+
+        ``thread_ids`` restricts the purge to those threads, so an IMAP session
+        scoped to one identity cannot destroy another identity's trash.
+        """
         with self._lock:
             removed = 0
             kept: list[dict] = []
             for thread in self.threads:
+                if thread_ids is not None and str(thread.get("id")) not in thread_ids:
+                    kept.append(thread)
+                    continue
                 messages = thread.get("messages") or []
                 if thread.get("deleted"):
                     removed += len(messages) or 1

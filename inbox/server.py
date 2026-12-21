@@ -17,6 +17,7 @@ from postboxd.verification import badge_catalog
 
 from .auth import (
     CONSOLE_COOKIE,
+    ApiRateLimiter,
     AuthError,
     AuthPolicy,
     ConsoleAuth,
@@ -73,6 +74,205 @@ SECURITY_HEADERS = (
         "connect-src 'self'; frame-ancestors 'none'",
     ),
 )
+HSTS_HEADER = ("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+
+
+def _env_int(name: str, default: int = 0) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def _env_float(name: str, default: float = 0.0) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
+class HttpRateLimits:
+    """Opt-in HTTP API rate limits, read from the environment at startup.
+
+    INBOX_RATE_LIMIT_PER_MIN  general limit for mutating /api/* requests (0 = off)
+    INBOX_RATE_LIMIT_BURST    burst size (default = limit)
+    INBOX_RATE_WINDOW_S       refill window in seconds (default 60; tests use small)
+    INBOX_COMPOSE_PER_MIN     stricter limit for /api/compose (unset = inherit general)
+    INBOX_ATTACH_PER_MIN      stricter limit for /api/attach (unset = inherit general)
+    """
+
+    def __init__(
+        self,
+        general: ApiRateLimiter | None = None,
+        compose: ApiRateLimiter | None = None,
+        attach: ApiRateLimiter | None = None,
+    ) -> None:
+        self.general = general
+        self.compose = compose
+        self.attach = attach
+
+    @property
+    def enabled(self) -> bool:
+        return any(lim is not None for lim in (self.general, self.compose, self.attach))
+
+    @classmethod
+    def from_env(cls) -> "HttpRateLimits":
+        window_s = _env_float("INBOX_RATE_WINDOW_S", 60.0)
+        if window_s <= 0:
+            window_s = 60.0
+        general: ApiRateLimiter | None = None
+        per_min = _env_int("INBOX_RATE_LIMIT_PER_MIN", 0)
+        if per_min > 0:
+            raw_burst = os.environ.get("INBOX_RATE_LIMIT_BURST", "").strip()
+            burst = _env_int("INBOX_RATE_LIMIT_BURST", per_min) if raw_burst else per_min
+            if burst <= 0:
+                burst = per_min
+            general = ApiRateLimiter(per_min, burst=burst, window_s=window_s)
+
+        def route_limiter(var: str) -> ApiRateLimiter | None:
+            raw = os.environ.get(var, "").strip()
+            if not raw:
+                return None  # unset -> inherit the general bucket
+            n = _env_int(var, 0)
+            return ApiRateLimiter(n, burst=n, window_s=window_s) if n > 0 else None
+
+        return cls(
+            general=general,
+            compose=route_limiter("INBOX_COMPOSE_PER_MIN"),
+            attach=route_limiter("INBOX_ATTACH_PER_MIN"),
+        )
+
+    def route_for(self, path: str) -> ApiRateLimiter | None:
+        if path == "/api/compose":
+            return self.compose
+        if path == "/api/attach":
+            return self.attach
+        return None
+
+
+class QuotaLimits:
+    """Opt-in storage quotas read from the environment at startup."""
+
+    def __init__(self, max_threads: int | None = None, max_storage_mb: int | float | None = None) -> None:
+        self.max_threads = int(max_threads) if max_threads else None
+        self.max_storage_mb = max_storage_mb if max_storage_mb else None
+        self.max_storage_bytes = (
+            int(self.max_storage_mb * 1024 * 1024) if self.max_storage_mb else None
+        )
+
+    @property
+    def enabled(self) -> bool:
+        return self.max_threads is not None or self.max_storage_bytes is not None
+
+    @classmethod
+    def from_env(cls) -> "QuotaLimits":
+        max_threads = _env_int("INBOX_MAX_THREADS", 0)
+        max_storage_mb: int | float | None = None
+        raw_mb = os.environ.get("INBOX_MAX_STORAGE_MB", "").strip()
+        if raw_mb:
+            try:
+                mb = float(raw_mb)
+            except ValueError:
+                mb = 0.0
+            if mb > 0:
+                max_storage_mb = int(mb) if mb.is_integer() else mb
+        return cls(
+            max_threads=max_threads if max_threads > 0 else None,
+            max_storage_mb=max_storage_mb,
+        )
+
+
+def compute_usage(store: InboxStore) -> dict[str, Any]:
+    """Live store usage: thread/message/blob counts and estimated bytes.
+
+    Storage bytes = compact JSON snapshot of the store plus attachment blob
+    payload bytes (from SQLite when persistent, otherwise the in-memory blobs).
+    """
+    with store._lock:
+        threads = list(store.threads)
+        snapshot_bytes = len(
+            json.dumps(store._snapshot(), separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        )
+    if store.persistence is not None:
+        with store.persistence._lock:
+            row = store.persistence._conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(LENGTH(data)), 0) FROM blobs"
+            ).fetchone()
+        blob_count = int(row[0] or 0)
+        blob_bytes = int(row[1] or 0)
+    else:
+        records = list(store.attachments._mem.values())
+        blob_count = len(records)
+        blob_bytes = sum(len(rec.get("data") or b"") for rec in records)
+    return {
+        "threads": sum(1 for t in threads if not t.get("deleted")),
+        "deleted_threads": sum(1 for t in threads if t.get("deleted")),
+        "messages": sum(len(t.get("messages") or []) for t in threads),
+        "blobs": blob_count,
+        "storage_bytes": snapshot_bytes + blob_bytes,
+    }
+
+
+def _quota_error(
+    store: InboxStore, quotas: QuotaLimits, path: str, body: dict[str, Any]
+) -> tuple[int, dict[str, Any]] | None:
+    """Return (507, payload) when a compose/attach would exceed a quota."""
+    if not quotas.enabled:
+        return None
+    if path == "/api/compose":
+        is_reply = bool(body.get("reply_to_thread"))
+        need_usage = (not is_reply and quotas.max_threads is not None) or quotas.max_storage_bytes is not None
+        usage = compute_usage(store) if need_usage else None
+        if (
+            not is_reply
+            and quotas.max_threads is not None
+            and usage is not None
+            and usage["threads"] >= quotas.max_threads
+        ):
+            return 507, {
+                "error": "quota exceeded",
+                "limit": "threads",
+                "current": usage["threads"],
+                "max": quotas.max_threads,
+            }
+        if quotas.max_storage_bytes is not None and usage is not None:
+            try:
+                estimate = len(
+                    json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+                ) + 256
+            except (TypeError, ValueError):
+                estimate = 1024
+            if usage["storage_bytes"] + estimate > quotas.max_storage_bytes:
+                return 507, {
+                    "error": "quota exceeded",
+                    "limit": "storage",
+                    "current": usage["storage_bytes"],
+                    "max": quotas.max_storage_bytes,
+                }
+        return None
+    if path == "/api/attach" and quotas.max_storage_bytes is not None:
+        data_b64 = body.get("data_b64")
+        if isinstance(data_b64, str) and data_b64:
+            estimate = (len(data_b64) * 3) // 4
+            if data_b64.endswith("=="):
+                estimate = max(0, estimate - 2)
+            elif data_b64.endswith("="):
+                estimate = max(0, estimate - 1)
+            usage = compute_usage(store)
+            if usage["storage_bytes"] + estimate > quotas.max_storage_bytes:
+                return 507, {
+                    "error": "quota exceeded",
+                    "limit": "storage",
+                    "current": usage["storage_bytes"],
+                    "max": quotas.max_storage_bytes,
+                }
+    return None
 
 
 def render_shell(csrf_token: str = "") -> str:
@@ -143,7 +343,8 @@ class InboxHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, addr: tuple[str, int], store: InboxStore, limiter: TokenBucketLimiter | None = None,
-                 auth: AuthPolicy | None = None, console: ConsoleAuth | None = None) -> None:
+                 auth: AuthPolicy | None = None, console: ConsoleAuth | None = None,
+                 rate_limits: HttpRateLimits | None = None, quotas: QuotaLimits | None = None) -> None:
         self.store = store
         # Per-IP token bucket; generous defaults so a browser (HTML + API + SSE)
         # never notices, while floods get 429.
@@ -153,6 +354,10 @@ class InboxHTTPServer(ThreadingHTTPServer):
         self.auth = auth if auth is not None else AuthPolicy(load_keys_from_env())
         # Optional browser console login (INBOX_CONSOLE_PASSWORD / _FILE).
         self.console = console if console is not None else ConsoleAuth.from_env()
+        # Opt-in API rate limits and storage quotas (both disabled by default).
+        self.trust_proxy = os.environ.get("INBOX_TRUST_PROXY", "").strip() == "1"
+        self.rate_limits = rate_limits if rate_limits is not None else HttpRateLimits.from_env()
+        self.quotas = quotas if quotas is not None else QuotaLimits.from_env()
         super().__init__(addr, _Handler)
 
 
@@ -165,18 +370,36 @@ class _Handler(BaseHTTPRequestHandler):
         return console if console is not None and console.enabled else None
 
     def end_headers(self) -> None:  # noqa: N802
-        if self._console() is not None:
+        security_on = (
+            self._console() is not None
+            or os.environ.get("INBOX_SECURITY_HEADERS", "").strip() == "1"
+        )
+        hsts_on = (
+            os.environ.get("INBOX_HSTS", "").strip() == "1"
+            and self._is_https_request()
+        )
+        pending = getattr(self, "_pending_headers", None) or {}
+        if security_on or hsts_on or pending:
             existing = b"".join(getattr(self, "_headers_buffer", []) or []).lower()
-            for name, value in SECURITY_HEADERS:
+            if security_on:
+                for name, value in SECURITY_HEADERS:
+                    if (name.lower() + ":").encode("latin-1") not in existing:
+                        self.send_header(name, value)
+            if hsts_on and b"strict-transport-security:" not in existing:
+                self.send_header(*HSTS_HEADER)
+            for name, value in pending.items():
                 if (name.lower() + ":").encode("latin-1") not in existing:
                     self.send_header(name, value)
+        self._pending_headers = {}
         super().end_headers()
 
-    def _json(self, code: int, payload: Any) -> None:
+    def _json(self, code: int, payload: Any, extra: dict[str, str] | None = None) -> None:
         body = json.dumps(payload).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        for key, value in (extra or {}).items():
+            self.send_header(key, value)
         if self._console() is not None:
             self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -268,6 +491,78 @@ class _Handler(BaseHTTPRequestHandler):
             return isinstance(self.request, ssl.SSLSocket)
         except Exception:
             return False
+
+    # -- opt-in API rate limiting helpers ----------------------------------
+    def _rate_key(self) -> str:
+        """Client identity for rate limiting: XFF first hop only when trusted."""
+        if getattr(self.server, "trust_proxy", False):
+            first = self.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+            if first:
+                return first
+        return str(self.client_address[0])
+
+    def _send_rate_limited(self, limiter: ApiRateLimiter, retry: int) -> None:
+        retry = max(1, int(retry))
+        self._json(
+            429,
+            {"error": "rate limited", "retry_after_s": retry},
+            extra={
+                "Retry-After": str(retry),
+                "X-RateLimit-Limit": str(limiter.limit),
+                "X-RateLimit-Remaining": "0",
+            },
+        )
+
+    def _rate_limit_headers(self, path: str) -> dict[str, str] | None:
+        """Apply opt-in API rate limits to a mutating request.
+
+        Returns response headers to attach, or None when a 429 was sent.
+        """
+        limits = getattr(self.server, "rate_limits", None)
+        if limits is None or not limits.enabled or not path.startswith("/api/"):
+            return {}
+        chain: list[ApiRateLimiter] = []
+        if limits.general is not None:
+            chain.append(limits.general)
+        route = limits.route_for(path)
+        if route is not None:
+            chain.append(route)
+        if not chain:
+            return {}
+        key = self._rate_key()
+        for limiter in chain:
+            allowed, _, retry = limiter.available(key)
+            if not allowed:
+                self._send_rate_limited(limiter, retry)
+                return None
+        headers: dict[str, str] = {}
+        for limiter in chain:
+            allowed, remaining, _ = limiter.consume(key)
+            if not allowed:
+                self._send_rate_limited(limiter, limiter.retry_after(key))
+                return None
+            headers["X-RateLimit-Limit"] = str(limiter.limit)
+            headers["X-RateLimit-Remaining"] = str(remaining)
+        return headers
+
+    def _handle_unsupported_mutation(self) -> None:
+        path = urlparse(self.path).path
+        if path.startswith("/api/") and not path.startswith("/api/webhooks/"):
+            limits = getattr(self.server, "rate_limits", None)
+            if limits is not None and limits.general is not None:
+                allowed, remaining, retry = limits.general.consume(self._rate_key())
+                if not allowed:
+                    self._send_rate_limited(limits.general, retry)
+                    return
+                self._pending_headers = {
+                    "X-RateLimit-Limit": str(limits.general.limit),
+                    "X-RateLimit-Remaining": str(remaining),
+                }
+        self._json(405, {"error": "method not allowed"})
+
+    do_PUT = _handle_unsupported_mutation  # noqa: N815
+    do_PATCH = _handle_unsupported_mutation  # noqa: N815
+    do_DELETE = _handle_unsupported_mutation  # noqa: N815
 
     def _session_cookie_header(self, value: str, max_age: int) -> str:
         parts = [
@@ -378,10 +673,11 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         store: InboxStore = self.server.store  # type: ignore[attr-defined]
-        if not self.server.limiter.allow(str(self.client_address[0])):  # type: ignore[attr-defined]
+        path = urlparse(self.path).path
+        # Health and Prometheus metrics stay reachable under connection floods.
+        if path not in ("/healthz", "/metrics") and not self.server.limiter.allow(str(self.client_address[0])):  # type: ignore[attr-defined]
             self._json(429, {"error": "rate limited"})
             return
-        path = urlparse(self.path).path
         console = self._console()
         if console is not None:
             if path == "/login":
@@ -488,6 +784,14 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, {"uptime_s": int(time.time() - _START), **st,
                              "attachments": len(store.attachments._mem), "bids": len(store.list_bids())})
             return
+        if path == "/api/usage":
+            quotas = getattr(self.server, "quotas", None)
+            limits = {
+                "max_threads": quotas.max_threads if quotas is not None else None,
+                "max_storage_mb": quotas.max_storage_mb if quotas is not None else None,
+            }
+            self._json(200, {**compute_usage(store), "limits": limits})
+            return
         if path == "/api/state":
             self._json(200, store.state())
             return
@@ -574,7 +878,14 @@ class _Handler(BaseHTTPRequestHandler):
             limit = MAX_JMAP_BODY
         else:
             limit = MAX_BODY
-        length = int(self.headers.get("Content-Length", "0") or 0)
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError:
+            self._json(400, {"error": "invalid Content-Length"})
+            return
+        if length < 0:
+            self._json(400, {"error": "invalid Content-Length"})
+            return
         if length > limit:
             self._json(413, {"error": "body too large"})
             return
@@ -609,6 +920,14 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             if not self._authorize("POST", raw_bytes):
                 return
+        # Auth/CSRF passed: apply opt-in API rate limits before any mutation
+        # (and before parsing the body). Webhooks are exempt.
+        if not path.startswith("/api/webhooks/"):
+            rl_headers = self._rate_limit_headers(path)
+            if rl_headers is None:
+                return
+            if rl_headers:
+                self._pending_headers = rl_headers
         if path == "/api/webhooks/fiat":
             # Provider webhook: the signature is computed over the raw body, so this
             # branch runs before the generic JSON parsing below.
@@ -628,6 +947,16 @@ class _Handler(BaseHTTPRequestHandler):
         except (json.JSONDecodeError, UnicodeDecodeError):
             self._json(400, {"error": "invalid JSON body"})
             return
+        if not isinstance(body, dict):
+            self._json(400, {"error": "invalid JSON body"})
+            return
+        # Storage quotas: checked before any handler mutates the store.
+        quotas = getattr(self.server, "quotas", None)
+        if quotas is not None:
+            quota = _quota_error(store, quotas, path, body)
+            if quota is not None:
+                self._json(quota[0], quota[1])
+                return
         if path == "/api/x402/settle":
             code, res = store.handle_x402_settled(str(body.get("invoice_id", "")), str(body.get("tx_hash", "")))
             self._json(code, res)

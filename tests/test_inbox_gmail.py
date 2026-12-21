@@ -91,6 +91,12 @@ class TestGmailUI(unittest.TestCase):
                        "reply_to_thread", "undoToast", "Undo", "themebtn", "pol-save", "thread-open", "Paid inbox"):
             self.assertIn(marker, WEB_UI, marker)
 
+    def test_search_and_delivery_markers(self) -> None:
+        # FTS-backed search, the delivery pill and attachment downloads.
+        for marker in ("api/search?q=", "AbortController", "search-hint", "hlSnippet",
+                       "deliveryPill", "dpill", "dkim", "fmtSize", 'download="'):
+            self.assertIn(marker, WEB_UI, marker)
+
 
 class TestHTTPGmailOps(unittest.TestCase):
     @classmethod

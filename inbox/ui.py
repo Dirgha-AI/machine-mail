@@ -177,6 +177,8 @@ input#pol-auction:checked::after{transform:translateX(13px);background:var(--pri
 .listtitle{display:flex;align-items:center;gap:8px;min-height:26px}
 .listtitle h2{margin:0;font-size:20px;font-weight:650;letter-spacing:-.026em;line-height:1.2;color:var(--text)}
 .lcount{font-size:12.5px;color:var(--text-3);font-variant-numeric:tabular-nums;font-weight:550;padding-top:2px}
+.rhint{margin-left:1px;text-transform:uppercase;letter-spacing:.08em}
+.rhint[hidden]{display:none}
 .chkall{margin-left:auto;display:inline-flex;align-items:center;cursor:pointer;padding:3px}
 #tabs{display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -2px;padding:0 2px}
 #tabs::-webkit-scrollbar{display:none}
@@ -221,6 +223,7 @@ html[data-theme="light"] .star{opacity:.75}
 .row.unread .subj{font-weight:650}
 .snip{font-size:12.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;line-height:1.45}
 .row.unread .snip{color:var(--text-2)}
+.snip mark{background:transparent;color:var(--text);font-weight:650}
 .rowflags{margin-top:8px;display:flex;gap:5px;flex-wrap:wrap;align-items:center}
 .badge{display:inline-flex;align-items:center;gap:4px;font-size:9.5px;font-weight:650;line-height:1;padding:4px 6px;border-radius:5px;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;background:var(--badge-bg);color:var(--text-2)}
 .b-ok{background:var(--badge-strong);color:var(--text)}
@@ -230,6 +233,9 @@ html[data-theme="light"] .star{opacity:.75}
 .b-quiet{background:transparent;color:var(--text-3);padding-left:1px;padding-right:1px;letter-spacing:.07em}
 .badge .ico{font-size:10px;line-height:1;font-variant-emoji:text}
 .flag{display:inline-flex;align-items:center;gap:4px;font-size:9.5px;font-weight:650;line-height:1;padding:4px 6px;border-radius:5px;background:transparent;box-shadow:inset 0 0 0 1px var(--border);color:var(--text-3);font-family:var(--mono);letter-spacing:.02em;white-space:nowrap;text-transform:uppercase}
+.dpill{font-variant-numeric:tabular-nums}
+.dpill .dkim{display:inline-flex;align-items:center;gap:2px;margin-left:2px;padding-left:5px;border-left:1px solid var(--border-strong);font-size:8.5px;letter-spacing:.07em;opacity:.9}
+.dpill .dkim svg{width:8px;height:8px;opacity:.85}
 
 /* ---------- reading pane ---------- */
 .pane{flex:1;min-width:0;overflow-y:auto;overflow-x:hidden;background:var(--bg);background-image:radial-gradient(900px 260px at 50% -150px,var(--pane-glow),transparent 72%)}
@@ -455,7 +461,7 @@ footer{display:none}
   </aside>
   <section class="listcol">
     <div class="listhead">
-      <div class="listtitle"><h2 id="list-title">Inbox</h2><span class="lcount" id="list-count"></span><label class="chkall" title="Select all"><input type="checkbox" class="chk" id="chk-all" title="Select all" aria-label="Select all"/></label></div>
+      <div class="listtitle"><h2 id="list-title">Inbox</h2><span class="lcount" id="list-count"></span><span class="flag rhint" id="search-hint" hidden title="Ranked by full-text relevance">Ranked</span><label class="chkall" title="Select all"><input type="checkbox" class="chk" id="chk-all" title="Select all" aria-label="Select all"/></label></div>
       <div id="tabs"></div>
     </div>
     <div class="bulkbar" id="bulkbar"><span id="bulkcount"></span><button id="bulk-approve" type="button">Approve</button><button id="bulk-archive" type="button">Archive</button><button id="bulk-trash" type="button">Trash</button><button id="bulk-star" type="button">Star</button><button id="bulk-clear" type="button">Clear</button></div>
@@ -477,6 +483,7 @@ footer{display:none}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script>
 let STATE=null, SEL=null, FOLDER='inbox', QUERY='', REPLY_THREAD=null, PENDING_ATTS=[], SELECTED=new Set();
+let SEARCH=null, SEARCHTOKEN=0, SEARCH_TIMER=null, SEARCH_ABORT=null;
 const CSRF_META=document.querySelector('meta[name="csrf-token"]');
 const CSRF=CSRF_META?(CSRF_META.getAttribute('content')||''):'';
 const __mmFetch=window.fetch.bind(window);
@@ -511,6 +518,21 @@ function toast(m){const t=el('toast');t.textContent=m;t.style.display='block';cl
 function fmtTime(ts){if(!ts)return '';const d=new Date(ts*1000);const now=new Date();return d.toDateString()===now.toDateString()?d.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):d.toLocaleDateString([], {month:'short',day:'numeric'})}
 function ic(p,s){return `<svg width="${s}" height="${s}" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="${p}"/></svg>`}
 const I={star:ic('M239.18,97.26A16.38,16.38,0,0,0,224.92,86l-59-4.76L143.14,26.15a16.36,16.36,0,0,0-30.27,0L90.11,81.23,31.08,86a16.46,16.46,0,0,0-9.37,28.86l45,38.83L53,211.75a16.38,16.38,0,0,0,24.5,17.82L128,198.49l50.53,31.08A16.4,16.4,0,0,0,203,211.75l-13.76-58.07,45-38.83A16.43,16.43,0,0,0,239.18,97.26Zm-15.34,5.47-48.7,42a8,8,0,0,0-2.56,7.91l14.88,62.8a.37.37,0,0,1-.17.48c-.18.14-.23.11-.38,0l-54.72-33.65a8,8,0,0,0-8.38,0L69.09,215.94c-.15.09-.19.12-.38,0a.37.37,0,0,1-.17-.48l14.88-62.8a8,8,0,0,0-2.56-7.91l-48.7-42c-.12-.1-.23-.19-.13-.5s.18-.27.33-.29l63.92-5.16A8,8,0,0,0,103,91.86l24.62-59.61c.08-.17.11-.25.35-.25s.27.08.35.25L153,91.86a8,8,0,0,0,6.75,4.92l63.92,5.16c.15,0,.24,0,.33.29S224,102.63,223.84,102.73Z',15),starf:ic('M234.29,114.85l-45,38.83L203,211.75a16.4,16.4,0,0,1-24.5,17.82L128,198.49,77.47,229.57A16.4,16.4,0,0,1,53,211.75l13.76-58.07-45-38.83A16.46,16.46,0,0,1,31.08,86l59-4.76,22.76-55.08a16.36,16.36,0,0,1,30.27,0l22.75,55.08,59,4.76a16.46,16.46,0,0,1,9.37,28.86Z',15),back:ic('M224,128a8,8,0,0,1-8,8H59.31l58.35,58.34a8,8,0,0,1-11.32,11.32l-72-72a8,8,0,0,1,0-11.32l72-72a8,8,0,0,1,11.32,11.32L59.31,120H216A8,8,0,0,1,224,128Z',16),reply:ic('M232,144a64.07,64.07,0,0,1-64,64H80a8,8,0,0,1,0-16h88a48,48,0,0,0,0-96H51.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32l48-48A8,8,0,0,1,85.66,45.66L51.31,80H168A64.07,64.07,0,0,1,232,144Z',15),archive:ic('M224,48H32A16,16,0,0,0,16,64V88a16,16,0,0,0,16,16v88a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V104a16,16,0,0,0,16-16V64A16,16,0,0,0,224,48ZM208,192H48V104H208ZM224,88H32V64H224V88ZM96,136a8,8,0,0,1,8-8h48a8,8,0,0,1,0,16H104A8,8,0,0,1,96,136Z',15),trash:ic('M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z',15),caret:ic('M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z',14),tag:ic('M243.31,136,144,36.69A15.86,15.86,0,0,0,132.69,32H40a8,8,0,0,0-8,8v92.69A15.86,15.86,0,0,0,36.69,144L136,243.31a16,16,0,0,0,22.63,0l84.68-84.68a16,16,0,0,0,0-22.63Zm-96,96L48,132.69V48h84.69L232,147.31ZM96,84A12,12,0,1,1,84,72,12,12,0,0,1,96,84Z',14),paperclip:ic('M209.66,122.34a8,8,0,0,1,0,11.32l-82.05,82a56,56,0,0,1-79.2-79.21L147.67,35.73a40,40,0,1,1,56.61,56.55L105,193A24,24,0,1,1,71,159L154.3,74.38A8,8,0,1,1,165.7,85.6L82.39,170.31a8,8,0,1,0,11.27,11.36L192.93,81A24,24,0,1,0,159,47L59.76,147.68a40,40,0,1,0,56.53,56.62l82.06-82A8,8,0,0,1,209.66,122.34Z',13),lock:ic('M208,80H176V56a48,48,0,0,0-96,0V80H48A16,16,0,0,0,32,96V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V96A16,16,0,0,0,208,80ZM96,56a32,32,0,0,1,64,0V80H96ZM208,208H48V96H208V208Z',14),bolt:ic('M215.79,118.17a8,8,0,0,0-5-5.66L153.18,90.9l14.66-73.33a8,8,0,0,0-13.69-7l-112,120a8,8,0,0,0,3,13l57.63,21.61L88.16,238.43a8,8,0,0,0,13.69,7l112-120A8,8,0,0,0,215.79,118.17ZM109.37,214l10.47-52.38a8,8,0,0,0-5-9.06L62,132.71l84.62-90.66L136.16,94.43a8,8,0,0,0,5,9.06l52.8,19.8Z',13),check:ic('M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z',14),shieldCheck:ic('M208,40H48A16,16,0,0,0,32,56v56c0,52.72,25.52,84.67,46.93,102.19,23.06,18.86,46,25.26,47,25.53a8,8,0,0,0,4.2,0c1-.27,23.91-6.67,47-25.53C198.48,196.67,224,164.72,224,112V56A16,16,0,0,0,208,40Zm0,72c0,37.07-13.66,67.16-40.6,89.42A129.3,129.3,0,0,1,128,223.62a128.25,128.25,0,0,1-38.92-21.81C61.82,179.51,48,149.3,48,112l0-56,160,0ZM82.34,141.66a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35a8,8,0,0,1,11.32,11.32l-56,56a8,8,0,0,1-11.32,0Z',13),inbox:ic('M208,32H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32Zm0,16V152h-28.7A15.86,15.86,0,0,0,168,156.69L148.69,176H107.31L88,156.69A15.86,15.86,0,0,0,76.69,152H48V48Zm0,160H48V168H76.69L96,187.31A15.86,15.86,0,0,0,107.31,192h41.38A15.86,15.86,0,0,0,160,187.31L179.31,168H208v40Z',18)};
+function fmtSize(n){const b=Number(n)||0;if(b<1024)return b+' B';if(b<1024*1024)return (b/1024).toFixed(b<10*1024?1:0)+' KB';return (b/(1024*1024)).toFixed(1)+' MB'}
+function deliveryPill(d){
+  if(!d||!d.status)return '';
+  const st=String(d.status).toLowerCase();
+  const cls=st==='sent'?'b-ok':st==='queued'?'b-warn':'b-bad';
+  const word=st==='sent'?'Sent':st==='queued'?'Queued':st==='failed'?'Failed':st;
+  const relay=d.relay?('relay '+d.relay):'';
+  const when=d.at?new Date(d.at*1000).toLocaleString():'';
+  const why=st==='failed'?(d.error||d.response||'No relay accepted the message'):(d.response||'');
+  const bits=[why,relay,when];
+  const title='Delivery '+word.toLowerCase()+(bits.filter(Boolean).length?' · '+bits.filter(Boolean).join(' · '):'');
+  const dkim=(st==='sent'&&d.dkim)?`<span class="dkim">${ic('M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z',9)}DKIM</span>`:'';
+  return `<span class="badge ${cls} dpill" role="status" aria-label="${esc(title)}" title="${esc(title)}">${esc(word)}${dkim}</span>`
+}
+function hlSnippet(s){return esc(s).replace(/&lt;mark&gt;/g,'<mark>').replace(/&lt;\/mark&gt;/g,'</mark>')}
 function inFolder(t){
   if(FOLDER==='trash')return t.deleted;
   if(t.deleted)return false;
@@ -522,11 +544,19 @@ function inFolder(t){
   if(FOLDER==='quarantined')return t.quarantined||t.trust==='QUARANTINED';
   return t.folder!=='sent'&&!t.archived&&!t.priority;
 }
-function visibleThreads(){let ts=STATE.threads.filter(inFolder);if(QUERY){const q=QUERY.toLowerCase();ts=ts.filter(t=>(t.subject+' '+t.from+' '+t.intent+' '+t.snippet).toLowerCase().includes(q))}return ts}
+function visibleThreads(){
+  const ts=(QUERY&&SEARCH&&SEARCH.q===QUERY&&Array.isArray(SEARCH.threads)?SEARCH.threads:STATE.threads).filter(inFolder);
+  if(!QUERY)return ts;
+  // Server search already matched the query (FTS + operators); only the legacy
+  // client-side substring filter runs when /api/search is unavailable.
+  if(SEARCH&&SEARCH.q===QUERY)return ts;
+  const q=QUERY.toLowerCase();
+  return ts.filter(t=>(t.subject+' '+t.from+' '+t.intent+' '+t.snippet).toLowerCase().includes(q))
+}
 const FOLDERS={inbox:'Inbox',priority:'Priority',needs_review:'Needs review',quarantined:'Quarantined',starred:'Starred',sent:'Sent',archive:'Archive',trash:'Trash'};
 const PRIMARY_TABS=['inbox','priority','needs_review','quarantined'];
 const setN=(id,n)=>{el(id).textContent=n?n:''};
-async function load(){const r=await fetch('/api/state');STATE=await r.json();renderChrome();renderList();if(SEL)openThread(SEL);else if(!isNarrow()){const ts=visibleThreads();if(ts.length)openThread(ts[0].id);else el('pane').innerHTML='<div class="pane-inner"><div class="empty"><div class="empty-ic">'+I.inbox+'</div><div class="empty-t">Nothing here</div><div class="empty-s">This view has no conversations yet.</div></div></div>'}}
+async function load(){const r=await fetch('/api/state');STATE=await r.json();renderChrome();renderList();if(QUERY)scheduleSearch(QUERY,0);if(SEL)openThread(SEL);else if(!isNarrow()){const ts=visibleThreads();if(ts.length)openThread(ts[0].id);else el('pane').innerHTML='<div class="pane-inner"><div class="empty"><div class="empty-ic">'+I.inbox+'</div><div class="empty-t">Nothing here</div><div class="empty-s">This view has no conversations yet.</div></div></div>'}}
 function renderChrome(){const s=STATE.stats;const ts=STATE.threads;
  el('c-verified').textContent=s.verified;el('c-quar').textContent=s.quarantined;el('c-slash').textContent=s.sats_slashed;
  setN('n-inbox',ts.filter(t=>!t.deleted&&t.folder!=='sent'&&!t.archived&&!t.priority).length);
@@ -545,14 +575,50 @@ function renderChrome(){const s=STATE.stats;const ts=STATE.threads;
  document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{FOLDER=t.dataset.f;syncNav();renderChrome();renderList()});
 }
 function syncNav(){document.querySelectorAll('.nav').forEach(n=>n.classList.toggle('sel',n.dataset.f===FOLDER))}
-function renderList(){const ts=visibleThreads();el('list-count').textContent=ts.length?String(ts.length):'';el('list').innerHTML=ts.length?ts.map(t=>`
+function setSearchHint(){
+  const h=el('search-hint');if(!h)return;
+  const active=!!(QUERY&&SEARCH&&SEARCH.q===QUERY&&SEARCH.hint);
+  h.hidden=!active;
+  if(active)h.textContent=SEARCH.hint;
+}
+function scheduleSearch(q,delay){
+  clearTimeout(SEARCH_TIMER);
+  if(!q){SEARCH=null;SEARCHTOKEN++;if(SEARCH_ABORT){SEARCH_ABORT.abort();SEARCH_ABORT=null}setSearchHint();return}
+  SEARCH_TIMER=setTimeout(()=>runSearch(q),delay==null?150:delay);
+}
+async function runSearch(q){
+  const token=++SEARCHTOKEN;
+  if(SEARCH_ABORT)SEARCH_ABORT.abort();
+  const ctl=new AbortController();SEARCH_ABORT=ctl;
+  try{
+    const r=await fetch('/api/search?q='+encodeURIComponent(q)+'&limit=50',{signal:ctl.signal});
+    if(!r.ok)throw new Error('search '+r.status);
+    const j=await r.json();
+    if(token!==SEARCHTOKEN||QUERY!==q)return;
+    const rank={},snips={};(j.results||[]).forEach(x=>{rank[x.id]=x.score||0;snips[x.id]=x.snippet||''});
+    // ``threads`` carries the full summaries (folders, trust, delivery); the
+    // FTS ``results`` order re-ranks them best match first.
+    const threads=(Array.isArray(j.threads)?j.threads:[])
+      .map((t,i)=>({t,i}))
+      .sort((a,b)=>((rank[b.t.id]??-1)-(rank[a.t.id]??-1))||a.i-b.i)
+      .map(x=>x.t);
+    SEARCH={q,threads,snips,hint:Object.keys(rank).length>0?'Ranked':(threads.length?'Matches':'')};
+  }catch(e){
+    if(e&&e.name==='AbortError')return;
+    if(token!==SEARCHTOKEN)return;
+    SEARCH=null; // fall back to the existing client-side substring filter
+  }
+  if(SEARCH_ABORT===ctl)SEARCH_ABORT=null;
+  renderList();
+}
+function renderList(){const ts=visibleThreads();el('list-count').textContent=ts.length?String(ts.length):'';setSearchHint();el('list').innerHTML=ts.length?ts.map(t=>`
  <div class="row ${t.id===SEL?'sel':''} ${t.task_state==='input-required'?'unread':''}" data-id="${esc(t.id)}">
   <input type="checkbox" class="chk" data-chk="${esc(t.id)}" ${SELECTED.has(t.id)?'checked':''} title="Select" aria-label="Select conversation"/>
   ${av(t.from,36)}
   <div class="rowmain">
    <div class="rowline1"><span class="sender" title="${esc(t.from)}">${esc(t.from.split('@')[0])}</span><span class="rt"><span class="time">${fmtTime(t.created_at)}</span><button type="button" class="star ${t.starred?'on':''}" data-star="${esc(t.id)}" title="Star" aria-label="${t.starred?'Unstar':'Star'}">${t.starred?I.starf:I.star}</button></span></div>
    <div class="subj">${esc(t.subject)}</div>
-   <div class="snip">${esc(t.snippet||t.intent||'')}</div>
+   <div class="snip">${(QUERY&&SEARCH&&SEARCH.q===QUERY&&SEARCH.snips&&SEARCH.snips[t.id])?hlSnippet(SEARCH.snips[t.id]):esc(t.snippet||t.intent||'')}</div>
    <div class="rowflags">${badge(t.trust)}${stateBadge(t.task_state)}${(t.labels||[]).map(l=>`<span class="flag">${esc(l)}</span>`).join('')}${t.assignee?`<span class="flag">@${esc(t.assignee)}</span>`:''}</div>
   </div>
  </div>`).join(''):`<div class="empty"><div class="empty-ic">${I.inbox}</div><div class="empty-t">No conversations</div><div class="empty-s">Nothing in this view yet.</div></div>`;
@@ -575,8 +641,9 @@ async function openThread(id){SEL=id;if(isNarrow())el('sidebar').classList.add('
  const cur=STATE.threads.find(x=>x.id===id)||{};
  const v=t.verification||{};
  const showVcard=!!(v.pending||(v.badge&&/unverified|failed|stale/i.test(v.badge.state||'')&&t.trust!=='VERIFIED_MACHINE'));
+ const delivery=deliveryPill(t.delivery||cur.delivery);
  const vcard=showVcard?`<section class="card vcard"><h3>Sender verification</h3><div class="vmsg">${vBadge(v.badge.state,v.badge.detail)}<span>${esc(v.badge.detail||v.badge.description||'')}</span></div>${quarantineHtml(v.pending)}</section>`:'';
- const msgs=t.messages.map((mm,idx)=>{const last=idx===t.messages.length-1;const atts=(mm.attachments||[]).length?`<div class="atts">${mm.attachments.map(a=>`<a class="att" href="/api/attach/${esc(a.hash)}">${I.paperclip}<span class="attname">${esc(a.filename)}</span><span>${esc(a.size)} B</span></a>`).join('')}</div>`:'';const sep=(idx===0&&!last)?'<div class="msgsep" role="separator" aria-label="Earlier messages"><span>Earlier message</span></div>':'';const mhead=last?'':`<div class="mhead">${av(mm.from,26)}<span class="mfrom">${esc(mm.from)}</span>${badge(mm.trust)}<span class="mtime">${fmtTime(mm.created_at)}</span></div>`;return `${sep}<article class="card msgcard">${mhead}
+ const msgs=t.messages.map((mm,idx)=>{const last=idx===t.messages.length-1;const atts=(mm.attachments||[]).length?`<div class="atts">${mm.attachments.map(a=>`<a class="att" href="/api/attach/${esc(encodeURIComponent(a.hash))}" download="${esc(a.filename)}" title="Download ${esc(a.filename)} · ${esc(fmtSize(a.size))}" aria-label="Download ${esc(a.filename)} (${esc(fmtSize(a.size))})">${I.paperclip}<span class="attname">${esc(a.filename)}</span><span>${esc(fmtSize(a.size))}</span></a>`).join('')}</div>`:'';const sep=(idx===0&&!last)?'<div class="msgsep" role="separator" aria-label="Earlier messages"><span>Earlier message</span></div>':'';const mhead=last?'':`<div class="mhead">${av(mm.from,26)}<span class="mfrom">${esc(mm.from)}</span>${badge(mm.trust)}<span class="mtime">${fmtTime(mm.created_at)}</span></div>`;return `${sep}<article class="card msgcard">${mhead}
   <div class="prose ${last&&q?'q':''}">${esc(mm.fenced_markdown||mm.human_markdown||'')}</div>
   ${last&&q?`<div class="qnote">${I.lock}<span>Quarantined · this text can never trigger an action.</span></div>`:''}
   ${atts}</article>`}).join('');
@@ -601,7 +668,7 @@ async function openThread(id){SEL=id;if(isNarrow())el('sidebar').classList.add('
   <span class="pright">${I.tag}<select id="label-sel" title="Label" aria-label="Label">${['','finance','ops','security','energy'].map(l=>`<option value="${l}" ${((cur.labels||[])[0]||'')===l?'selected':''}>${l?('Label: '+l):'No label'}</option>`).join('')}</select></span>
  </div>
  <h1 class="psubject">${esc(t.subject)}</h1>
- <div class="senderline"${(m.from_did||'').trim()?` title="${esc(m.from_did)}"`:''}>${av(m.from,40)}<div class="sinfo"><div class="who"><span class="addr">${esc(m.from)}</span>${badge(t.trust)}</div><div class="meta">${(t.to||m.to)?`To: ${esc(t.to||m.to)} <span class="tsep">·</span> `:''}trust ${esc(t.trust_score)}${isPlain?'':` <span class="tsep">·</span> `+stateBadge(t.task_state)}</div></div><span class="time">${fmtTime(m.created_at)}</span></div>
+ <div class="senderline"${(m.from_did||'').trim()?` title="${esc(m.from_did)}"`:''}>${av(m.from,40)}<div class="sinfo"><div class="who"><span class="addr">${esc(m.from)}</span>${badge(t.trust)}</div><div class="meta">${(t.to||m.to)?`To: ${esc(t.to||m.to)} <span class="tsep">·</span> `:''}trust ${esc(t.trust_score)}${isPlain?'':` <span class="tsep">·</span> `+stateBadge(t.task_state)}${delivery?` <span class="tsep">·</span> `+delivery:''}</div></div><span class="time">${fmtTime(m.created_at)}</span></div>
  ${vcard}
  ${msgs}
  ${actionCard}
@@ -637,7 +704,7 @@ document.querySelectorAll('.nav').forEach(n=>{n.onclick=()=>{FOLDER=n.dataset.f;
 const isNarrow=()=>window.matchMedia('(max-width: 980px)').matches;
 if(isNarrow())el('sidebar').classList.add('collapsed');
 el('burger').onclick=()=>el('sidebar').classList.toggle('collapsed');
-el('q').addEventListener('input',e=>{QUERY=e.target.value;renderList()});
+el('q').addEventListener('input',e=>{QUERY=e.target.value.trim();renderList();scheduleSearch(QUERY)});
 function openCompose(isReply){if(!isReply)REPLY_THREAD=null;PENDING_ATTS=[];renderAtts();el('compose-ov').classList.add('open');el('c-to').focus()}
 function closeCompose(){el('compose-ov').classList.remove('open');REPLY_THREAD=null;PENDING_ATTS=[];renderAtts()}
 function renderAtts(){el('c-atts').innerHTML=PENDING_ATTS.map(a=>`<span class="flag attflag">${I.paperclip}<span>${esc(a.filename)} · ${esc(a.size)} B</span></span>`).join('')}

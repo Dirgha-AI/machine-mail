@@ -23,7 +23,10 @@ from inbox.mailauth import AppPasswordStore, MailAuth
 from inbox.mailgw import IMAPGateway, SMTPGateway, TLSConfig, _imap_list
 from inbox.store import InboxStore
 
-USERNAME = "phone@dirgha.mail"
+USERNAME = "laptop@dirgha.mail"
+# The fixture identity is the legacy-thread owner (default laptop@{org}), so the
+# demo corpus is visible to the logged-in client; isolation is covered by
+# tests/test_mailgw_user_isolation.py.
 
 
 class _RawClient:

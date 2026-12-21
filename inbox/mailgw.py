@@ -41,7 +41,15 @@ from typing import Any, Callable, Protocol
 from .attachments import MAX_ATTACHMENT_BYTES
 from .demo import QUARANTINED
 from .outbound import OutboundRelay, deliver_outbound, render_message
-from .store import InboxStore
+from .store import (
+    InboxStore,
+    address_key,
+    default_owner,
+    thread_is_legacy,
+    thread_owned_by,
+    thread_recipients,
+    thread_senders,
+)
 from .triage import triage_message
 
 MAX_MESSAGE_BYTES = 10 * 1024 * 1024
@@ -111,6 +119,10 @@ class TLSConfig:
 class _MailHandler(socketserver.StreamRequestHandler):
     timeout = 60  # idle/slow clients cannot hold a handler thread forever
     tls_established = False
+    #: Authenticated mailbox identity for this session (the app-password user).
+    #: ``None`` means "admin view": no authenticator, an unauthenticated
+    #: connection, or an authenticator in dev-login mode (see ``_authenticate``).
+    user: str | None = None
 
     def setup(self) -> None:
         ctx = getattr(self.server, "tls_context", None)
@@ -155,14 +167,27 @@ class _MailHandler(socketserver.StreamRequestHandler):
         return True
 
     def _authenticate(self, username: str, secret: str, scope: str) -> str:
-        """Return ``ok``, ``bad`` or ``locked`` (checked before the hash cost)."""
+        """Return ``ok``, ``bad`` or ``locked`` (checked before the hash cost).
+
+        On success the verified identity becomes this session's mailbox owner
+        (``self.user``); every IMAP view then scopes to it. An authenticator in
+        dev-login mode accepts any credentials without identifying a mailbox, so
+        such a session keeps the admin view (``self.user = None``), as does a
+        gateway with no authenticator at all.
+        """
         auth = getattr(self.server, "authenticator", None)
         if auth is None:
             return "bad"
         locked_for = getattr(auth, "locked_for", None)
         if locked_for is not None and locked_for(scope, username) > 0:
             return "locked"
-        return "ok" if auth.authenticate(username, secret, scope) else "bad"
+        if not auth.authenticate(username, secret, scope):
+            return "bad"
+        if getattr(auth, "allow_dev_login", False):
+            self.user = None
+        else:
+            self.user = (username or "").strip() or None
+        return "ok"
 
 
 def _split_args(text: str) -> list[str]:
@@ -478,13 +503,61 @@ def _entry_deleted(entry: dict[str, Any]) -> bool:
     return bool(entry["thread"].get("deleted")) or _message_deleted(entry["msg"])
 
 
-def _imap_list(store: InboxStore, mailbox: str = "INBOX") -> list[dict[str, Any]]:
+def _thread_view_matches(
+    mailbox: str, thread: dict[str, Any], user: str | None, store: InboxStore
+) -> bool:
+    """Folder predicate + per-identity isolation for one mailbox view.
+
+    ``user`` is the authenticated app-password identity (see
+    ``_MailHandler._authenticate``); ``None`` is the admin view and matches the
+    historical, unscoped behaviour. The isolation rules are:
+
+    * ``INBOX`` — the user is a recipient (thread/message ``to``), or the thread
+      has no top-level recipient (legacy demo/snapshot mail) and the user is its
+      default owner. Mail the user *sent* to someone else stays out of their
+      INBOX and lives in Sent.
+    * ``Sent`` — the folder is ``sent`` and the user authored a message in the
+      thread (thread/message ``from``).
+    * ``Drafts`` — the folder is ``drafts`` and the user authored the draft.
+    * ``Trash`` / ``Archive`` / ``Priority`` / ``Quarantine`` — any folder
+      predicate plus :func:`inbox.store.thread_owned_by` (recipient, author or
+      legacy owner), so both sides of a conversation keep their own
+      trashed/archived/pinned copies.
+
+    Threads are the unit of ownership (one thread, many messages), so a user
+    who receives a reply in a shared thread sees the whole thread.
+    """
+    if not _mailbox_matches(mailbox, thread):
+        return False
+    if not user:
+        return True
+    me = address_key(user)
+    if not me:
+        return True
+    if mailbox == "INBOX":
+        recipients = thread_recipients(thread)
+        if me in recipients:
+            return True
+        return thread_is_legacy(thread) and me == default_owner(store.org)
+    if mailbox in ("Sent", "Drafts"):
+        return me in thread_senders(thread)
+    return thread_owned_by(thread, me, store)
+
+
+def _imap_list(
+    store: InboxStore, mailbox: str = "INBOX", user: str | None = None
+) -> list[dict[str, Any]]:
     """Every message exposed for a mailbox, one IMAP entry per message.
 
-    Views derive from thread fields (see :func:`_mailbox_matches`) and entries
-    are ordered by the message's durable UID, so a reply appended to an existing
-    thread lands at the end with a new UID while every old UID keeps its place.
-    Sequence numbers are the 1-based positions in this order.
+    Views derive from thread fields (see :func:`_mailbox_matches`) and, when
+    ``user`` is given, are scoped to that identity (see
+    :func:`_thread_view_matches`). Entries are ordered by the message's durable
+    UID, so a reply appended to an existing thread lands at the end with a new
+    UID while every old UID keeps its place. Sequence numbers are the 1-based
+    positions in this order.
+
+    ``user=None`` (the default) reproduces the pre-isolation admin view, which
+    is what JMAP, the console and the CLI still use.
     """
     canonical = _canonical_mailbox(mailbox)
     if canonical is None:
@@ -494,7 +567,7 @@ def _imap_list(store: InboxStore, mailbox: str = "INBOX") -> list[dict[str, Any]
     # Snapshot the thread list: IDLE re-reads it from another thread every
     # tick, so never iterate a list another thread is mutating.
     for t in list(store.threads):
-        if not _mailbox_matches(canonical, t):
+        if not _thread_view_matches(canonical, t, user, store):
             continue
         for m in t.get("messages") or []:
             if not isinstance(m, dict):
@@ -1248,6 +1321,7 @@ class _IMAPHandler(_MailHandler):
     def handle(self) -> None:  # noqa: C901 - protocol loop
         store: InboxStore = self.server.store  # type: ignore[attr-defined]
         self._mailbox = "INBOX"
+        self.user = None  # no identity until LOGIN/AUTHENTICATE succeeds
         self.wfile.write(b"* OK Dirgha Inbox IMAP4rev1 ready\r\n")
         self.wfile.flush()
         authed = False
@@ -1291,6 +1365,7 @@ class _IMAPHandler(_MailHandler):
                             return
                         authed = False
                         self._mailbox = "INBOX"
+                        self.user = None  # RFC 3207: forget the plaintext session
                 elif cmd == "LOGIN":
                     if authed:
                         self._ok(tag, "LOGIN completed")
@@ -1385,6 +1460,15 @@ class _IMAPHandler(_MailHandler):
             return
 
     # ---- helpers ---------------------------------------------------------
+    def _entries(self, store: InboxStore) -> list[dict[str, Any]]:
+        """View entries for this session: selected mailbox + authenticated user.
+
+        The single source for sequence numbers, UID mapping, SEARCH, STORE,
+        FETCH, EXPUNGE and the IDLE count, so a command can never address a
+        message that is outside the caller's mailbox.
+        """
+        return _imap_list(store, self._mailbox, self.user)
+
     def _capability(self, tag: str) -> None:
         caps = ["IMAP4rev1", "ID", "NAMESPACE", "IDLE", "SPECIAL-USE"]
         if self._auth_available():
@@ -1405,7 +1489,7 @@ class _IMAPHandler(_MailHandler):
             self._no(tag, "[NONEXISTENT] unknown mailbox")
             return
         self._mailbox = mailbox
-        entries = _imap_list(store, mailbox)
+        entries = _imap_list(store, mailbox, self.user)
         unseen = [
             seq for seq, entry in enumerate(entries, start=1)
             if "\\Seen" not in _entry_flag_names(entry)
@@ -1450,7 +1534,7 @@ class _IMAPHandler(_MailHandler):
         if canonical is None:
             self._no(tag, "[NONEXISTENT] unknown mailbox")
             return
-        entries = _imap_list(store, canonical)
+        entries = _imap_list(store, canonical, self.user)
         n = len(entries)
         unseen = sum(1 for entry in entries if "\\Seen" not in _entry_flag_names(entry))
         values = {
@@ -1546,8 +1630,19 @@ class _IMAPHandler(_MailHandler):
         folder = _APPEND_FOLDER.get(mailbox, "inbox")
         try:
             sender, to_addr, subject, text, attachment_specs = _message_payload(data)
-            sender = sender or f"laptop@{store.org}"
-            to_addr = to_addr or f"laptop@{store.org}"
+            # Missing headers fall back to the authenticated identity (the
+            # account doing the APPEND), then to the operator default.
+            default_addr = self.user or f"laptop@{store.org}"
+            sender = sender or default_addr
+            if self.user and mailbox in ("Sent", "Drafts"):
+                # A Sent/Drafts copy belongs to the account that uploaded it:
+                # a client cannot plant mail in another identity's Sent view.
+                sender = self.user
+            if mailbox == "INBOX":
+                # An APPEND with no recipient is delivered to the uploader.
+                to_addr = to_addr or (self.user or f"laptop@{store.org}")
+            else:
+                to_addr = to_addr or f"laptop@{store.org}"
             hashes = _store_attachments(store, attachment_specs)
             code, payload = store.compose(
                 sender, to_addr, subject, text, folder=folder,
@@ -1576,10 +1671,17 @@ class _IMAPHandler(_MailHandler):
 
     def _expunge(self, tag: str, store: InboxStore) -> None:
         """RFC 3501 EXPUNGE: drop messages/threads flagged ``\\Deleted`` for good."""
-        entries = _imap_list(store, self._mailbox)
+        entries = self._entries(store)
         seqs = [seq for seq, entry in enumerate(entries, start=1) if _entry_deleted(entry)]
         if seqs:
-            store.expunge_deleted()
+            # A session scoped to an identity may only purge its own threads
+            # (a shared store also holds other identities' trash).
+            scope = (
+                None
+                if self.user is None
+                else {str(entry["thread"].get("id") or "") for entry in entries}
+            )
+            store.expunge_deleted(scope)
             # Report in descending sequence order, as deleting shifts positions.
             for seq in reversed(seqs):
                 self.wfile.write(f"* {seq} EXPUNGE\r\n".encode())
@@ -1626,7 +1728,7 @@ class _IMAPHandler(_MailHandler):
         except ValueError:
             self._bad(tag, "invalid search criteria")
             return
-        entries = _imap_list(store, self._mailbox)
+        entries = self._entries(store)
         # ``*`` in a UID set means the highest UID in the mailbox, not the count.
         max_uid = max((entry["uid"] for entry in entries), default=0)
         ids: list[str] = []
@@ -1690,7 +1792,7 @@ class _IMAPHandler(_MailHandler):
         """
         def baseline_count() -> int:
             try:
-                return len(_imap_list(store, self._mailbox))
+                return len(self._entries(store))
             except Exception:  # noqa: BLE001 - never let a store hiccup kill IDLE
                 return -1
 
@@ -1760,7 +1862,7 @@ class _IMAPHandler(_MailHandler):
         UID mode matches the message's durable UID (``*`` = highest UID in the
         mailbox); sequence mode matches the 1-based position in the view.
         """
-        entries = _imap_list(store, self._mailbox)
+        entries = self._entries(store)
         if not uid_mode:
             return [(i, entries[i - 1]) for i in self._select_indices(spec, len(entries))]
         max_uid = max((entry["uid"] for entry in entries), default=0)
@@ -1867,6 +1969,7 @@ class _SMTPHandler(_MailHandler):
     def handle(self) -> None:
         store: InboxStore = self.server.store  # type: ignore[attr-defined]
         self.authenticated = False
+        self.user = None  # authenticated submission identity (None = admin)
         self.wfile.write(b"220 Dirgha Inbox SMTP ready\r\n")
         self.wfile.flush()
         mail_from = ""
@@ -1895,6 +1998,7 @@ class _SMTPHandler(_MailHandler):
                         # RFC 3207: discard all knowledge from the plaintext session.
                         mail_from, rcpt_to = "", []
                         self.authenticated = False
+                        self.user = None
                 elif upper.startswith("AUTH"):
                     self._smtp_auth(line)
                 elif upper.startswith("MAIL FROM:"):
@@ -2058,11 +2162,11 @@ class _SMTPHandler(_MailHandler):
         reply = b"250 2.0.0 OK queued in Inbox\r\n"
         try:
             sender, to_addr, subject, text, attachment_specs = _message_payload(raw_msg)
-            # Header values win; the SMTP envelope is only a fallback when
-            # the RFC 5322 message omits From/To. Envelope lines are never
-            # parsed as message headers.
+            # Header values win; the SMTP envelope (then the authenticated
+            # identity) is only a fallback when the RFC 5322 message omits
+            # From/To. Envelope lines are never parsed as message headers.
             if not sender:
-                sender = mail_from or f"laptop@{store.org}"
+                sender = mail_from or self.user or f"laptop@{store.org}"
             if not to_addr:
                 to_addr = (rcpt_to[0] if rcpt_to else "") or f"laptop@{store.org}"
             hashes = _store_attachments(store, attachment_specs)

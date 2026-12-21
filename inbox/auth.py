@@ -42,10 +42,13 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import secrets
 import threading
 import time
+from collections import OrderedDict
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlparse
 
@@ -533,6 +536,109 @@ class ConsoleAuth:
     def reset_login_failures(self, ip: str) -> None:
         with self._lock:
             self._fails.pop(ip, None)
+
+
+# ---------------------------------------------------------------------------
+# Opt-in HTTP API rate limiting (token bucket, per key)
+# ---------------------------------------------------------------------------
+
+
+class ApiRateLimiter:
+    """Thread-safe, per-key token bucket for opt-in HTTP API rate limits.
+
+    ``limit`` tokens replenish per ``window_s`` seconds (default 60, i.e.
+    "per minute") up to ``burst`` (default ``limit``). ``consume(key)``
+    atomically takes one token and returns ``(allowed, remaining,
+    retry_after_s)``; ``available(key)`` peeks without consuming. The key table
+    is bounded (LRU eviction) so spoofed client addresses cannot exhaust memory.
+    """
+
+    def __init__(
+        self,
+        limit: int,
+        burst: int | None = None,
+        window_s: float = 60.0,
+        max_keys: int = 4096,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        limit = int(limit)
+        if limit <= 0:
+            raise ValueError("limit must be positive")
+        window = float(window_s)
+        if window <= 0:
+            raise ValueError("window_s must be positive")
+        burst_val = limit if burst is None else int(burst)
+        if burst_val <= 0:
+            raise ValueError("burst must be positive")
+        self.limit = limit
+        self.window_s = window
+        self.burst = float(burst_val)
+        self.rate = limit / window  # tokens per second
+        self.max_keys = int(max_keys)
+        if self.max_keys <= 0:
+            raise ValueError("max_keys must be positive")
+        self._clock = clock or time.monotonic
+        self._lock = threading.Lock()
+        # key -> (tokens, last_refill_monotonic)
+        self._buckets: OrderedDict[str, tuple[float, float]] = OrderedDict()
+
+    def _tokens_locked(self, key: str, now: float, persist: bool) -> float:
+        entry = self._buckets.get(key)
+        if entry is None:
+            return self.burst
+        tokens, last = entry
+        tokens = min(self.burst, tokens + max(0.0, now - last) * self.rate)
+        if persist:
+            self._buckets[key] = (tokens, now)
+        return tokens
+
+    @staticmethod
+    def _retry_s(tokens: float, rate: float) -> int:
+        missing = 1.0 - tokens
+        if missing <= 0:
+            return 0
+        return max(1, int(math.ceil(missing / rate)))
+
+    def available(self, key: str) -> tuple[bool, int, int]:
+        """Peek: (would_allow, remaining_after_one, retry_after_s)."""
+        with self._lock:
+            tokens = self._tokens_locked(str(key), self._clock(), persist=False)
+            if tokens >= 1.0:
+                return True, max(0, int(tokens + 1e-9) - 1), 0
+            return False, 0, self._retry_s(tokens, self.rate)
+
+    def consume(self, key: str) -> tuple[bool, int, int]:
+        """Atomically take one token: (allowed, remaining, retry_after_s)."""
+        with self._lock:
+            now = self._clock()
+            tokens = self._tokens_locked(str(key), now, persist=True)
+            if tokens >= 1.0:
+                tokens -= 1.0
+                allowed = True
+                remaining = max(0, int(tokens + 1e-9))
+                retry = 0
+            else:
+                allowed = False
+                remaining = 0
+                retry = self._retry_s(tokens, self.rate)
+            self._buckets[str(key)] = (tokens, now)
+            self._buckets.move_to_end(str(key))
+            while len(self._buckets) > self.max_keys:
+                self._buckets.popitem(last=False)
+            return allowed, remaining, retry
+
+    def allow(self, key: str) -> bool:
+        return self.consume(key)[0]
+
+    def retry_after(self, key: str) -> int:
+        """Seconds until one token is available for ``key`` (0 when ready)."""
+        with self._lock:
+            tokens = self._tokens_locked(str(key), self._clock(), persist=False)
+            return self._retry_s(tokens, self.rate)
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._buckets)
 
 
 # ---------------------------------------------------------------------------
