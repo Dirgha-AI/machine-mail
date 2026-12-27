@@ -605,9 +605,17 @@ the hold records `thread_id`, `message_id`, `decided_by` and `reason`) or
 `POST /guard/holds/{hold_id}/reject` (the hold becomes `rejected`). Deciding
 a hold that is not `pending` is `400 invalid_request`, and a hold is claimed
 atomically before the send so concurrent decisions produce exactly one
-message. An approved hold whose send is refused (for example the recipient
-was blocked in the meantime) becomes `failed` with `error`. Holds are
-persisted before the `202` is returned. At most 500 holds are kept: adding a
+message. The `approving` claim is persisted before the message is composed
+and the composed message carries an `origin` link to the hold: a hold left
+`approving` by an interrupted process is reconciled on the next store open
+(message found: `approved` with its thread and message ids and the source
+draft or schedule finalized; not found: back to `pending` with the decision
+fields cleared). An approved hold whose send is refused (for example the
+recipient was blocked in the meantime) becomes `failed` with `error`. A hold
+whose source draft or scheduled send is missing or no longer `held` fails
+with `message_rejected` instead of sending, and a pending hold whose source
+is gone is marked `failed` on store open. Holds are persisted before the
+`202` is returned. At most 500 holds are kept: adding a
 hold prunes the oldest decided holds first, and when every hold is still
 pending the send is refused with reason `hold_limit`. `GET /guard/holds`
 lists holds newest first with `status`, `inbox_id` and `limit` filters; an
@@ -621,8 +629,12 @@ A held draft or scheduled send keeps its source: the hold carries
 is `held` while the hold is pending; approval marks it `sent` with the
 resulting `thread_id` and `message_id`, rejection returns a draft to `draft`
 and marks a schedule `failed` (`error: "hold rejected"`), and a failed
-approval does the same. A held scheduled send emits `scheduled.held`; its
-approval emits `scheduled.sent` and its rejection `scheduled.failed`.
+approval does the same. A held draft cannot be deleted (`409 conflict`):
+approve or reject its hold first. A held scheduled send emits
+`scheduled.held`; its approval emits `scheduled.sent` and its rejection
+`scheduled.failed`. On store open, a `held` draft or schedule with no active
+hold returns to `draft` or `scheduled`, and a `sending` one with an active
+hold becomes `held`.
 
 ## Organization
 

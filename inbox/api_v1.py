@@ -710,6 +710,9 @@ class ApiV1:
             self._inbox(auth, params.get("inbox_id", ""), permission)
         elif scope == "webhook":
             self._webhook(auth, params.get("webhook_id", ""), permission)
+        elif scope == "hold":
+            self._require(auth, permission)
+            self._guard_hold(auth, params.get("hold_id", ""))
         elif scope == "thread":
             self._require(auth, permission)
             thread_id = params.get("thread_id", "")
@@ -2119,8 +2122,8 @@ def _match(pattern: str, segments: list[str]) -> dict[str, str] | None:
 #: Route authorization used before replaying a cached idempotent response:
 #: handler -> (permission, scope), where scope is "org" (organization-scoped
 #: key required), "inbox" (the path's inbox_id must be accessible), "webhook"
-#: (the webhook must be visible), "thread" (the thread must be visible) or
-#: "none" (permission only).
+#: (the webhook must be visible), "hold" (the hold must be visible), "thread"
+#: (the thread must be visible) or "none" (permission only).
 ROUTE_PERMISSIONS: dict[str, tuple[str, str]] = {
     "get_organization": ("org_read", "none"),
     "list_inboxes": ("inbox_read", "none"),
@@ -2184,6 +2187,12 @@ ROUTE_PERMISSIONS: dict[str, tuple[str, str]] = {
     "list_all_threads": ("message_read", "none"),
     "search_all_threads": ("message_read", "none"),
     "get_any_thread": ("message_read", "thread"),
+    "get_guard_policy": ("guard_read", "none"),
+    "update_guard_policy": ("guard_update", "none"),
+    "list_guard_holds": ("guard_read", "none"),
+    "get_guard_hold": ("guard_read", "hold"),
+    "approve_guard_hold": ("guard_update", "hold"),
+    "reject_guard_hold": ("guard_update", "hold"),
 }
 
 ROUTES: tuple[tuple[str, str, str], ...] = (

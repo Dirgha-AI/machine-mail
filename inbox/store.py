@@ -1559,18 +1559,61 @@ class InboxStore:
                     rec.status = "failed"
                     rec.error = hold.error or ("hold rejected" if hold.status == "rejected" else "hold failed")
 
+    def _hold_source_error_locked(self, hold: Any) -> str | None:
+        """Why a hold's source draft/scheduled send can no longer be decided, if it cannot."""
+        if hold.source_type == "draft":
+            rec = self.drafts.drafts.get(hold.source_id or "")
+            if rec is None:
+                return "source draft was not found"
+            if rec.status != "held":
+                return f"source draft is {rec.status}"
+        elif hold.source_type == "scheduled":
+            rec = self.scheduled.items.get(hold.source_id or "")
+            if rec is None:
+                return "source scheduled send was not found"
+            if rec.status != "held":
+                return f"source scheduled send is {rec.status}"
+        return None
+
     def approve_hold(self, hold_id: str, actor: str, reason: str = "") -> tuple[int, dict[str, Any]]:
         """Send a held message (bypassing the guard) and mark the hold approved."""
         with self._lock:
             hold = self.guard.get_hold(hold_id)
             if hold.status != "pending":
                 raise ApiError("invalid_request", f"Hold {hold_id!r} is {hold.status}.")
-            hold = self.guard.claim_hold(hold_id)
-            fields = dict(hold.fields)
-            inbox = self.inboxes._find(hold.inbox_id)
-            inbox_email = inbox.email if inbox is not None else None
-            display_name = inbox.display_name if inbox is not None else ""
-            inbox_id = hold.inbox_id
+            source_error = self._hold_source_error_locked(hold)
+            if source_error is not None:
+                ts = int(__import__("time").time())
+                hold.status = "failed"
+                hold.error = source_error
+                hold.decided_at = ts
+                hold.decided_by = actor
+                hold.reason = reason
+                self._apply_hold_source_locked(hold, ts)
+                self._persist()
+                failed_hold = hold
+            else:
+                failed_hold = None
+                hold = self.guard.claim_hold(hold_id)
+                ts = int(__import__("time").time())
+                hold.decided_at = ts
+                hold.decided_by = actor
+                hold.reason = reason
+                # Persist the claim before composing: a crash after the send
+                # leaves an ``approving`` hold that startup reconciliation
+                # matches against the message carrying its origin link.
+                self._persist()
+                fields = dict(hold.fields)
+                inbox = self.inboxes._find(hold.inbox_id)
+                inbox_email = inbox.email if inbox is not None else None
+                display_name = inbox.display_name if inbox is not None else ""
+                inbox_id = hold.inbox_id
+        if failed_hold is not None:
+            self.emit_event(
+                "guard.failed", {"hold_id": hold_id, "error": failed_hold.error, "actor": actor},
+                inbox_id=failed_hold.inbox_id,
+            )
+            return 403, {"error": failed_hold.error, "code": "message_rejected", "hold": failed_hold.to_dict()}
         if inbox_email is None:
             with self._lock:
                 hold = self.guard.holds[hold_id]
@@ -1597,6 +1640,7 @@ class InboxStore:
             "references": fields.get("references") or None,
             "from_name": display_name or None,
             "skip_guard": True,
+            "origin": ("hold", hold_id),
         }
         folder = fields.get("folder")
         if folder in ("inbox", "sent", "drafts"):
@@ -1714,39 +1758,83 @@ class InboxStore:
                     return str(thread.get("id") or ""), str(message.get("id") or "")
         return None
 
+    def _active_hold_sources_locked(self) -> set[tuple[str, str]]:
+        """(source_type, source_id) pairs of holds still awaiting a decision."""
+        return {
+            (h.source_type, h.source_id)
+            for h in self.guard.holds.values()
+            if h.status in ("pending", "approving") and h.source_type and h.source_id
+        }
+
     def _reconcile_inflight(self) -> bool:
         """Recover records left in flight by an interrupted process (startup).
 
-        A draft or scheduled send claimed (``sending``) before composing is
+        A draft, scheduled send or hold approval claimed before composing is
         matched against the message carrying its ``origin`` link: found means
         the send completed and the record is finalized; absent means it never
-        happened and the record returns to its pending state.
+        happened and the record returns to its pending state. Holds whose
+        source draft/scheduled send is gone, and sources whose hold is gone,
+        are terminalized instead of retried.
         """
         changed = False
         now_ts = int(__import__("time").time())
         with self._lock:
+            for hold in self.guard.holds.values():
+                if hold.status == "approving":
+                    found = self._find_origin_message("hold", hold.hold_id)
+                    if found is not None:
+                        hold.status = "approved"
+                        hold.thread_id = found[0]
+                        hold.message_id = found[1]
+                        if hold.decided_at is None:
+                            hold.decided_at = now_ts
+                        self._apply_hold_source_locked(hold, now_ts)
+                    else:
+                        hold.status = "pending"
+                        hold.decided_at = None
+                        hold.decided_by = None
+                        hold.reason = None
+                    changed = True
+                if hold.status == "pending":
+                    source_error = self._hold_source_error_locked(hold)
+                    if source_error is not None:
+                        hold.status = "failed"
+                        hold.error = source_error
+                        hold.decided_at = now_ts
+                        changed = True
+            active_sources = self._active_hold_sources_locked()
             for rec in self.drafts.drafts.values():
-                if rec.status != "sending":
-                    continue
-                found = self._find_origin_message("draft", rec.draft_id)
-                if found is not None:
-                    self.drafts.mark_sent(rec.draft_id, thread_id=found[0], message_id=found[1], now=now_ts)
-                else:
+                if rec.status == "sending":
+                    found = self._find_origin_message("draft", rec.draft_id)
+                    if found is not None:
+                        self.drafts.mark_sent(rec.draft_id, thread_id=found[0], message_id=found[1], now=now_ts)
+                    elif ("draft", rec.draft_id) in active_sources:
+                        rec.status = "held"
+                        rec.updated_at = now_ts
+                    else:
+                        rec.status = "draft"
+                    changed = True
+                elif rec.status == "held" and ("draft", rec.draft_id) not in active_sources:
                     rec.status = "draft"
-                changed = True
+                    rec.updated_at = now_ts
+                    changed = True
             for rec in self.scheduled.items.values():
-                if rec.status != "sending":
-                    continue
-                found = self._find_origin_message("scheduled", rec.schedule_id)
-                if found is not None:
-                    rec.status = "sent"
-                    rec.thread_id = found[0]
-                    rec.message_id = found[1]
-                    rec.sent_at = now_ts
-                    rec.error = None
-                else:
+                if rec.status == "sending":
+                    found = self._find_origin_message("scheduled", rec.schedule_id)
+                    if found is not None:
+                        rec.status = "sent"
+                        rec.thread_id = found[0]
+                        rec.message_id = found[1]
+                        rec.sent_at = now_ts
+                        rec.error = None
+                    elif ("scheduled", rec.schedule_id) in active_sources:
+                        rec.status = "held"
+                    else:
+                        rec.status = "scheduled"
+                    changed = True
+                elif rec.status == "held" and ("scheduled", rec.schedule_id) not in active_sources:
                     rec.status = "scheduled"
-                changed = True
+                    changed = True
         return changed
 
     def _finish_scheduled(

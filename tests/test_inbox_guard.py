@@ -382,6 +382,170 @@ class TestStoreGuard(unittest.TestCase):
         self.assertEqual(sched2.status, "failed")
         self.assertEqual(sched2.error, "hold rejected")
 
+    def _draft_fields(self):
+        return {
+            "to": ["customer@example.com"], "cc": [], "bcc": [], "subject": "Draft", "text": "Body",
+            "html": None, "labels": [], "headers": {}, "attachments": [], "in_reply_to": None, "references": [],
+        }
+
+    def test_held_draft_cannot_be_deleted(self) -> None:
+        self.store.guard.update_policy({"max_messages_per_thread_per_hour": 0})
+        draft, _ = self.store.drafts.create("agent@dirgha.mail", self._draft_fields())
+        draft.status = "sending"
+        code, payload = self.store.compose(
+            "agent@dirgha.mail", "customer@example.com", "Draft", "Body", guard_source=("draft", draft.draft_id)
+        )
+        self.assertEqual(code, 202)
+        draft.status = "held"
+        with self.assertRaises(ApiError) as ctx:
+            self.store.drafts.delete(draft.draft_id)
+        self.assertEqual(ctx.exception.code, "conflict")
+        self.assertEqual(ctx.exception.status, 409)
+        self.assertIn(draft.draft_id, self.store.drafts.drafts)
+        code, result = self.store.approve_hold(payload["hold_id"], "admin", "ok")
+        self.assertEqual(code, 200)
+        self.assertEqual(draft.status, "sent")
+        self.assertEqual(draft.sent_message_id, result["message_id"])
+
+    def test_approve_hold_fails_when_source_is_not_held(self) -> None:
+        self.store.guard.update_policy({"max_messages_per_thread_per_hour": 0})
+        draft, _ = self.store.drafts.create("agent@dirgha.mail", self._draft_fields())
+        draft.status = "sending"
+        code, payload = self.store.compose(
+            "agent@dirgha.mail", "customer@example.com", "Draft", "Body", guard_source=("draft", draft.draft_id)
+        )
+        self.assertEqual(code, 202)
+        draft.status = "draft"
+        before = len(self.store.threads)
+        code, result = self.store.approve_hold(payload["hold_id"], "admin", "ok")
+        self.assertEqual(code, 403)
+        self.assertEqual(result["code"], "message_rejected")
+        self.assertEqual(self.store.guard.get_hold(payload["hold_id"]).status, "failed")
+        self.assertEqual(len(self.store.threads), before)
+
+    def test_approval_claim_persisted_and_recovered_on_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, "inbox.db")
+            store = InboxStore(db_path=db)
+            store.inboxes.create_inbox(email="agent@dirgha.mail")
+            store.guard.update_policy({"max_messages_per_thread_per_hour": 0})
+            draft, _ = store.drafts.create("agent@dirgha.mail", self._draft_fields())
+            draft.status = "sending"
+            code, payload = store.compose(
+                "agent@dirgha.mail", "customer@example.com", "Draft", "Body", guard_source=("draft", draft.draft_id)
+            )
+            self.assertEqual(code, 202)
+            draft.status = "held"
+            store._persist()
+            hold_id = payload["hold_id"]
+            # Crash before composing: the persisted claim returns to pending on restart.
+            original_compose = store.compose
+            store.compose = mock.Mock(side_effect=KeyboardInterrupt)  # type: ignore[method-assign]
+            with self.assertRaises(KeyboardInterrupt):
+                store.approve_hold(hold_id, "admin", "ok")
+            store.compose = original_compose  # type: ignore[method-assign]
+            self.assertEqual(store.guard.get_hold(hold_id).status, "approving")
+            store.close()
+            reopened = InboxStore(db_path=db)
+            try:
+                hold = reopened.guard.get_hold(hold_id)
+                self.assertEqual(hold.status, "pending")
+                self.assertIsNone(hold.decided_by)
+                self.assertEqual(reopened.drafts.get(draft.draft_id).status, "held")
+                # Crash after composing: the message carries the hold's origin link,
+                # so the next open finalizes the hold and its source draft.
+                original_apply = reopened._apply_hold_source_locked
+                reopened._apply_hold_source_locked = mock.Mock(side_effect=KeyboardInterrupt)  # type: ignore[method-assign]
+                with self.assertRaises(KeyboardInterrupt):
+                    reopened.approve_hold(hold_id, "admin", "ok")
+                reopened._apply_hold_source_locked = original_apply  # type: ignore[method-assign]
+                found = reopened._find_origin_message("hold", hold_id)
+                self.assertIsNotNone(found)
+                reopened.close()
+                again = InboxStore(db_path=db)
+                try:
+                    recovered = again.guard.get_hold(hold_id)
+                    self.assertEqual(recovered.status, "approved")
+                    self.assertEqual(recovered.thread_id, found[0])
+                    self.assertEqual(recovered.message_id, found[1])
+                    self.assertEqual(recovered.decided_by, "admin")
+                    rec = again.drafts.get(draft.draft_id)
+                    self.assertEqual(rec.status, "sent")
+                    self.assertEqual(rec.sent_message_id, found[1])
+                    self.assertEqual(
+                        sum(1 for t in again.threads for m in t.get("messages") or []
+                            if m.get("origin") == {"type": "hold", "id": hold_id}),
+                        1,
+                    )
+                finally:
+                    again.close()
+            finally:
+                reopened.close()
+
+    def test_scheduled_approval_recovered_on_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, "inbox.db")
+            store = InboxStore(db_path=db)
+            store.inboxes.create_inbox(email="agent@dirgha.mail")
+            store.guard.update_policy({"max_messages_per_thread_per_hour": 0})
+            sched, _ = store.scheduled.schedule("agent@dirgha.mail", self._draft_fields(), send_at=1000, now=100)
+            outcomes = store.flush_scheduled(now=1000)
+            self.assertEqual(outcomes[0]["status"], "held")
+            self.assertEqual(sched.status, "held")
+            hold_id = outcomes[0]["hold_id"]
+            original_apply = store._apply_hold_source_locked
+            store._apply_hold_source_locked = mock.Mock(side_effect=KeyboardInterrupt)  # type: ignore[method-assign]
+            with self.assertRaises(KeyboardInterrupt):
+                store.approve_hold(hold_id, "admin", "ok")
+            store._apply_hold_source_locked = original_apply  # type: ignore[method-assign]
+            found = store._find_origin_message("hold", hold_id)
+            self.assertIsNotNone(found)
+            store.close()
+            reopened = InboxStore(db_path=db)
+            try:
+                hold = reopened.guard.get_hold(hold_id)
+                self.assertEqual(hold.status, "approved")
+                self.assertEqual(hold.thread_id, found[0])
+                rec = reopened.scheduled.get(sched.schedule_id)
+                self.assertEqual(rec.status, "sent")
+                self.assertEqual(rec.thread_id, found[0])
+                self.assertEqual(rec.message_id, found[1])
+            finally:
+                reopened.close()
+
+    def test_reconcile_terminalizes_untracked_holds_and_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, "inbox.db")
+            store = InboxStore(db_path=db)
+            store.inboxes.create_inbox(email="agent@dirgha.mail")
+            store.guard.update_policy({"max_messages_per_thread_per_hour": 0})
+            fields = self._draft_fields()
+            orphan_draft, _ = store.drafts.create("agent@dirgha.mail", fields)
+            orphan_draft.status = "sending"
+            code, payload = store.compose(
+                "agent@dirgha.mail", "customer@example.com", "Orphan", "Body",
+                guard_source=("draft", orphan_draft.draft_id),
+            )
+            self.assertEqual(code, 202)
+            orphan_draft.status = "held"
+            # Simulate a legacy/corrupt snapshot: the held draft is gone.
+            del store.drafts.drafts[orphan_draft.draft_id]
+            loose_draft, _ = store.drafts.create("agent@dirgha.mail", fields)
+            loose_draft.status = "held"
+            loose_sched, _ = store.scheduled.schedule("agent@dirgha.mail", fields, send_at=10**12, now=100)
+            loose_sched.status = "held"
+            store._persist()
+            store.close()
+            reopened = InboxStore(db_path=db)
+            try:
+                hold = reopened.guard.get_hold(payload["hold_id"])
+                self.assertEqual(hold.status, "failed")
+                self.assertEqual(hold.error, "source draft was not found")
+                self.assertEqual(reopened.drafts.get(loose_draft.draft_id).status, "draft")
+                self.assertEqual(reopened.scheduled.get(loose_sched.schedule_id).status, "scheduled")
+            finally:
+                reopened.close()
+
     def test_hold_limit_refuses_with_reason(self) -> None:
         self.store.guard.update_policy({"max_messages_per_thread_per_hour": 0})
         with mock.patch("inbox.guard.MAX_HOLDS", 1), mock.patch("inbox.store.MAX_HOLDS", 1):
@@ -618,6 +782,61 @@ class TestGuardApiV1(unittest.TestCase):
         _, got_sched, _ = self._call("GET", f"/api/v1/inboxes/agent@dirgha.mail/scheduled/{sid}")
         self.assertEqual(got_sched["status"], "sent")
         self.assertEqual(got_sched["thread_id"], approved["thread_id"])
+
+
+    def test_delete_held_draft_conflict(self) -> None:
+        self._call("PATCH", "/api/v1/guard/policy", {"max_messages_per_thread_per_hour": 0})
+        _, draft, _ = self._call(
+            "POST", "/api/v1/inboxes/agent@dirgha.mail/drafts",
+            {"to": ["customer@example.com"], "subject": "Draft", "text": "Body"},
+        )
+        status, held, _ = self._call("POST", f"/api/v1/inboxes/agent@dirgha.mail/drafts/{draft['draft_id']}/send")
+        self.assertEqual(status, 202)
+        with self.assertRaises(ApiError) as ctx:
+            self._call("DELETE", f"/api/v1/inboxes/agent@dirgha.mail/drafts/{draft['draft_id']}")
+        self.assertEqual(ctx.exception.code, "conflict")
+        self.assertEqual(ctx.exception.status, 409)
+        _, got, _ = self._call("GET", f"/api/v1/inboxes/agent@dirgha.mail/drafts/{draft['draft_id']}")
+        self.assertEqual(got["status"], "held")
+        status, approved, _ = self._call("POST", f"/api/v1/guard/holds/{held['hold_id']}/approve", {"reason": "ok"})
+        self.assertEqual(status, 200)
+        _, got, _ = self._call("GET", f"/api/v1/inboxes/agent@dirgha.mail/drafts/{draft['draft_id']}")
+        self.assertEqual(got["status"], "sent")
+        self.assertEqual(got["sent_message_id"], approved["message_id"])
+
+    def test_restart_during_approval_recovers_via_api(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, "inbox.db")
+            store = InboxStore(db_path=db)
+            store.inboxes.create_inbox(email="agent@dirgha.mail")
+            api = ApiV1(store)
+            api.handle("PATCH", "/api/v1/guard/policy", {}, {"max_messages_per_thread_per_hour": 0}, _admin())
+            _, draft, _ = api.handle(
+                "POST", "/api/v1/inboxes/agent@dirgha.mail/drafts", {},
+                {"to": ["customer@example.com"], "subject": "Draft", "text": "Body"}, _admin(),
+            )
+            status, held, _ = api.handle(
+                "POST", f"/api/v1/inboxes/agent@dirgha.mail/drafts/{draft['draft_id']}/send", {}, {}, _admin()
+            )
+            self.assertEqual(status, 202)
+            original_apply = store._apply_hold_source_locked
+            store._apply_hold_source_locked = mock.Mock(side_effect=KeyboardInterrupt)  # type: ignore[method-assign]
+            with self.assertRaises(KeyboardInterrupt):
+                api.handle("POST", f"/api/v1/guard/holds/{held['hold_id']}/approve", {}, {"reason": "ok"}, _admin())
+            store._apply_hold_source_locked = original_apply  # type: ignore[method-assign]
+            store.close()
+            reopened = InboxStore(db_path=db)
+            try:
+                api2 = ApiV1(reopened)
+                _, hold, _ = api2.handle("GET", f"/api/v1/guard/holds/{held['hold_id']}", {}, {}, _admin())
+                self.assertEqual(hold["status"], "approved")
+                _, got, _ = api2.handle(
+                    "GET", f"/api/v1/inboxes/agent@dirgha.mail/drafts/{draft['draft_id']}", {}, {}, _admin()
+                )
+                self.assertEqual(got["status"], "sent")
+                self.assertEqual(got["sent_message_id"], hold["message_id"])
+            finally:
+                reopened.close()
 
 
 if __name__ == "__main__":
