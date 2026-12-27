@@ -1406,6 +1406,10 @@ class ApiV1:
                 headers=clean_headers or None,
                 from_name=inbox.display_name or None,
             )
+            if code == 202:
+                self._client_id_publish(auth, cid_key, cid_fp, 202, payload)
+                published = True
+                return 202, payload
             if code != 200:
                 raise self._compose_error(payload, "send failed", code)
             thread = self.store.thread(payload["thread"]["id"])
@@ -1484,6 +1488,10 @@ class ApiV1:
                 in_reply_to=message_id,
                 from_name=inbox.display_name or None,
             )
+            if code == 202:
+                self._client_id_publish(auth, cid_key, cid_fp, 202, payload)
+                published = True
+                return 202, payload
             if code != 200:
                 raise self._compose_error(payload, "reply failed", code)
             full = self.store.thread(thread["id"])
@@ -1536,6 +1544,10 @@ class ApiV1:
                 labels=labels,
                 from_name=inbox.display_name or None,
             )
+            if code == 202:
+                self._client_id_publish(auth, cid_key, cid_fp, 202, payload)
+                published = True
+                return 202, payload
             if code != 200:
                 raise self._compose_error(payload, "forward failed", code)
             full = self.store.thread(payload["thread"]["id"])
@@ -1672,6 +1684,7 @@ class ApiV1:
                 "from_name": inbox.display_name or None,
                 "origin": ("draft", draft_id),
             }
+            kwargs["guard_source"] = ("draft", draft_id)
             if reply_thread:
                 code, payload = self.store.compose(
                     inbox.email, ", ".join(rec.to), rec.subject or "(no subject)", text,
@@ -1681,9 +1694,22 @@ class ApiV1:
                 code, payload = self.store.compose(
                     inbox.email, ", ".join(rec.to), rec.subject or "(no subject)", text, **kwargs
                 )
+            if code == 202:
+                with self.store._lock:
+                    held = self.store.drafts.drafts.get(draft_id)
+                    if held is not None and held.status == "sending":
+                        held.status = "held"
+                        held.updated_at = int(time.time())
+                    self.store._persist()
+                payload = dict(payload)
+                payload["draft"] = held.to_dict() if held is not None else None
+                return 202, payload
             if code != 200:
                 if code == 403 and payload.get("code"):
-                    raise ApiError(str(payload["code"]), str(payload.get("error") or "send failed"))
+                    raise ApiError(
+                        str(payload["code"]), str(payload.get("error") or "send failed"),
+                        extra={"reason": payload.get("reason"), "decision": payload.get("decision")},
+                    )
                 raise ApiError("invalid_request", str(payload.get("error") or "send failed"))
             thread = self.store.thread(payload["thread"]["id"])
             assert thread is not None
@@ -1736,6 +1762,118 @@ class ApiV1:
             rec = self.store.scheduled.cancel(schedule_id)
             self.store._persist()
         return 200, {"ok": True, "scheduled": rec.to_dict()}
+
+    # ---- send guard -------------------------------------------------------
+    def _hold_visible(self, auth: AuthContext, hold: Any) -> bool:
+        if auth.is_admin:
+            return True
+        key = auth.key
+        if key is None:
+            return False
+        if key.scope.get("kind") == "org":
+            return True
+        return hold.inbox_id.lower() == str(key.scope.get("inbox_id") or "").lower()
+
+    def _guard_hold(self, auth: AuthContext, hold_id: str) -> Any:
+        hold = self.store.guard.get_hold(hold_id)
+        if not self._hold_visible(auth, hold):
+            raise ApiError("not_found", f"Hold {hold_id!r} was not found.")
+        return hold
+
+    def get_guard_policy(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, Any]:
+        self._require(auth, "guard_read")
+        inbox_id = _first(query, "inbox_id") or None
+        scoped = False
+        if not auth.is_admin:
+            key = auth.key
+            assert key is not None
+            if key.scope.get("kind") == "inbox":
+                own = str(key.scope.get("inbox_id") or "")
+                if inbox_id is not None and inbox_id.strip().lower() != own.lower():
+                    raise ApiError("forbidden", "An inbox-scoped key can only read its own inbox's guard policy.")
+                inbox_id = own
+                scoped = True
+        if inbox_id is not None:
+            inbox = self.store.inboxes.get(inbox_id.strip())
+            inbox_id = inbox.inbox_id
+        guard = self.store.guard
+        inboxes = (
+            {inbox_id: guard.policy_for(inbox_id)}
+            if scoped and inbox_id
+            else {key: guard.policy_for(key) for key in guard.inbox_policies}
+        )
+        return 200, {
+            "policy": guard.policy_for(inbox_id),
+            "org": guard.policy_for(None),
+            "inboxes": inboxes,
+        }
+
+    def update_guard_policy(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, Any]:
+        self._require(auth, "guard_update")
+        inbox_id = body.get("inbox_id")
+        if inbox_id is not None:
+            if not isinstance(inbox_id, str) or not inbox_id.strip():
+                raise ApiError("invalid_parameter", "inbox_id must be a non-empty string.")
+            inbox = self.store.inboxes.get(inbox_id.strip())
+            inbox_id = inbox.inbox_id
+        if not auth.is_admin:
+            key = auth.key
+            assert key is not None
+            if key.scope.get("kind") == "inbox":
+                own = str(key.scope.get("inbox_id") or "")
+                if inbox_id is None or inbox_id != own:
+                    raise ApiError("forbidden", "An inbox-scoped key can only change its own inbox's guard policy.")
+        changes = {k: v for k, v in body.items() if k != "inbox_id"}
+        updated = self.store.guard.update_policy(changes, inbox_id=inbox_id)
+        self.store.emit_event(
+            "guard.policy_updated", {"inbox_id": inbox_id, "policy": updated}, inbox_id=inbox_id
+        )
+        self.store._persist()
+        return 200, {"policy": updated, "inbox_id": inbox_id}
+
+    def list_guard_holds(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, Any]:
+        self._require(auth, "guard_read")
+        limit = _limit(query)
+        status = _first(query, "status") or None
+        inbox_id = _first(query, "inbox_id") or None
+        if not auth.is_admin:
+            key = auth.key
+            assert key is not None
+            if key.scope.get("kind") == "inbox":
+                inbox_id = str(key.scope.get("inbox_id") or "")
+        holds = self.store.guard.list_holds(status=status, inbox_id=inbox_id, limit=limit)
+        return 200, {"count": len(holds), "holds": [h.to_dict() for h in holds]}
+
+    def get_guard_hold(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], hold_id: str) -> tuple[int, Any]:
+        self._require(auth, "guard_read")
+        return 200, self._guard_hold(auth, hold_id).to_dict()
+
+    def _decision_reason(self, body: dict[str, Any]) -> str:
+        reason = body.get("reason")
+        if reason is None:
+            reason = ""
+        if not isinstance(reason, str) or len(reason) > 1000:
+            raise ApiError("invalid_parameter", "reason must be a string of at most 1000 characters.")
+        return reason
+
+    def approve_guard_hold(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], hold_id: str) -> tuple[int, Any]:
+        self._require(auth, "guard_update")
+        self._guard_hold(auth, hold_id)
+        reason = self._decision_reason(body)
+        code, payload = self.store.approve_hold(hold_id, auth.actor, reason)
+        if code != 200:
+            raise ApiError(
+                str(payload.get("code") or "message_rejected"), str(payload.get("error") or "send failed"),
+                extra={"hold": payload["hold"]} if payload.get("hold") else None,
+            )
+        return 200, payload
+
+    def reject_guard_hold(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], hold_id: str) -> tuple[int, Any]:
+        self._require(auth, "guard_update")
+        self._guard_hold(auth, hold_id)
+        reason = self._decision_reason(body)
+        rec = self.store.reject_hold(hold_id, auth.actor, reason)
+        return 200, {"ok": True, "hold": rec.to_dict()}
 
     # ---- threads ----------------------------------------------------------
     def list_threads(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str) -> tuple[int, Any]:
@@ -2084,6 +2222,12 @@ ROUTES: tuple[tuple[str, str, str], ...] = (
     ("GET", "inboxes/{inbox_id}/messages/{message_id}/security", "get_security_verdict"),
     ("POST", "inboxes/{inbox_id}/messages/{message_id}/security/release", "release_message"),
     ("POST", "inboxes/{inbox_id}/messages/{message_id}/security/feedback", "submit_security_feedback"),
+    ("GET", "guard/policy", "get_guard_policy"),
+    ("PATCH", "guard/policy", "update_guard_policy"),
+    ("GET", "guard/holds", "list_guard_holds"),
+    ("GET", "guard/holds/{hold_id}", "get_guard_hold"),
+    ("POST", "guard/holds/{hold_id}/approve", "approve_guard_hold"),
+    ("POST", "guard/holds/{hold_id}/reject", "reject_guard_hold"),
     ("GET", "inboxes/{inbox_id}/drafts", "list_drafts"),
     ("POST", "inboxes/{inbox_id}/drafts", "create_draft"),
     ("GET", "inboxes/{inbox_id}/drafts/{draft_id}", "get_draft"),

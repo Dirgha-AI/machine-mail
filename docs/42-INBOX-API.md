@@ -406,7 +406,9 @@ Event types: `message.received`, `message.received.spam`,
 `message.replied`, `message.labeled`, `message.deleted`, `security.held`,
 `security.monitored`, `security.released`, `security.feedback`,
 `inbox.created`, `inbox.updated`, `inbox.deleted`, `api_key.created`,
-`api_key.revoked` and `webhook.test`.
+`api_key.revoked`, `scheduled.sent`, `scheduled.failed`, `scheduled.held`,
+`guard.held`, `guard.refused`, `guard.approved`, `guard.rejected`,
+`guard.failed`, `guard.policy_updated` and `webhook.test`.
 
 Each delivery is a `POST` with a JSON body:
 
@@ -541,6 +543,87 @@ and a failed request releases the key so it can be retried. Before an
 again (permission, inbox scope, webhook or thread visibility), so a key whose
 permissions were revoked or narrowed cannot keep reading a cached response.
 
+## Send guard
+
+| Method | Path | Permission |
+|---|---|---|
+| `GET` | `/guard/policy` | `guard_read` |
+| `PATCH` | `/guard/policy` | `guard_update` |
+| `GET` | `/guard/holds` | `guard_read` |
+| `GET` | `/guard/holds/{hold_id}` | `guard_read` |
+| `POST` | `/guard/holds/{hold_id}/approve` | `guard_update` |
+| `POST` | `/guard/holds/{hold_id}/reject` | `guard_update` |
+
+Every outbound send (a new message to an external recipient or a reply) is
+evaluated against the send guard policy before it is stored. The policy is
+organization-wide with optional per-inbox overrides:
+
+```json
+{
+  "enabled": true,
+  "paused": false,
+  "max_sends_per_hour": 100,
+  "max_sends_per_day": 1000,
+  "max_recipients_per_message": 50,
+  "max_messages_per_thread_per_hour": 10
+}
+```
+
+`paused` is the kill switch: it refuses every outbound send with reason
+`guard_paused`. The organization pause is authoritative — an inbox override
+can pause its own inbox but can never unpause a paused organization.
+`enabled: false` turns the guard off. `max_recipients_per_message` refuses
+with `recipient_limit`; `max_sends_per_hour` and `max_sends_per_day` refuse
+with `rate_ceiling` and `daily_budget`; `max_messages_per_thread_per_hour` is
+loop detection — when the inbox has already sent that many messages to the
+same recipient in the last hour the send is held for approval with reason
+`loop_detected`. A `null` limit disables that check. Budgets count only
+outbound mail (messages in Sent and replies) created inside the window, never
+inbound mail or future-dated messages, and every recipient check covers To,
+Cc and Bcc.
+
+`GET /guard/policy` returns `policy` (for `?inbox_id=` when given), `org` and
+the per-inbox overrides in `inboxes`. An unknown `inbox_id` is `404 not_found`;
+an inbox-scoped key is pinned to its own inbox (another inbox is `403
+forbidden`) and only sees its own inbox in `inboxes`. `PATCH /guard/policy`
+takes any subset of the policy fields plus an optional `inbox_id` to update
+one inbox's override; an inbox-scoped key can only change its own inbox's
+policy.
+
+A decision has the shape:
+
+```json
+{"decision": "allow | hold_for_approval | refuse", "reason": "ok | guard_disabled | guard_paused | recipient_limit | rate_ceiling | daily_budget | loop_detected | hold_limit", "message": "...", "evidence": {}}
+```
+
+A refused send returns `403 message_rejected` with `reason` and `decision` on
+the error object. A held send returns `202` with `held: true`, `hold_id` and
+`decision`; nothing is sent until a key with `guard_update` calls
+`POST /guard/holds/{hold_id}/approve` (the message is then sent with the
+guard bypassed, its original folder and outbound list checks preserved, and
+the hold records `thread_id`, `message_id`, `decided_by` and `reason`) or
+`POST /guard/holds/{hold_id}/reject` (the hold becomes `rejected`). Deciding
+a hold that is not `pending` is `400 invalid_request`, and a hold is claimed
+atomically before the send so concurrent decisions produce exactly one
+message. An approved hold whose send is refused (for example the recipient
+was blocked in the meantime) becomes `failed` with `error`. Holds are
+persisted before the `202` is returned. At most 500 holds are kept: adding a
+hold prunes the oldest decided holds first, and when every hold is still
+pending the send is refused with reason `hold_limit`. `GET /guard/holds`
+lists holds newest first with `status`, `inbox_id` and `limit` filters; an
+inbox-scoped key only sees its own inbox's holds. Guard events (`guard.held`,
+`guard.refused`, `guard.approved`, `guard.rejected`, `guard.failed`,
+`guard.policy_updated`) are recorded in the event log and dispatched to
+webhooks.
+
+A held draft or scheduled send keeps its source: the hold carries
+`source_type` (`draft` or `scheduled`) and `source_id`. The draft or schedule
+is `held` while the hold is pending; approval marks it `sent` with the
+resulting `thread_id` and `message_id`, rejection returns a draft to `draft`
+and marks a schedule `failed` (`error: "hold rejected"`), and a failed
+approval does the same. A held scheduled send emits `scheduled.held`; its
+approval emits `scheduled.sent` and its rejection `scheduled.failed`.
+
 ## Organization
 
 `GET /organizations` (`org_read`) returns the organization id, inbox count,
@@ -577,8 +660,9 @@ Every v1 error is one JSON object:
 Inbox resources, API keys and settings live in the store snapshot under the
 `inboxes` key (schema version 3); allow/block lists live under `lists`,
 security verdicts and events under `security`, webhook subscriptions,
-deliveries and the event log under `webhooks`, and drafts, scheduled sends
-and idempotency records under `drafts`, `scheduled` and `idempotency`. A
+deliveries and the event log under `webhooks`, drafts, scheduled sends and
+idempotency records under `drafts`, `scheduled` and `idempotency`, and the
+send guard policy and holds under `guard`. A
 version-2 database migrates forward on open (`inbox/migrations.py`,
 `migrate_2_to_3`); an older build refuses a version-3 snapshot instead of
 dropping the new state. Top-level snapshot keys this build does not know are
@@ -587,5 +671,5 @@ carried through a save unchanged.
 ## Verification
 
 ```bash
-python3 -m unittest tests.test_inbox_api_v1 tests.test_inbox_lists tests.test_inbox_security tests.test_inbox_webhooks tests.test_inbox_drafts tests.test_migrations
+python3 -m unittest tests.test_inbox_api_v1 tests.test_inbox_lists tests.test_inbox_security tests.test_inbox_webhooks tests.test_inbox_drafts tests.test_inbox_guard tests.test_migrations
 ```

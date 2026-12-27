@@ -20,6 +20,8 @@ from .avatars import AvatarRegistry
 from .demo import ORG, QUARANTINED, VERIFIED_MACHINE, build_demo_threads
 from .drafts import DraftStore, IdempotencyStore, ScheduledStore, start_scheduler
 from .fts import FtsIndex, clamp_limit, fts5_available, scan_search
+from .errors import ApiError
+from .guard import MAX_HOLDS, GuardDecision, GuardStore
 from .inboxes import InboxRegistry
 from .lists import ListStore
 from .migrations import SCHEMA_VERSION, migrate_snapshot
@@ -41,7 +43,7 @@ _KNOWN_SNAPSHOT_KEYS = frozenset(
     {
         "schema_version", "schema_history", "org", "threads", "events", "outbox",
         "next_uid", "paid", "avatars", "verification", "inboxes", "lists", "security",
-        "webhooks", "drafts", "scheduled", "idempotency",
+        "webhooks", "drafts", "scheduled", "idempotency", "guard",
     }
 )
 
@@ -253,6 +255,8 @@ class InboxStore:
         self.drafts = DraftStore()
         self.scheduled = ScheduledStore()
         self.idempotency = IdempotencyStore()
+        # Outbound send guard: policies, budgets, loop detection and holds.
+        self.guard = GuardStore()
         # Top-level snapshot keys this build does not know (a newer build's
         # state) are carried through a save instead of being dropped.
         self._extra_snapshot: dict[str, Any] = {}
@@ -337,6 +341,7 @@ class InboxStore:
             "drafts": self.drafts.to_dict(),
             "scheduled": self.scheduled.to_dict(),
             "idempotency": self.idempotency.to_dict(),
+            "guard": self.guard.to_dict(),
             **{k: v for k, v in self._extra_snapshot.items() if k not in _KNOWN_SNAPSHOT_KEYS},
         }
 
@@ -392,6 +397,7 @@ class InboxStore:
         self.drafts = DraftStore.from_dict(snap.get("drafts"))
         self.scheduled = ScheduledStore.from_dict(snap.get("scheduled"))
         self.idempotency = IdempotencyStore.from_dict(snap.get("idempotency"))
+        self.guard = GuardStore.from_dict(snap.get("guard"))
 
     def _persist(self) -> None:
         if self.persistence is not None:
@@ -1177,7 +1183,8 @@ class InboxStore:
                 labels: list[str] | None = None, headers: dict[str, str] | None = None,
                 in_reply_to: str | None = None, references: list[str] | None = None,
                 from_name: str | None = None, inbound: bool = False,
-                origin: tuple[str, str] | None = None) -> tuple[int, dict[str, Any]]:
+                origin: tuple[str, str] | None = None,
+                skip_guard: bool = False, guard_source: tuple[str, str] | None = None) -> tuple[int, dict[str, Any]]:
         """Compose a new thread or reply.
 
         ``folder`` (optional) pins the new thread's folder ("inbox"/"sent"/
@@ -1195,6 +1202,9 @@ class InboxStore:
         ``origin`` links a message to the draft, scheduled send or approval
         that produced it (``{"type": ..., "id": ...}`` on the message), so an
         interrupted send can be reconciled on startup instead of repeated.
+        ``skip_guard=True`` bypasses the send guard (used when an approved hold
+        is sent); ``guard_source`` records the draft or scheduled send a hold
+        belongs to.
         """
         subject = (subject or "").strip()
         to_addr = (to_addr or "").strip()
@@ -1224,6 +1234,20 @@ class InboxStore:
                 blocked = self._outbound_list_error(reply_sender, reply_recipients)
                 if blocked is not None:
                     return blocked
+                if not skip_guard:
+                    guard_fields = {
+                        "to": address_keys(to_addr), "cc": address_keys(cc), "bcc": address_keys(bcc),
+                        "subject": subject, "text": body or "", "html": html,
+                        "labels": list(clean_labels), "headers": dict(clean_headers),
+                        "attachments": [str(m.get("hash")) for m in metas if isinstance(m, dict) and m.get("hash")],
+                        "in_reply_to": in_reply_to or (thread["messages"][-1]["id"] if thread.get("messages") else None),
+                        "references": list(references or []), "reply_to_thread": thread["id"],
+                    }
+                    guard_result = self._guard_check(
+                        reply_sender, reply_recipients, subject, guard_fields, source=guard_source
+                    )
+                    if guard_result is not None:
+                        return guard_result
                 n = len(thread["messages"]) + 1
                 parent_id = in_reply_to or thread["messages"][-1]["id"]
                 msg = {
@@ -1283,6 +1307,21 @@ class InboxStore:
                 )
                 if blocked is not None:
                     return blocked
+                if target_folder == "sent" and not skip_guard:
+                    guard_fields = {
+                        "to": address_keys(to_addr), "cc": address_keys(cc), "bcc": address_keys(bcc),
+                        "subject": subject, "text": body or "", "html": html,
+                        "labels": list(clean_labels), "headers": dict(clean_headers),
+                        "attachments": [str(m.get("hash")) for m in metas if isinstance(m, dict) and m.get("hash")],
+                        "in_reply_to": in_reply_to, "references": list(references or []),
+                        "folder": target_folder,
+                    }
+                    guard_result = self._guard_check(
+                        sender, address_keys(to_addr) + address_keys(cc) + address_keys(bcc), subject, guard_fields,
+                        source=guard_source,
+                    )
+                    if guard_result is not None:
+                        return guard_result
             if target_folder == "inbox":
                 clean_labels, event_name, rejected, security_verdict = self._inbound_classification(
                     sender, to_addr, subject, body or "", html=html, headers=clean_headers,
@@ -1409,6 +1448,239 @@ class InboxStore:
             self._persist()
             return 200, {"ok": True, "thread": self._thread_summary(thread), "message": msg}
 
+    def _guard_counts(self, inbox: Any, recipients: list[str], now: int) -> tuple[int, int, int]:
+        """(sent last hour, sent last day, sent to these recipients last hour)."""
+        addresses = {a.lower() for a in inbox.addresses()}
+        hour_ago = now - 3600
+        day_ago = now - 86400
+        sent_hour = sent_day = recipient_recent = 0
+        targets = {r.lower() for r in recipients}
+        for thread in self.threads:
+            folder = str(thread.get("folder") or "inbox").strip().lower()
+            for message in thread.get("messages") or []:
+                outbound = folder == "sent" or str(message.get("intent") or "") == "mail.reply.v1"
+                if not outbound:
+                    continue
+                sender_keys = address_keys(message.get("from"))
+                if not any(key in addresses for key in sender_keys):
+                    continue
+                ts = int(message.get("created_at") or 0)
+                if ts > now:
+                    continue
+                if ts >= day_ago:
+                    sent_day += 1
+                if ts >= hour_ago:
+                    sent_hour += 1
+                    to_keys = set(
+                        address_keys(message.get("to"))
+                        + address_keys(message.get("cc"))
+                        + address_keys(message.get("bcc"))
+                    )
+                    if targets & to_keys:
+                        recipient_recent += 1
+        return sent_hour, sent_day, recipient_recent
+
+    def _guard_check(
+        self, sender: str, recipients: list[str], subject: str, fields: dict[str, Any],
+        *, source: tuple[str, str] | None = None,
+    ) -> tuple[int, dict[str, Any]] | None:
+        """Evaluate the send guard; returns a refusal/hold response or None to allow."""
+        now = int(__import__("time").time())
+        inbox = self.inboxes._find(sender)
+        inbox_id = inbox.inbox_id if inbox is not None else None
+        sent_hour, sent_day, recipient_recent = (
+            self._guard_counts(inbox, recipients, now) if inbox is not None else (0, 0, 0)
+        )
+        decision = self.guard.evaluate(
+            inbox_id, recipients, subject,
+            sent_last_hour=sent_hour, sent_last_day=sent_day, recipient_recent=recipient_recent, now=now,
+        )
+        if decision.decision == "allow":
+            return None
+        if decision.decision == "refuse":
+            self.emit_event(
+                "guard.refused",
+                {"inbox_id": inbox_id, "decision": decision.to_dict(), "recipients": recipients, "subject": subject},
+                inbox_id=inbox_id,
+            )
+            self._persist()
+            return 403, {
+                "error": f"message rejected: {decision.message}",
+                "code": "message_rejected",
+                "reason": decision.reason,
+                "decision": decision.to_dict(),
+            }
+        try:
+            hold = self.guard.add_hold(
+                inbox_id or "", fields, decision, now=now,
+                source_type=source[0] if source else None, source_id=source[1] if source else None,
+            )
+        except ApiError as exc:
+            refusal = GuardDecision("refuse", "hold_limit", exc.message, {"limit": MAX_HOLDS})
+            self.emit_event(
+                "guard.refused",
+                {"inbox_id": inbox_id, "decision": refusal.to_dict(), "recipients": recipients, "subject": subject},
+                inbox_id=inbox_id,
+            )
+            self._persist()
+            return 403, {
+                "error": f"message rejected: {exc.message}",
+                "code": "message_rejected",
+                "reason": "hold_limit",
+                "decision": refusal.to_dict(),
+            }
+        self.emit_event(
+            "guard.held",
+            {"hold_id": hold.hold_id, "inbox_id": inbox_id, "decision": decision.to_dict()},
+            inbox_id=inbox_id,
+        )
+        self._persist()
+        return 202, {"ok": True, "held": True, "hold_id": hold.hold_id, "decision": decision.to_dict()}
+
+    def _apply_hold_source_locked(self, hold: Any, ts: int) -> None:
+        """Update the draft or scheduled send a hold belongs to (caller holds the lock)."""
+        if hold.source_type == "draft" and hold.source_id:
+            rec = self.drafts.drafts.get(hold.source_id)
+            if rec is not None:
+                if hold.status == "approved":
+                    self.drafts.mark_sent(hold.source_id, thread_id=hold.thread_id, message_id=hold.message_id, now=ts)
+                elif rec.status == "held":
+                    rec.status = "draft"
+                    rec.updated_at = ts
+        elif hold.source_type == "scheduled" and hold.source_id:
+            rec = self.scheduled.items.get(hold.source_id)
+            if rec is not None and rec.status == "held":
+                rec.sent_at = ts
+                if hold.status == "approved":
+                    rec.status = "sent"
+                    rec.thread_id = hold.thread_id
+                    rec.message_id = hold.message_id
+                else:
+                    rec.status = "failed"
+                    rec.error = hold.error or ("hold rejected" if hold.status == "rejected" else "hold failed")
+
+    def approve_hold(self, hold_id: str, actor: str, reason: str = "") -> tuple[int, dict[str, Any]]:
+        """Send a held message (bypassing the guard) and mark the hold approved."""
+        with self._lock:
+            hold = self.guard.get_hold(hold_id)
+            if hold.status != "pending":
+                raise ApiError("invalid_request", f"Hold {hold_id!r} is {hold.status}.")
+            hold = self.guard.claim_hold(hold_id)
+            fields = dict(hold.fields)
+            inbox = self.inboxes._find(hold.inbox_id)
+            inbox_email = inbox.email if inbox is not None else None
+            display_name = inbox.display_name if inbox is not None else ""
+            inbox_id = hold.inbox_id
+        if inbox_email is None:
+            with self._lock:
+                hold = self.guard.holds[hold_id]
+                ts = int(__import__("time").time())
+                hold.status = "failed"
+                hold.error = "inbox not found"
+                hold.decided_at = ts
+                hold.decided_by = actor
+                hold.reason = reason
+                self._apply_hold_source_locked(hold, ts)
+                self._persist()
+            self.emit_event(
+                "guard.failed", {"hold_id": hold_id, "error": hold.error, "actor": actor}, inbox_id=inbox_id
+            )
+            return 403, {"error": hold.error, "code": "message_rejected", "hold": hold.to_dict()}
+        kwargs: dict[str, Any] = {
+            "attachments": fields.get("attachments") or None,
+            "cc": ", ".join(fields.get("cc") or []) or None,
+            "bcc": ", ".join(fields.get("bcc") or []) or None,
+            "html": fields.get("html"),
+            "labels": fields.get("labels") or None,
+            "headers": fields.get("headers") or None,
+            "in_reply_to": fields.get("in_reply_to"),
+            "references": fields.get("references") or None,
+            "from_name": display_name or None,
+            "skip_guard": True,
+        }
+        folder = fields.get("folder")
+        if folder in ("inbox", "sent", "drafts"):
+            kwargs["folder"] = folder
+        try:
+            if fields.get("reply_to_thread"):
+                code, payload = self.compose(
+                    inbox_email, ", ".join(fields.get("to") or []), fields.get("subject") or "(no subject)",
+                    fields.get("text") or "", reply_to_thread=str(fields["reply_to_thread"]), **kwargs,
+                )
+            else:
+                code, payload = self.compose(
+                    inbox_email, ", ".join(fields.get("to") or []), fields.get("subject") or "(no subject)",
+                    fields.get("text") or "", **kwargs,
+                )
+        except Exception as exc:  # noqa: BLE001 - a failed approval must finalize the hold
+            code, payload = 500, {"error": f"send failed: {exc}"}
+        with self._lock:
+            hold = self.guard.holds.get(hold_id)
+            if hold is None:
+                raise ApiError("not_found", f"Hold {hold_id!r} was not found.")
+            ts = int(__import__("time").time())
+            hold.decided_at = ts
+            hold.decided_by = actor
+            hold.reason = reason
+            if code == 200:
+                hold.status = "approved"
+                hold.thread_id = payload["thread"]["id"]
+                message_id = (payload.get("message") or {}).get("id")
+                if not message_id:
+                    thread = next((t for t in self.threads if t.get("id") == hold.thread_id), None)
+                    if thread is not None and thread.get("messages"):
+                        message_id = thread["messages"][-1]["id"]
+                hold.message_id = message_id
+            else:
+                hold.status = "failed"
+                hold.error = str(payload.get("error") or f"send failed ({code})")
+            self._apply_hold_source_locked(hold, ts)
+            self._persist()
+        self.emit_event(
+            "guard.approved" if hold.status == "approved" else "guard.failed",
+            {"hold_id": hold_id, "thread_id": hold.thread_id, "message_id": hold.message_id, "actor": actor},
+            inbox_id=hold.inbox_id,
+        )
+        if hold.source_type == "scheduled":
+            outcome: dict[str, Any] = {
+                "schedule_id": hold.source_id, "status": "sent" if hold.status == "approved" else "failed",
+            }
+            if hold.status == "approved":
+                outcome["thread_id"] = hold.thread_id
+                outcome["message_id"] = hold.message_id
+            else:
+                outcome["error"] = hold.error
+            self.emit_event(
+                "scheduled.sent" if hold.status == "approved" else "scheduled.failed", outcome, inbox_id=hold.inbox_id
+            )
+        if hold.status == "failed":
+            return 403, {"error": hold.error, "code": "message_rejected", "hold": hold.to_dict()}
+        return 200, {"ok": True, "hold": hold.to_dict(), "thread_id": hold.thread_id, "message_id": hold.message_id}
+
+    def reject_hold(self, hold_id: str, actor: str, reason: str = "") -> Any:
+        with self._lock:
+            hold = self.guard.get_hold(hold_id)
+            if hold.status != "pending":
+                raise ApiError("invalid_request", f"Hold {hold_id!r} is {hold.status}.")
+            hold = self.guard.claim_hold(hold_id)
+            ts = int(__import__("time").time())
+            hold.status = "rejected"
+            hold.decided_at = ts
+            hold.decided_by = actor
+            hold.reason = reason
+            self._apply_hold_source_locked(hold, ts)
+            self._persist()
+        self.emit_event(
+            "guard.rejected", {"hold_id": hold_id, "actor": actor, "reason": reason}, inbox_id=hold.inbox_id
+        )
+        if hold.source_type == "scheduled":
+            self.emit_event(
+                "scheduled.failed",
+                {"schedule_id": hold.source_id, "status": "failed", "error": "hold rejected"},
+                inbox_id=hold.inbox_id,
+            )
+        return hold
+
     def _thread_for_inbox_message(self, inbox: Any, message_id: str) -> str | None:
         """Thread id holding ``message_id`` when that message belongs to ``inbox``."""
         own = {a.lower() for a in inbox.addresses()} if inbox is not None else set()
@@ -1480,13 +1752,15 @@ class InboxStore:
     def _finish_scheduled(
         self, schedule_id: str, ts: int, status: str, *, inbox_id: str | None,
         thread_id: str | None = None, message_id: str | None = None, error: str | None = None,
+        hold_id: str | None = None,
     ) -> dict[str, Any]:
         """Finalize a claimed schedule, persist it and emit its outcome event."""
         with self._lock:
             rec = self.scheduled.items.get(schedule_id)
             if rec is not None:
                 rec.status = status
-                rec.sent_at = ts
+                if status in ("sent", "failed"):
+                    rec.sent_at = ts
                 rec.error = error
                 if thread_id is not None:
                     rec.thread_id = thread_id
@@ -1497,9 +1771,14 @@ class InboxStore:
         if status == "sent":
             outcome["thread_id"] = thread_id
             outcome["message_id"] = message_id
+        elif status == "held":
+            outcome["hold_id"] = hold_id
         else:
             outcome["error"] = error
-        self.emit_event("scheduled.sent" if status == "sent" else "scheduled.failed", outcome, inbox_id=inbox_id)
+        event = {"sent": "scheduled.sent", "failed": "scheduled.failed", "held": "scheduled.held"}.get(
+            status, "scheduled.failed"
+        )
+        self.emit_event(event, outcome, inbox_id=inbox_id)
         return outcome
 
     def flush_scheduled(self, now: int | None = None) -> list[dict[str, Any]]:
@@ -1558,6 +1837,7 @@ class InboxStore:
                 "references": args["references"] or None,
                 "from_name": args["display_name"] or None,
                 "origin": ("scheduled", schedule_id),
+                "guard_source": ("scheduled", schedule_id),
             }
             try:
                 if args["reply_thread"]:
@@ -1582,7 +1862,11 @@ class InboxStore:
                         thread_id=found[0], message_id=found[1],
                     ))
                     continue
-            if code == 200:
+            if code == 202:
+                outcomes.append(self._finish_scheduled(
+                    schedule_id, ts, "held", inbox_id=args["inbox_id"], hold_id=str(payload.get("hold_id") or ""),
+                ))
+            elif code == 200:
                 thread_id = payload["thread"]["id"]
                 message_id = (payload.get("message") or {}).get("id") or payload["thread"]["messages"][-1]["id"]
                 outcomes.append(self._finish_scheduled(
