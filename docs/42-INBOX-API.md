@@ -508,7 +508,9 @@ composed and the claim is persisted, so concurrent flushes send it once; the
 composed message carries an `origin` link to the schedule, and a schedule
 left `sending` by an interrupted process is reconciled on the next store open
 before the scheduler starts (message found: `sent` with its thread and
-message ids; not found: back to `scheduled`). A send that fails (blocked
+message ids; not found: back to `scheduled`). A compose that raises or
+reports an error after committing the message is finalized as `sent` from
+the origin link instead of `failed`. A send that fails (blocked
 recipient, deactivated inbox, missing thread) is recorded as `failed` with
 `error` and emits `scheduled.failed`. `DELETE .../scheduled/{schedule_id}`
 cancels a scheduled send (`400 invalid_request` when it is not `scheduled`).

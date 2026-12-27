@@ -1571,6 +1571,17 @@ class InboxStore:
                     )
             except Exception as exc:  # noqa: BLE001 - a failed send must not wedge the schedule
                 code, payload = 500, {"error": f"send failed: {exc}"}
+            if code != 200:
+                # The compose may have committed the message before raising or
+                # reporting an error: an origin-linked message means it was sent.
+                with self._lock:
+                    found = self._find_origin_message("scheduled", schedule_id)
+                if found is not None:
+                    outcomes.append(self._finish_scheduled(
+                        schedule_id, ts, "sent", inbox_id=args["inbox_id"],
+                        thread_id=found[0], message_id=found[1],
+                    ))
+                    continue
             if code == 200:
                 thread_id = payload["thread"]["id"]
                 message_id = (payload.get("message") or {}).get("id") or payload["thread"]["messages"][-1]["id"]

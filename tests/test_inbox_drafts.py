@@ -437,6 +437,37 @@ class TestStoreScheduled(unittest.TestCase):
             finally:
                 reopened.close()
 
+    def test_post_commit_exception_finalizes_scheduled_as_sent(self) -> None:
+        rec, _ = self.store.scheduled.schedule("agent@dirgha.mail", self._fields(), send_at=1000, now=100)
+        original_compose = self.store.compose
+
+        def compose_then_raise(*args, **kwargs):
+            original_compose(*args, **kwargs)
+            raise RuntimeError("boom after commit")
+
+        self.store.compose = compose_then_raise  # type: ignore[method-assign]
+        outcomes = self.store.flush_scheduled(now=1000)
+        self.store.compose = original_compose  # type: ignore[method-assign]
+        self.assertEqual(len(outcomes), 1)
+        self.assertEqual(outcomes[0]["status"], "sent")
+        sent = self.store.scheduled.get(rec.schedule_id)
+        self.assertEqual(sent.status, "sent")
+        self.assertEqual(sent.thread_id, outcomes[0]["thread_id"])
+        self.assertEqual(sent.message_id, outcomes[0]["message_id"])
+        self.assertEqual(self.store.flush_scheduled(now=1000), [])
+        # A compose that commits and then reports an error is also finalized as sent.
+        rec2, _ = self.store.scheduled.schedule("agent@dirgha.mail", self._fields(subject="Second"), send_at=1000, now=100)
+
+        def compose_then_fail(*args, **kwargs):
+            original_compose(*args, **kwargs)
+            return 500, {"error": "late failure"}
+
+        self.store.compose = compose_then_fail  # type: ignore[method-assign]
+        outcomes = self.store.flush_scheduled(now=1000)
+        self.store.compose = original_compose  # type: ignore[method-assign]
+        self.assertEqual(outcomes[0]["status"], "sent")
+        self.assertEqual(self.store.scheduled.get(rec2.schedule_id).status, "sent")
+
     def test_interrupted_scheduled_claim_returns_to_scheduled(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = os.path.join(tmp, "inbox.db")
