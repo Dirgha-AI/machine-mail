@@ -1,5 +1,7 @@
 # Changelog - Postboxd (`MIMP`)
 
+Version and tag history: `pyproject.toml` is `0.1.1`. Tags `v0.1.0` and `v0.1.1` (21 December 2026) are the public line. Tags `v0.2.0`–`v0.6.1` (19–21 December 2026) are pre-release iterations kept below as history. The `v0.1.1` GitHub release is a draft, not published.
+
 ## [Unreleased]
 
 Waves R1–R6 on main after v0.1.1. No version bump; final release notes await the next tag.
