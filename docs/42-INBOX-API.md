@@ -377,13 +377,22 @@ inbox. `PATCH` validates every field before applying any of them and rejects
 unknown fields.
 
 Subscribing to an event type requires the read permissions that event exposes:
-`message.*` needs `message_read` (and the matching `label_*_read` for the
-`.spam`, `.blocked` and `.unauthenticated` variants), `message.received.held`
-and `security.*` need `security_read`, `inbox.*` needs `inbox_read`,
-`api_key.*` needs `api_key_read`, `guard.*` needs `guard_read` and
-`webhook.test` needs none. A key without those permissions gets
-`missing_permission` when it subscribes to a matching pattern, and `GET /events`
-only returns event types the key may read.
+`message.received`, `message.sent` and `message.replied` need `message_read`;
+`message.labeled` and `message.deleted` carry the full label list and need
+`message_read` plus every label read permission (`label_spam_read`,
+`label_blocked_read`, `label_unauthenticated_read`, `label_trash_read`,
+`security_read`); `message.received.spam` and `message.received.blocked` need
+`message_read` with both `label_spam_read` and `label_blocked_read`;
+`message.received.unauthenticated` needs `label_unauthenticated_read`;
+`message.received.held` needs `security_read` with `label_spam_read` and
+`label_blocked_read`; `message.received.monitored` and `security.*` need
+`security_read`; `inbox.*` needs `inbox_read`; `api_key.*` needs
+`api_key_read`; `guard.*` needs `guard_read`; `webhook.test` needs none. A key
+without those permissions gets `missing_permission` when it subscribes to a
+matching pattern, and `GET /events` only returns event types the key may read.
+The payloads of `message.received`, `message.sent` and `message.replied` never
+include restricted system labels (`spam`, `blocked`, `unauthenticated`,
+`trash`, `held`); those labels appear only in the events gated above.
 
 Event types: `message.received`, `message.received.spam`,
 `message.received.blocked`, `message.received.unauthenticated`,
@@ -416,20 +425,27 @@ subscription keeps its last 50 deliveries (`GET .../deliveries`), and
 delivery record. Deliveries run on a bounded worker pool (4 workers, 100
 pending); beyond that a delivery fails immediately with `delivery queue full`.
 
-Destinations are checked on every attempt: the host is resolved and loopback,
-private, link-local, multicast, reserved and unspecified addresses are refused
-(`destination not allowed`), and redirects are not followed. For local
-development against a loopback receiver set `INBOX_WEBHOOK_ALLOW_PRIVATE=1`
-in the server environment.
+Destinations are checked on every attempt: the host is resolved once and
+loopback, private, link-local, multicast, reserved and unspecified addresses
+are refused (`destination not allowed`); the connection is then made to that
+validated address with the original `Host` header and TLS server name, so a
+second DNS answer cannot redirect the request (DNS rebinding), and redirects
+are not followed. For local development against a loopback receiver set
+`INBOX_WEBHOOK_ALLOW_PRIVATE=1` in the server environment.
 
 Every event is also appended to a bounded polling log: `GET /events` lists
 events newest first with `limit`, `type` (exact or wildcard), `inbox_id`,
 `before` and `after` filters. An inbox-scoped key only sees its own inbox's
 events, and any key only sees event types it holds the read permissions for.
 Mail events are scoped by direction: inbound mail is attributed to every local
-recipient inbox (To, Cc and Bcc), while sent mail, replies and label changes
-are attributed to the sending inbox. Events are persisted with the mail state
-they describe.
+recipient inbox (To, Cc and Bcc), while sent mail and replies are attributed to
+the sending inbox. A sent message with local Cc or Bcc recipients also emits
+`message.received` for each of those local inboxes, independently of
+`message.sent`. Label and deletion events fan out to every inbox the thread
+belongs to (the sender for outbound threads, every local recipient inbox for
+inbound threads), and a deletion emits `message.deleted` only on the
+false-to-true transition, so repeated deletes do not duplicate it. Events are
+persisted with the mail state they describe.
 
 ## Organization
 

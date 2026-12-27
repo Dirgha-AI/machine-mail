@@ -30,7 +30,7 @@ from .swarm import run_swarm
 from .taxonomy import fence_external
 from .triage import postage_is_locked, triage_message
 from .verification import VerificationCenter
-from .webhooks import WebhookStore
+from .webhooks import WebhookStore, public_labels
 
 ALLOWED_ACTIONS = {"approve", "reject", "refund", "slash"}
 
@@ -962,23 +962,35 @@ class InboxStore:
         except Exception:  # a webhook must never break mail handling
             return []
 
-    def _inbox_id_for_thread(self, thread: dict[str, Any]) -> str | None:
+    def _local_recipient_inbox_ids(self, message: dict[str, Any]) -> list[str]:
+        """Every local inbox addressed by a message's To, Cc or Bcc."""
+        recipients = set(
+            address_keys(message.get("to"))
+            + address_keys(message.get("cc"))
+            + address_keys(message.get("bcc"))
+        )
+        ids: list[str] = []
+        for inbox in self.inboxes.inboxes.values():
+            if recipients & {a.lower() for a in inbox.addresses()}:
+                ids.append(inbox.inbox_id)
+        return ids
+
+    def _inbox_ids_for_thread(self, thread: dict[str, Any]) -> list[str | None]:
+        """Every inbox a thread event belongs to: sender for outbound, all local recipients for inbound."""
         try:
             messages = thread.get("messages") or []
             if str(thread.get("folder") or "") == "sent" or thread.get("replied"):
                 for message in reversed(messages):
                     sender = self.inboxes._find(str(message.get("from") or ""))
                     if sender is not None:
-                        return sender.inbox_id
+                        return [sender.inbox_id]
+            ids: list[str] = []
             for message in messages:
-                recipients = set(
-                    address_keys(message.get("to"))
-                    + address_keys(message.get("cc"))
-                    + address_keys(message.get("bcc"))
-                )
-                for inbox in self.inboxes.inboxes.values():
-                    if recipients & {a.lower() for a in inbox.addresses()}:
-                        return inbox.inbox_id
+                for inbox_id in self._local_recipient_inbox_ids(message):
+                    if inbox_id not in ids:
+                        ids.append(inbox_id)
+            if ids:
+                return ids
             for inbox in self.inboxes.inboxes.values():
                 addresses = {a.lower() for a in inbox.addresses()}
                 for message in messages:
@@ -989,10 +1001,13 @@ class InboxStore:
                         + address_keys(message.get("bcc"))
                     )
                     if any(key in addresses for key in keys):
-                        return inbox.inbox_id
+                        return [inbox.inbox_id]
         except Exception:
-            return None
-        return None
+            return [None]
+        return [None]
+
+    def _inbox_id_for_thread(self, thread: dict[str, Any]) -> str | None:
+        return self._inbox_ids_for_thread(thread)[0]
 
     def _event_inbox_ids(self, event_type: str, thread: dict[str, Any], message: dict[str, Any]) -> list[str | None]:
         """Inboxes an event belongs to: sender for outbound/replies, recipients for inbound."""
@@ -1035,6 +1050,9 @@ class InboxStore:
         except Exception:  # a webhook must never break mail delivery
             pass
         canonical = {"new_mail": "message.received", "new_reply": "message.replied"}.get(event, event)
+        labels = list(message.get("labels") or [])
+        if canonical in ("message.received", "message.replied"):
+            labels = public_labels(labels)
         data = {
             "thread_id": str(thread.get("id") or ""),
             "message_id": str(message.get("id") or ""),
@@ -1043,7 +1061,7 @@ class InboxStore:
             "subject": str(thread.get("subject") or ""),
             "snippet": str(message.get("human_markdown") or "")[:200],
             "folder": str(thread.get("folder") or "inbox"),
-            "labels": list(message.get("labels") or []),
+            "labels": labels,
         }
         for inbox_id in self._event_inbox_ids(canonical, thread, message):
             self.emit_event(canonical, data, inbox_id=inbox_id)
@@ -1322,6 +1340,7 @@ class InboxStore:
                 self._emit_new_mail(event_name, thread, msg)
             elif target_folder == "sent":
                 sender_inbox = self.inboxes._find(sender)
+                sender_inbox_id = sender_inbox.inbox_id if sender_inbox is not None else None
                 self.emit_event(
                     "message.sent",
                     {
@@ -1332,10 +1351,25 @@ class InboxStore:
                         "subject": subject,
                         "snippet": (body or "")[:200],
                         "folder": target_folder,
-                        "labels": list(msg.get("labels") or []),
+                        "labels": public_labels(msg.get("labels") or []),
                     },
-                    inbox_id=sender_inbox.inbox_id if sender_inbox is not None else None,
+                    inbox_id=sender_inbox_id,
                 )
+                # Local Cc/Bcc recipients still receive the message: emit their
+                # inbound events independently of the outbound Sent event.
+                received_data = {
+                    "thread_id": tid,
+                    "message_id": mid,
+                    "from": sender,
+                    "to": to_addr,
+                    "subject": subject,
+                    "snippet": (body or "")[:200],
+                    "folder": target_folder,
+                    "labels": public_labels(msg.get("labels") or []),
+                }
+                for inbox_id in self._local_recipient_inbox_ids(msg):
+                    if inbox_id != sender_inbox_id:
+                        self.emit_event("message.received", received_data, inbox_id=inbox_id)
             self._persist()
             return 200, {"ok": True, "thread": self._thread_summary(thread), "message": msg}
 
@@ -1353,14 +1387,16 @@ class InboxStore:
             thread = next((t for t in self.threads if t["id"] == thread_id), None)
             if thread is None:
                 return 404, {"error": "thread not found"}
+            was_deleted = bool(thread.get("deleted"))
             thread["deleted"] = bool(deleted)
             self._event(thread_id, "trash" if deleted else "restore", "moved to trash" if deleted else "restored")
-            if deleted:
-                self.emit_event(
-                    "message.deleted",
-                    {"thread_id": thread_id, "labels": thread_labels(thread)},
-                    inbox_id=self._inbox_id_for_thread(thread),
-                )
+            if not was_deleted and bool(thread.get("deleted")):
+                for inbox_id in self._inbox_ids_for_thread(thread):
+                    self.emit_event(
+                        "message.deleted",
+                        {"thread_id": thread_id, "labels": thread_labels(thread)},
+                        inbox_id=inbox_id,
+                    )
             self._persist()
             return 200, {"ok": True, "deleted": thread["deleted"]}
 
@@ -1465,18 +1501,19 @@ class InboxStore:
                 message["labels"] = current
             self._sync_thread_labels_locked(thread)
             self._event(thread_id, "labels", f"labels: {', '.join(thread_labels(thread)) or '-'}")
-            inbox_id = self._inbox_id_for_thread(thread)
-            self.emit_event(
-                "message.labeled",
-                {"thread_id": thread_id, "labels": thread_labels(thread)},
-                inbox_id=inbox_id,
-            )
-            if not was_deleted and bool(thread.get("deleted")):
+            inbox_ids = self._inbox_ids_for_thread(thread)
+            for inbox_id in inbox_ids:
                 self.emit_event(
-                    "message.deleted",
+                    "message.labeled",
                     {"thread_id": thread_id, "labels": thread_labels(thread)},
                     inbox_id=inbox_id,
                 )
+                if not was_deleted and bool(thread.get("deleted")):
+                    self.emit_event(
+                        "message.deleted",
+                        {"thread_id": thread_id, "labels": thread_labels(thread)},
+                        inbox_id=inbox_id,
+                    )
             self._persist()
             return 200, {"ok": True, "labels": thread_labels(thread)}
 
@@ -1506,18 +1543,19 @@ class InboxStore:
             message["labels"] = current
             self._sync_thread_labels_locked(thread)
             self._event(thread_id, "labels", f"message {message_id} labels: {', '.join(current) or '-'}")
-            inbox_id = self._inbox_id_for_thread(thread)
-            self.emit_event(
-                "message.labeled",
-                {"thread_id": thread_id, "message_id": message_id, "labels": list(current)},
-                inbox_id=inbox_id,
-            )
-            if not was_deleted and bool(thread.get("deleted")):
+            inbox_ids = self._inbox_ids_for_thread(thread)
+            for inbox_id in inbox_ids:
                 self.emit_event(
-                    "message.deleted",
+                    "message.labeled",
                     {"thread_id": thread_id, "message_id": message_id, "labels": list(current)},
                     inbox_id=inbox_id,
                 )
+                if not was_deleted and bool(thread.get("deleted")):
+                    self.emit_event(
+                        "message.deleted",
+                        {"thread_id": thread_id, "message_id": message_id, "labels": list(current)},
+                        inbox_id=inbox_id,
+                    )
             self._persist()
             return 200, {"ok": True, "labels": list(current), "thread_labels": thread_labels(thread)}
 

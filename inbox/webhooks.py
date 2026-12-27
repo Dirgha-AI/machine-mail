@@ -21,17 +21,17 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import http.client
 import ipaddress
 import json
 import os
 import re
 import secrets
 import socket
+import ssl
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -63,12 +63,28 @@ EVENT_TYPES: tuple[str, ...] = (
     "webhook.test",
 )
 
+#: Restricted system labels and the read permission each one needs.
+RESTRICTED_LABEL_PERMISSIONS: dict[str, str] = {
+    "spam": "label_spam_read",
+    "blocked": "label_blocked_read",
+    "unauthenticated": "label_unauthenticated_read",
+    "trash": "label_trash_read",
+    "held": "security_read",
+}
+_ALL_LABEL_PERMISSIONS = frozenset(RESTRICTED_LABEL_PERMISSIONS.values())
+
 #: Permissions a caller must hold to read or subscribe to each event type.
+#: Events whose payload carries restricted labels require every label read
+#: permission those labels represent, so a subscription or poll can never
+#: reveal a label the key cannot see.
 _EVENT_PERMISSIONS: dict[str, frozenset[str]] = {
-    "message.received.spam": frozenset({"message_read", "label_spam_read"}),
-    "message.received.blocked": frozenset({"message_read", "label_blocked_read"}),
+    "message.received.spam": frozenset({"message_read", "label_spam_read", "label_blocked_read"}),
+    "message.received.blocked": frozenset({"message_read", "label_blocked_read", "label_spam_read"}),
     "message.received.unauthenticated": frozenset({"message_read", "label_unauthenticated_read"}),
-    "message.received.held": frozenset({"security_read"}),
+    "message.received.held": frozenset({"security_read", "label_spam_read", "label_blocked_read"}),
+    "message.received.monitored": frozenset({"security_read"}),
+    "message.labeled": frozenset({"message_read"}) | _ALL_LABEL_PERMISSIONS,
+    "message.deleted": frozenset({"message_read"}) | _ALL_LABEL_PERMISSIONS,
     "security.held": frozenset({"security_read"}),
     "security.monitored": frozenset({"security_read"}),
     "security.released": frozenset({"security_read"}),
@@ -80,6 +96,11 @@ _EVENT_PERMISSIONS: dict[str, frozenset[str]] = {
     "api_key.revoked": frozenset({"api_key_read"}),
     "webhook.test": frozenset(),
 }
+
+
+def public_labels(labels: Any) -> list[str]:
+    """Drop restricted system labels from an event payload that has no label permission gate."""
+    return [str(label) for label in (labels or []) if str(label) not in RESTRICTED_LABEL_PERMISSIONS]
 
 
 def event_permissions(event_type: str) -> frozenset[str]:
@@ -232,29 +253,38 @@ def validate_inbox_ids(value: Any) -> list[str]:
     return out
 
 
-def check_destination(url: str) -> str | None:
-    """Return an error string when ``url`` points at a disallowed destination."""
+def resolve_destination(url: str) -> tuple[str | None, tuple[str, str, int, str] | None]:
+    """Resolve ``url`` once: ``(error, (scheme, host, port, ip))``.
+
+    The caller must connect to the returned ``ip`` while sending the original
+    ``host`` as the Host header and TLS server name, so a second DNS answer
+    cannot redirect the request to a private address (DNS rebinding).
+    """
     try:
         parsed = urllib.parse.urlsplit(url)
+        scheme = (parsed.scheme or "").lower()
         host = parsed.hostname or ""
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        port = parsed.port or (443 if scheme == "https" else 80)
     except ValueError as exc:
-        return f"invalid url: {exc}"
+        return f"invalid url: {exc}", None
     if not host:
-        return "url has no host"
-    if _allow_private():
-        return None
+        return "url has no host", None
+    if scheme not in ("http", "https"):
+        return f"unsupported scheme {scheme!r}", None
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError as exc:
-        return f"cannot resolve {host}: {exc}"
+        return f"cannot resolve {host}: {exc}", None
+    if not infos:
+        return f"cannot resolve {host}", None
+    chosen: str | None = None
     for info in infos:
         raw = info[4][0]
         try:
             ip = ipaddress.ip_address(str(raw).split("%", 1)[0])
         except ValueError:
-            return f"unresolvable address {raw}"
-        if (
+            return f"unresolvable address {raw}", None
+        if not _allow_private() and (
             ip.is_private
             or ip.is_loopback
             or ip.is_link_local
@@ -262,13 +292,36 @@ def check_destination(url: str) -> str | None:
             or ip.is_reserved
             or ip.is_unspecified
         ):
-            return f"destination {ip} is not allowed"
-    return None
+            return f"destination {ip} is not allowed", None
+        if chosen is None:
+            chosen = str(ip)
+    assert chosen is not None
+    return None, (scheme, host, port, chosen)
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
-        raise urllib.error.HTTPError(req.full_url, code, "redirects are not followed", headers, fp)
+def check_destination(url: str) -> str | None:
+    """Return an error string when ``url`` points at a disallowed destination."""
+    error, _target = resolve_destination(url)
+    return error
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS to a validated IP that keeps the original hostname for SNI and certificate checks."""
+
+    def __init__(self, ip: str, port: int, *, server_hostname: str, timeout: float) -> None:
+        super().__init__(ip, port, timeout=timeout, context=ssl.create_default_context())
+        self._server_hostname = server_hostname
+
+    def connect(self) -> None:
+        http.client.HTTPConnection.connect(self)
+        self.sock = self._context.wrap_socket(self.sock, server_hostname=self._server_hostname)
+
+
+def _open_connection(scheme: str, ip: str, port: int, host: str, timeout: float) -> http.client.HTTPConnection:
+    """Open a connection to the already validated ``ip`` (never re-resolving ``host``)."""
+    if scheme == "https":
+        return _PinnedHTTPSConnection(ip, port, server_hostname=host, timeout=timeout)
+    return http.client.HTTPConnection(ip, port, timeout=timeout)
 
 
 def sign_delivery(secret: str, timestamp: int | str, body: bytes) -> str:
@@ -650,9 +703,10 @@ class WebhookStore:
 
 
 def _post(rec: WebhookRecord, delivery: dict[str, Any], raw: bytes, timestamp: int, timeout: float) -> tuple[int | None, str | None]:
-    blocked = check_destination(rec.url)
-    if blocked is not None:
-        return None, f"destination not allowed: {blocked}"
+    error, target = resolve_destination(rec.url)
+    if error is not None or target is None:
+        return None, f"destination not allowed: {error}"
+    scheme, host, port, ip = target
     headers = dict(rec.headers)
     headers.update(
         {
@@ -664,19 +718,28 @@ def _post(rec: WebhookRecord, delivery: dict[str, Any], raw: bytes, timestamp: i
             "X-Machine-Mail-Signature": sign_delivery(rec.secret, timestamp, raw),
         }
     )
-    request = urllib.request.Request(rec.url, data=raw, headers=headers, method="POST")
-    opener = urllib.request.build_opener(_NoRedirect())
+    default_port = 443 if scheme == "https" else 80
+    headers["Host"] = host if port == default_port else f"{host}:{port}"
+    parsed = urllib.parse.urlsplit(rec.url)
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+    conn = _open_connection(scheme, ip, port, host, timeout)
     try:
-        with opener.open(request, timeout=timeout) as response:
-            response.read(1024)
-            status = int(getattr(response, "status", 200) or 200)
-            if 200 <= status < 300:
-                return status, None
-            return status, f"HTTP {status}"
-    except urllib.error.HTTPError as exc:
-        return int(exc.code), f"HTTP {exc.code}"
+        conn.request("POST", path, body=raw, headers=headers)
+        response = conn.getresponse()
+        response.read(1024)
+        status = int(response.status)
+        if 200 <= status < 300:
+            return status, None
+        return status, f"HTTP {status}"
     except Exception as exc:  # noqa: BLE001 - delivery failures are recorded, never raised
         return None, f"{type(exc).__name__}: {exc}"
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001 - closing a failed connection is best effort
+            pass
 
 
 def _deliver(
