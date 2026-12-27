@@ -253,9 +253,12 @@ Inbound mail is scanned on delivery (`inbox/spam.py`):
 * **Malware:** attachments with dangerous extensions (`.exe`, `.scr`, `.docm`,
   double extensions, executable MIME types) are rejected with
   `400 message_rejected` (`reason: virus_detected`); the message is not stored
-  and the MX, SMTP and IMAP APPEND listeners screen attachment metadata before
-  any bytes are persisted, so a rejected attachment leaves nothing behind.
-  The SMTP and MX listeners answer `550 5.7.1`.
+  and the MX, SMTP and IMAP APPEND listeners and the v1 API attachment upload
+  (send, reply, forward, drafts, scheduled sends) screen attachment metadata
+  before any bytes are persisted, so a rejected attachment leaves nothing
+  behind. The SMTP and MX listeners answer `550 5.7.1`. A store rejection keeps
+  the store's HTTP status: `400` for `virus_detected`, `403` for list and
+  deactivation refusals.
 * **Spam:** a heuristic score (lure phrases, ALL-CAPS subject, exclamation
   marks, suspicious TLDs, many links, Reply-To mismatch, authority display
   names, hidden HTML text, dangerous attachments) at or above the threshold
@@ -301,9 +304,9 @@ Every v1 error is one JSON object:
 
 | Code | Status | Meaning |
 |---|---|---|
-| `invalid_request`, `invalid_json`, `missing_parameter`, `invalid_parameter`, `idempotency_key_empty` | 400 | The request is malformed or a field is missing |
+| `invalid_request`, `invalid_json`, `missing_parameter`, `invalid_parameter`, `idempotency_key_empty`, `message_rejected` (malware) | 400 | The request is malformed, a field is missing, or an attachment was rejected as malware |
 | `unauthorized`, `invalid_api_key` | 401 | Authentication is missing or the key is not valid |
-| `forbidden`, `missing_permission`, `message_rejected`, `inbox_deactivated`, `limit_exceeded` | 403 | The caller cannot do this |
+| `forbidden`, `missing_permission`, `message_rejected` (list or deactivation), `inbox_deactivated`, `limit_exceeded` | 403 | The caller cannot do this |
 | `not_found` | 404 | The resource does not exist or is not visible to this key |
 | `method_not_allowed` | 405 | Wrong method on a known route; the response carries an `Allow` header |
 | `conflict`, `idempotency_conflict` | 409 | The request conflicts with current state or a reused idempotency key |

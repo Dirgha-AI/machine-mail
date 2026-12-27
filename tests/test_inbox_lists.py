@@ -486,6 +486,38 @@ class TestListsApiV1(unittest.TestCase):
         self.assertEqual(ctx.exception.status, 403)
         self.assertEqual(ctx.exception.code, "inbox_deactivated")
 
+    def test_malware_attachment_rejected_400_and_not_stored(self) -> None:
+        payload = {"filename": "invoice.exe", "content_type": "application/octet-stream", "content": "TVqQAAMAAAAEAAAA"}
+        with self.assertRaises(ApiError) as ctx:
+            self._call(
+                "POST", "/api/v1/inboxes/agent@dirgha.mail/messages/send",
+                {"to": "agent@dirgha.mail", "subject": "Invoice", "text": "see attached", "attachments": [payload]},
+            )
+        self.assertEqual(ctx.exception.status, 400)
+        self.assertEqual(ctx.exception.code, "message_rejected")
+        self.assertEqual(ctx.exception.extra.get("reason"), "virus_detected")
+        self.assertEqual(self.store.attachments._mem, {})
+        code, inbound = self.store.compose("friend@example.com", "agent@dirgha.mail", "Hi", "body", folder="inbox")
+        self.assertEqual(code, 200)
+        mid = inbound["message"]["id"]
+        before = len(self.store.threads)
+        with self.assertRaises(ApiError) as ctx:
+            self._call(
+                "POST", f"/api/v1/inboxes/agent@dirgha.mail/messages/{mid}/reply",
+                {"text": "Reply", "attachments": [payload]},
+            )
+        self.assertEqual(ctx.exception.status, 400)
+        self.assertEqual(ctx.exception.code, "message_rejected")
+        self.assertEqual(self.store.attachments._mem, {})
+        self.assertEqual(len(self.store.threads), before)
+        ok = {"filename": "report.pdf", "content_type": "application/pdf", "content": "aGVsbG8="}
+        status, sent, _ = self._call(
+            "POST", "/api/v1/inboxes/agent@dirgha.mail/messages/send",
+            {"to": "customer@example.com", "subject": "Report", "text": "see attached", "attachments": [ok]},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(sent["message"]["attachments"]), 1)
+
     def test_list_reason_validation(self) -> None:
         for bad in (123, False, [], {}, "x" * 501):
             with self.assertRaises(ApiError, msg=repr(bad)) as ctx:

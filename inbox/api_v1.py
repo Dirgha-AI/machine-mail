@@ -24,6 +24,7 @@ from urllib.parse import unquote
 from .attachments import MAX_ATTACHMENT_BYTES
 from .errors import ApiError
 from .htmlsanitize import html_to_text
+from .spam import scan_attachments
 from .inboxes import (
     PERMISSION_GROUPS,
     PERMISSION_SPECS,
@@ -545,7 +546,7 @@ class ApiV1:
                 fix="Use an organization key or the inbox-scoped /inboxes/{inbox_id}/lists routes.",
             )
 
-    def _compose_error(self, payload: dict[str, Any], fallback: str) -> ApiError:
+    def _compose_error(self, payload: dict[str, Any], fallback: str, status: int | None = None) -> ApiError:
         """Turn a store compose failure into the matching v1 error (code, status and extras)."""
         code = str(payload.get("code") or "")
         extra: dict[str, Any] = {}
@@ -553,8 +554,8 @@ class ApiV1:
             if payload.get(name) is not None:
                 extra[name] = payload[name]
         if code:
-            return ApiError(code, str(payload.get("error") or fallback), extra=extra or None)
-        return ApiError("invalid_request", str(payload.get("error") or fallback))
+            return ApiError(code, str(payload.get("error") or fallback), status=status, extra=extra or None)
+        return ApiError("invalid_request", str(payload.get("error") or fallback), status=status)
 
     def _find_thread(self, inbox: InboxRecord, thread_id: str) -> dict[str, Any]:
         thread = self.store.thread(thread_id)
@@ -950,6 +951,14 @@ class ApiV1:
                 raise ApiError("invalid_parameter", f"Attachment {filename!r} is not valid base64.") from exc
             if len(data) > MAX_ATTACHMENT_BYTES:
                 raise ApiError("payload_too_large", f"Attachment {filename!r} exceeds {MAX_ATTACHMENT_BYTES} bytes.")
+            is_virus, reason = scan_attachments([{"filename": filename, "mime": content_type}])
+            if is_virus:
+                raise ApiError(
+                    "message_rejected",
+                    f"message rejected: {reason}",
+                    status=400,
+                    extra={"reason": "virus_detected"},
+                )
             code, meta = self.store.attachments.put(filename, content_type, data)
             if code != 200:
                 raise ApiError("invalid_request", meta.get("error", "attachment rejected"))
@@ -995,7 +1004,7 @@ class ApiV1:
             from_name=inbox.display_name or None,
         )
         if code != 200:
-            raise self._compose_error(payload, "send failed")
+            raise self._compose_error(payload, "send failed", code)
         thread = self.store.thread(payload["thread"]["id"])
         assert thread is not None
         message = payload.get("message") or thread["messages"][-1]
@@ -1060,7 +1069,7 @@ class ApiV1:
             from_name=inbox.display_name or None,
         )
         if code != 200:
-            raise self._compose_error(payload, "reply failed")
+            raise self._compose_error(payload, "reply failed", code)
         full = self.store.thread(thread["id"])
         assert full is not None
         message = payload.get("message") or full["messages"][-1]
@@ -1099,7 +1108,7 @@ class ApiV1:
             from_name=inbox.display_name or None,
         )
         if code != 200:
-            raise self._compose_error(payload, "forward failed")
+            raise self._compose_error(payload, "forward failed", code)
         full = self.store.thread(payload["thread"]["id"])
         assert full is not None
         message = payload.get("message") or full["messages"][-1]
