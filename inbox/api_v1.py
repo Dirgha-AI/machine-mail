@@ -243,6 +243,7 @@ class ApiV1:
 
     def __init__(self, store: Any) -> None:
         self.store = store
+        self.auth: AuthContext | None = None
 
     # ---- auth / permission helpers ---------------------------------------
     def _require(self, auth: AuthContext, permission: str, inbox: InboxRecord | None = None) -> None:
@@ -289,6 +290,12 @@ class ApiV1:
         """Refuse to mutate a restricted system label the caller cannot see."""
         visible = self._visible_labels(auth)
         for label in labels:
+            if label == "held":
+                raise ApiError(
+                    "forbidden",
+                    "The held label is managed by the security release endpoint.",
+                    fix="Use POST /api/v1/inboxes/{inbox_id}/messages/{message_id}/security/release to release a held message.",
+                )
             if label in LABEL_PERMISSIONS and label not in visible:
                 raise ApiError(
                     "missing_permission",
@@ -319,7 +326,16 @@ class ApiV1:
         out.pop("request_fingerprint", None)
         return out
 
+    def _has_security_read(self, auth: AuthContext) -> bool:
+        if auth.is_admin:
+            return True
+        key = auth.key
+        return key is not None and self.store.inboxes.has_permission(key, "security_read")
+
     def _security_view(self, message: dict[str, Any]) -> dict[str, Any] | None:
+        auth = getattr(self, "auth", None)
+        if auth is not None and not self._has_security_read(auth):
+            return None
         rec = self.store.security.get(str(message.get("id") or ""))
         if rec is not None:
             return rec.to_dict()
@@ -582,6 +598,7 @@ class ApiV1:
         auth: AuthContext,
     ) -> tuple[int, Any, dict[str, str]]:
         method = method.upper()
+        self.auth = auth
         segments = [unquote(s) for s in path.strip("/").split("/") if s]
         if segments[:2] != ["api", "v1"]:
             raise ApiError("not_found", "Unknown route.")
@@ -874,7 +891,9 @@ class ApiV1:
     def submit_security_feedback(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
         inbox = self._inbox(auth, inbox_id, "security_feedback")
         self._find_message(inbox, message_id)
-        note = body.get("note") or ""
+        note = body.get("note")
+        if note is None:
+            note = ""
         if not isinstance(note, str) or len(note) > 1000:
             raise ApiError("invalid_parameter", "note must be a string of at most 1000 characters.")
         rec = self.store.security.add_feedback(
@@ -892,7 +911,13 @@ class ApiV1:
 
     def list_security_events(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, Any]:
         self._require(auth, "security_read")
-        return self._security_events_payload(query, inbox_id=None)
+        inbox_id = None
+        if not auth.is_admin:
+            key = auth.key
+            assert key is not None
+            if key.scope.get("kind") == "inbox":
+                inbox_id = str(key.scope.get("inbox_id") or "")
+        return self._security_events_payload(query, inbox_id=inbox_id)
 
     def list_inbox_security_events(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str) -> tuple[int, Any]:
         inbox = self._inbox(auth, inbox_id, "security_read")

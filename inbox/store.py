@@ -840,6 +840,12 @@ class InboxStore:
                     imp_labels.append("blocked")
                 if verdict.is_spam and "spam" not in imp_labels:
                     imp_labels.append("spam")
+                security = evaluate_security(
+                    str(parent_thread.get("subject") or ""), str(msg.get("human_markdown") or ""),
+                    attachments=msg.get("attachments"),
+                )
+                if security.verdict == "hold" and "held" not in imp_labels:
+                    imp_labels.append("held")
                 if imp_labels:
                     msg["labels"] = imp_labels
                 parent_thread["messages"].append(msg)
@@ -850,6 +856,10 @@ class InboxStore:
                     int(msg.get("created_at") or 0),
                 )
                 tid = parent_thread["id"]
+                security.message_id = str(msg["id"])
+                security.thread_id = tid
+                security.inbox_id = target_inbox.inbox_id
+                self.security.record(security)
                 self._event(tid, "import", "imported reply rumor")
                 self._persist()
                 return 200, {"ok": True, "thread": self._thread_summary(parent_thread), "replied": True}
@@ -877,6 +887,11 @@ class InboxStore:
                 imp_labels.append("blocked")
             if verdict.is_spam and "spam" not in imp_labels:
                 imp_labels.append("spam")
+            security = evaluate_security(
+                thread_subject, str(msg.get("human_markdown") or ""), attachments=msg.get("attachments")
+            )
+            if security.verdict == "hold" and "held" not in imp_labels:
+                imp_labels.append("held")
             if imp_labels:
                 msg["labels"] = imp_labels
             thread = {
@@ -892,6 +907,10 @@ class InboxStore:
             if imp_labels:
                 thread["labels"] = list(imp_labels)
             self.threads.insert(0, thread)
+            security.message_id = str(msg["id"])
+            security.thread_id = tid
+            security.inbox_id = target_inbox.inbox_id
+            self.security.record(security)
             self._event(tid, "import", "imported MIMP rumor")
             self._persist()
             return 200, {"ok": True, "thread": self._thread_summary(thread)}
