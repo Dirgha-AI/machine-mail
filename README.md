@@ -71,7 +71,7 @@ python -m inbox mcp --api http://127.0.0.1:8090   # or bridge to a running serve
 
 - **Research preview, version 0.1.1.** The protocol and the daemon run; designed as a local-first machine-mail preview.
 - **Release channel.** Source install from this repository; no public package. The `v0.1.1` release is a draft, not published.
-- **Version and tag history.** `pyproject.toml` is 0.1.1. Tags `v0.1.0` and `v0.1.1` (21 December 2026) are the public line; tags `v0.2.0`–`v0.6.1` (19–21 December 2026) are pre-release iterations kept in the changelog as history.
+- **Version and tag history.** `pyproject.toml` is 0.1.1. Tags `v0.1.0` and `v0.1.1` (21 December 2026) are the public line; tags `v0.3.0`, `v0.4.0`, `v0.4.1`, `v0.5.0` and `v0.6.0` (19–21 December 2026) are pre-release iterations kept in the changelog as history (the changelog also keeps v0.2.0 and v0.6.1 entries that were never tagged).
 - **Paid Inbox is a design with a working escrow path.** Priority slots are planned for a later release.
 - **Relay dependence.** Nostr delivery inherits the availability of the public relays you choose. A closed network needs your own relay.
 - **Interoperability with ordinary email is a gateway, not a replacement.** SMTP is the bridge for people who will not install anything, and inherits standard SMTP trust properties.
