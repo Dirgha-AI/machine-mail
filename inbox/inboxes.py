@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import re
 import secrets
 import time
@@ -248,6 +249,7 @@ class InboxRecord:
     created_at: int = 0
     pod_id: str | None = None
     client_id: str | None = None
+    request_fingerprint: str | None = None
 
     def addresses(self) -> list[str]:
         out = [self.email, self.inbox_id]
@@ -272,6 +274,7 @@ class InboxRecord:
             "created_at": self.created_at,
             "pod_id": self.pod_id,
             "client_id": self.client_id,
+            "request_fingerprint": self.request_fingerprint,
         }
 
     @classmethod
@@ -287,6 +290,9 @@ class InboxRecord:
             created_at=int(data.get("created_at") or 0),
             pod_id=data.get("pod_id") if isinstance(data.get("pod_id"), str) else None,
             client_id=data.get("client_id") if isinstance(data.get("client_id"), str) else None,
+            request_fingerprint=(
+                data.get("request_fingerprint") if isinstance(data.get("request_fingerprint"), str) else None
+            ),
         )
 
 
@@ -452,8 +458,12 @@ class InboxRegistry:
             raise ApiError("invalid_parameter", f"display_name must be a string of at most {MAX_DISPLAY_NAME} characters.")
         sig = validate_signature(signature)
         meta = validate_metadata(metadata) if metadata is not None else {}
+        canonical_email: str | None = None
+        canonical_username: str | None = None
+        canonical_domain: str | None = None
         if email is not None:
             address = validate_address(email, field_name="email")
+            canonical_email = address
         else:
             if username is not None:
                 local = str(username).strip().lower()
@@ -461,19 +471,39 @@ class InboxRegistry:
                     raise ApiError("invalid_parameter", f"username is not valid: {username!r}.")
                 dom = (domain or self.org).strip().lower()
                 address = validate_address(f"{local}@{dom}", field_name="email")
+                canonical_username = local
+                canonical_domain = dom
             else:
                 dom = (domain or self.org).strip().lower()
                 address = validate_address(f"agent-{secrets.token_hex(4)}@{dom}", field_name="email")
+                canonical_domain = dom
+        # Fingerprint the *request* (not the generated address) so a retry of a
+        # create that let the server pick the address is still idempotent.
+        canonical = {
+            "email": canonical_email,
+            "username": canonical_username,
+            "domain": canonical_domain,
+            "display_name": display_name,
+            "signature": sig,
+            "metadata": meta or {},
+            "pod_id": pod_id,
+        }
+        fingerprint = hashlib.sha256(
+            json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
         if cid is not None:
             for rec in self.inboxes.values():
                 if rec.client_id == cid:
-                    same = (
-                        rec.email == address
-                        and rec.display_name == display_name
-                        and rec.signature == sig
-                        and rec.metadata == (meta or {})
-                        and rec.pod_id == pod_id
-                    )
+                    if rec.request_fingerprint is not None:
+                        same = rec.request_fingerprint == fingerprint
+                    else:
+                        same = (
+                            rec.email == address
+                            and rec.display_name == display_name
+                            and rec.signature == sig
+                            and rec.metadata == (meta or {})
+                            and rec.pod_id == pod_id
+                        )
                     if same:
                         return rec, False
                     raise ApiError("conflict", f"client_id {cid!r} was already used for a different inbox.")
@@ -488,6 +518,7 @@ class InboxRegistry:
             created_at=_now(now),
             pod_id=pod_id,
             client_id=cid,
+            request_fingerprint=fingerprint if cid is not None else None,
         )
         self.inboxes[rec.inbox_id] = rec
         return rec, True
@@ -633,20 +664,6 @@ class InboxRegistry:
             requested = {k for k, v in permissions.items() if v is True}
             perms_norm = {k: True for k in sorted(requested)}
         expiry = parse_timestamp(expires_at, "expires_at")
-        if expiry is not None and expiry <= now_ts:
-            raise ApiError("invalid_parameter", "expires_at must be in the future.")
-        if cid is not None:
-            for existing in self.api_keys.values():
-                if existing.client_id == cid:
-                    same = (
-                        existing.name == name
-                        and existing.scope == scope
-                        and existing.permissions == perms_norm
-                        and existing.expires_at == expiry
-                    )
-                    if same:
-                        return existing, None
-                    raise ApiError("conflict", f"client_id {cid!r} was already used for a different key.")
         if creator is not None:
             if creator.scope.get("kind") == "inbox":
                 if scope["kind"] != "inbox" or scope.get("inbox_id") != creator.scope.get("inbox_id"):
@@ -687,6 +704,22 @@ class InboxRegistry:
                 "invalid_parameter",
                 "expires_at cannot be later than the creating key's expiry.",
             )
+        # Replay comparison runs on the resolved request (defaults applied) so a
+        # retry that omitted permissions/expires_at still matches the stored key.
+        if cid is not None:
+            for existing in self.api_keys.values():
+                if existing.client_id == cid:
+                    same = (
+                        existing.name == name
+                        and existing.scope == scope
+                        and existing.permissions == perms
+                        and existing.expires_at == expiry
+                    )
+                    if same:
+                        return existing, None
+                    raise ApiError("conflict", f"client_id {cid!r} was already used for a different key.")
+        if expiry is not None and expiry <= now_ts:
+            raise ApiError("invalid_parameter", "expires_at must be in the future.")
         key_id = f"key_{uuid.uuid4().hex[:20]}"
         prefix = secrets.token_hex(4)
         secret = secrets.token_urlsafe(32)

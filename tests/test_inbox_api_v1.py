@@ -556,6 +556,123 @@ class TestApiV1Adversarial(unittest.TestCase):
         self.assertIsNone(self.store.inboxes.verify_token(token))
 
 
+    def test_thread_summary_never_discloses_excluded_messages(self) -> None:
+        self._call("POST", "/api/v1/inboxes", {"email": "a@dirgha.mail"})
+        self._call("POST", "/api/v1/inboxes", {"email": "b@dirgha.mail"})
+        self._call("POST", "/api/v1/inboxes", {"email": "c@dirgha.mail"})
+        _, sent, _ = self._call(
+            "POST", "/api/v1/inboxes/a@dirgha.mail/messages/send",
+            {"to": "b@dirgha.mail", "subject": "Shared", "text": "from a to b"},
+        )
+        tid = sent["thread_id"]
+        self.store.compose("b@dirgha.mail", "c@dirgha.mail", "Re: Shared", "b to c only", reply_to_thread=tid)
+        _, thread, _ = self._call("GET", f"/api/v1/inboxes/a@dirgha.mail/threads/{tid}")
+        self.assertEqual(thread["message_count"], 1)
+        self.assertEqual(thread["snippet"], "from a to b")
+        self.assertEqual(thread["to"], ["b@dirgha.mail"])
+        self.assertNotIn("b to c only", json.dumps(thread))
+        _, listing, _ = self._call("GET", "/api/v1/inboxes/a@dirgha.mail/threads")
+        self.assertNotIn("b to c only", json.dumps(listing))
+        _, found, _ = self._call("GET", "/api/v1/inboxes/a@dirgha.mail/threads/search", query={"q": ["b to c only"]})
+        self.assertEqual(found["count"], 0)
+        # B sees both messages of the thread.
+        _, b_thread, _ = self._call("GET", f"/api/v1/inboxes/b@dirgha.mail/threads/{tid}")
+        self.assertEqual(b_thread["message_count"], 2)
+        self.assertEqual(b_thread["snippet"], "b to c only")
+
+    def test_thread_label_update_requires_visibility_and_label_permission(self) -> None:
+        self._call("POST", "/api/v1/inboxes", {"email": "a@dirgha.mail"})
+        self._call("POST", "/api/v1/inboxes", {"email": "b@dirgha.mail"})
+        self._call("POST", "/api/v1/inboxes", {"email": "c@dirgha.mail"})
+        _, sent, _ = self._call(
+            "POST", "/api/v1/inboxes/a@dirgha.mail/messages/send",
+            {"to": "b@dirgha.mail", "subject": "Shared", "text": "from a to b"},
+        )
+        tid = sent["thread_id"]
+        self.store.compose("b@dirgha.mail", "c@dirgha.mail", "Re: Shared", "b to c only", reply_to_thread=tid)
+        updater = self._key_auth({"message_read": True, "message_update": True})
+        with self.assertRaises(ApiError) as ctx:
+            self._call("PATCH", f"/api/v1/inboxes/a@dirgha.mail/threads/{tid}", {"add_labels": ["needs-review"]}, auth=updater)
+        self.assertEqual(ctx.exception.status, 403)
+        # A thread the key can fully see still refuses restricted labels it cannot see.
+        _, own, _ = self._call(
+            "POST", "/api/v1/inboxes/a@dirgha.mail/messages/send",
+            {"to": "laptop@dirgha.mail", "subject": "Solo", "text": "only a"},
+        )
+        with self.assertRaises(ApiError) as ctx:
+            self._call("PATCH", f"/api/v1/inboxes/a@dirgha.mail/threads/{own['thread_id']}", {"add_labels": ["spam"]}, auth=updater)
+        self.assertEqual(ctx.exception.code, "missing_permission")
+        status, updated, _ = self._call(
+            "PATCH", f"/api/v1/inboxes/a@dirgha.mail/threads/{own['thread_id']}", {"add_labels": ["needs-review"]}, auth=updater
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("needs-review", updated["labels"])
+        self.assertEqual(updated["message_count"], 1)
+
+    def test_restricted_label_mutation_is_refused_and_never_leaks_body(self) -> None:
+        self._call("POST", "/api/v1/inboxes", {"email": "sec@dirgha.mail"})
+        _, sent, _ = self._call(
+            "POST", "/api/v1/inboxes/sec@dirgha.mail/messages/send",
+            {"to": "laptop@dirgha.mail", "subject": "Spammy", "text": "buy now"},
+        )
+        mid = sent["message_id"]
+        updater = self._key_auth({"message_read": True, "message_update": True, "message_send": True})
+        with self.assertRaises(ApiError) as ctx:
+            self._call("PATCH", f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}", {"add_labels": ["spam"]}, auth=updater)
+        self.assertEqual(ctx.exception.code, "missing_permission")
+        self.assertNotIn("spam", self.store.find_message(mid)[1].get("labels", []))
+        with self.assertRaises(ApiError) as ctx:
+            self._call(
+                "POST", "/api/v1/inboxes/sec@dirgha.mail/messages/send",
+                {"to": "laptop@dirgha.mail", "subject": "x", "text": "y", "labels": ["spam"]}, auth=updater,
+            )
+        self.assertEqual(ctx.exception.code, "missing_permission")
+        # With the label permission the update succeeds and returns the message.
+        spam_updater = self._key_auth({"message_read": True, "message_update": True, "label_spam_read": True})
+        status, updated, _ = self._call(
+            "PATCH", f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}", {"add_labels": ["spam"]}, auth=spam_updater
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("spam", updated["labels"])
+
+    def test_idempotent_replay_with_server_defaults(self) -> None:
+        # Generated-address inbox replay returns the original inbox.
+        status, first, _ = self._call("POST", "/api/v1/inboxes", {"client_id": "gen-1", "display_name": "Gen"})
+        self.assertEqual(status, 201)
+        status, again, _ = self._call("POST", "/api/v1/inboxes", {"client_id": "gen-1", "display_name": "Gen"})
+        self.assertEqual(status, 200)
+        self.assertEqual(again["inbox_id"], first["inbox_id"])
+        with self.assertRaises(ApiError) as ctx:
+            self._call("POST", "/api/v1/inboxes", {"client_id": "gen-1", "display_name": "Other"})
+        self.assertEqual(ctx.exception.status, 409)
+        # Child key replay with inherited permissions and expiry.
+        future = int(time.time()) + 3600
+        parent, _ = self.store.inboxes.create_api_key(
+            name="parent", scope={"kind": "org"}, permissions={"message_read": True, "api_key_create": True},
+            expires_at=future,
+        )
+        auth = AuthContext(kind="api_key", key=parent, actor="api_key:parent")
+        status, child, _ = self._call(
+            "POST", "/api/v1/api-keys", {"name": "child", "scope": {"kind": "org"}, "client_id": "kid-1"}, auth=auth
+        )
+        self.assertEqual(status, 201)
+        self.assertTrue(child["api_key"].startswith("mm_"))
+        status, replay, _ = self._call(
+            "POST", "/api/v1/api-keys", {"name": "child", "scope": {"kind": "org"}, "client_id": "kid-1"}, auth=auth
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(replay["api_key_id"], child["api_key_id"])
+        self.assertNotIn("api_key", replay)
+        self.assertEqual(replay["expires_at"], future)
+        with self.assertRaises(ApiError) as ctx:
+            self._call(
+                "POST", "/api/v1/api-keys",
+                {"name": "child", "scope": {"kind": "org"}, "client_id": "kid-1", "permissions": {"message_read": True}},
+                auth=auth,
+            )
+        self.assertEqual(ctx.exception.status, 409)
+
+
 class _HTTPBase(unittest.TestCase):
     def setUp(self) -> None:
         clear_replay_cache()
