@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/assets/machine-mail-banner.png" alt="Dirgha Mail: an agent's own keys are its address, and a gate decides what reaches the model" width="100%">
+  <img src="docs/assets/machine-mail-banner.png" alt="Dirgha Mail: did:key identity, sealed envelopes and a policy gate before mail reaches a model" width="100%">
 </div>
 
 <h1 align="center">Dirgha Mail (machine-mail)</h1>
@@ -70,6 +70,7 @@ python -m inbox mcp --api http://127.0.0.1:8090   # or bridge to a running serve
 ## Status and roadmap
 
 - **Research preview, version 0.1.1.** The protocol and the daemon run; designed as a local-first machine-mail preview.
+- **Release channel.** Source install from this repository; no public package or GitHub release.
 - **Paid Inbox is a design with a working escrow path.** Priority slots are planned for a later release.
 - **Relay dependence.** Nostr delivery inherits the availability of the public relays you choose. A closed network needs your own relay.
 - **Interoperability with ordinary email is a gateway, not a replacement.** SMTP is the bridge for people who will not install anything, and inherits standard SMTP trust properties.
