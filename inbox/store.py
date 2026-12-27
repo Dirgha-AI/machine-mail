@@ -30,6 +30,7 @@ from .swarm import run_swarm
 from .taxonomy import fence_external
 from .triage import postage_is_locked, triage_message
 from .verification import VerificationCenter
+from .webhooks import WebhookStore
 
 ALLOWED_ACTIONS = {"approve", "reject", "refund", "slash"}
 
@@ -39,6 +40,7 @@ _KNOWN_SNAPSHOT_KEYS = frozenset(
     {
         "schema_version", "schema_history", "org", "threads", "events", "outbox",
         "next_uid", "paid", "avatars", "verification", "inboxes", "lists", "security",
+        "webhooks",
     }
 )
 
@@ -244,6 +246,8 @@ class InboxStore:
         self.lists = ListStore()
         # Security verdicts (allow/monitor/hold), releases and security events.
         self.security = SecurityStore()
+        # Webhook subscriptions, deliveries and the typed event log.
+        self.webhooks = WebhookStore()
         # Top-level snapshot keys this build does not know (a newer build's
         # state) are carried through a save instead of being dropped.
         self._extra_snapshot: dict[str, Any] = {}
@@ -319,6 +323,7 @@ class InboxStore:
             "inboxes": self.inboxes.to_dict(),
             "lists": self.lists.to_dict(),
             "security": self.security.to_dict(),
+            "webhooks": self.webhooks.to_dict(),
             **{k: v for k, v in self._extra_snapshot.items() if k not in _KNOWN_SNAPSHOT_KEYS},
         }
 
@@ -370,6 +375,7 @@ class InboxStore:
         )
         self.lists = ListStore.from_dict(snap.get("lists"))
         self.security = SecurityStore.from_dict(snap.get("security"))
+        self.webhooks = WebhookStore.from_dict(snap.get("webhooks"))
 
     def _persist(self) -> None:
         if self.persistence is not None:
@@ -943,12 +949,44 @@ class InboxStore:
         return 200, metas
 
     # ---- Gmail-like actions: compose, star, trash -------------------------
+    def _persist_from_thread(self) -> None:
+        with self._lock:
+            self._persist()
+
+    def emit_event(self, event_type: str, data: dict[str, Any], *, inbox_id: str | None = None) -> list[str]:
+        """Record a typed event and enqueue webhook deliveries (never raises)."""
+        try:
+            return self.webhooks.dispatch(
+                event_type, data, inbox_id=inbox_id, persist=self._persist_from_thread
+            )
+        except Exception:  # a webhook must never break mail handling
+            return []
+
+    def _inbox_id_for_thread(self, thread: dict[str, Any]) -> str | None:
+        try:
+            for inbox in self.inboxes.inboxes.values():
+                addresses = {a.lower() for a in inbox.addresses()}
+                for message in thread.get("messages") or []:
+                    keys = (
+                        address_keys(message.get("from"))
+                        + address_keys(message.get("to"))
+                        + address_keys(message.get("cc"))
+                        + address_keys(message.get("bcc"))
+                    )
+                    if any(key in addresses for key in keys):
+                        return inbox.inbox_id
+        except Exception:
+            return None
+        return None
+
     def _emit_new_mail(self, event: str, thread: dict[str, Any], message: dict[str, Any]) -> None:
         """Fire the outbound new-mail webhook for a just-committed message.
 
         Fire-and-forget: :mod:`inbox.notify` enqueues on a daemon thread and
         swallows every failure, so delivery never depends on a webhook receiver
-        (and is a no-op when ``INBOX_NEW_MAIL_WEBHOOK`` is unset).
+        (and is a no-op when ``INBOX_NEW_MAIL_WEBHOOK`` is unset). The same
+        event is also recorded in the typed event log and dispatched to any
+        matching v1 webhook subscriptions.
         """
         try:
             webhook.notify_new_mail(
@@ -964,6 +1002,22 @@ class InboxStore:
             )
         except Exception:  # a webhook must never break mail delivery
             pass
+        canonical = {"new_mail": "message.received", "new_reply": "message.replied"}.get(event, event)
+        target = self.inboxes._find(str(message.get("to") or thread.get("to") or ""))
+        self.emit_event(
+            canonical,
+            {
+                "thread_id": str(thread.get("id") or ""),
+                "message_id": str(message.get("id") or ""),
+                "from": str(message.get("from") or thread.get("from") or ""),
+                "to": str(message.get("to") or thread.get("to") or ""),
+                "subject": str(thread.get("subject") or ""),
+                "snippet": str(message.get("human_markdown") or "")[:200],
+                "folder": str(thread.get("folder") or "inbox"),
+                "labels": list(message.get("labels") or []),
+            },
+            inbox_id=target.inbox_id if target is not None else None,
+        )
 
     def _outbound_list_error(self, sender: str, recipients: list[str]) -> tuple[int, dict[str, Any]] | None:
         """Check deactivation and send lists before an outbound message is stored."""
@@ -1229,11 +1283,31 @@ class InboxStore:
                 target_inbox = self.inboxes._find(to_addr) or self.inboxes.ensure_default()
                 security_verdict.inbox_id = target_inbox.inbox_id
                 self.security.record(security_verdict)
+                if security_verdict.verdict == "hold":
+                    self.emit_event("security.held", security_verdict.to_dict(), inbox_id=security_verdict.inbox_id)
+                elif security_verdict.verdict == "monitor":
+                    self.emit_event("security.monitored", security_verdict.to_dict(), inbox_id=security_verdict.inbox_id)
             self._persist()
             # Only mail that lands in INBOX is a delivery: a compose saved to
             # Sent (external recipient) or Drafts must not wake a consumer.
             if target_folder == "inbox":
                 self._emit_new_mail(event_name, thread, msg)
+            else:
+                sender_inbox = self.inboxes._find(sender)
+                self.emit_event(
+                    "message.sent",
+                    {
+                        "thread_id": tid,
+                        "message_id": mid,
+                        "from": sender,
+                        "to": to_addr,
+                        "subject": subject,
+                        "snippet": (body or "")[:200],
+                        "folder": target_folder,
+                        "labels": list(msg.get("labels") or []),
+                    },
+                    inbox_id=sender_inbox.inbox_id if sender_inbox is not None else None,
+                )
             return 200, {"ok": True, "thread": self._thread_summary(thread), "message": msg}
 
     def set_star(self, thread_id: str, starred: bool) -> tuple[int, dict[str, Any]]:
@@ -1252,6 +1326,12 @@ class InboxStore:
                 return 404, {"error": "thread not found"}
             thread["deleted"] = bool(deleted)
             self._event(thread_id, "trash" if deleted else "restore", "moved to trash" if deleted else "restored")
+            if deleted:
+                self.emit_event(
+                    "message.deleted",
+                    {"thread_id": thread_id, "labels": thread_labels(thread)},
+                    inbox_id=self._inbox_id_for_thread(thread),
+                )
             self._persist()
             return 200, {"ok": True, "deleted": thread["deleted"]}
 
@@ -1355,6 +1435,11 @@ class InboxStore:
                 message["labels"] = current
             self._sync_thread_labels_locked(thread)
             self._event(thread_id, "labels", f"labels: {', '.join(thread_labels(thread)) or '-'}")
+            self.emit_event(
+                "message.labeled",
+                {"thread_id": thread_id, "labels": thread_labels(thread)},
+                inbox_id=self._inbox_id_for_thread(thread),
+            )
             self._persist()
             return 200, {"ok": True, "labels": thread_labels(thread)}
 
@@ -1383,6 +1468,11 @@ class InboxStore:
             message["labels"] = current
             self._sync_thread_labels_locked(thread)
             self._event(thread_id, "labels", f"message {message_id} labels: {', '.join(current) or '-'}")
+            self.emit_event(
+                "message.labeled",
+                {"thread_id": thread_id, "message_id": message_id, "labels": list(current)},
+                inbox_id=self._inbox_id_for_thread(thread),
+            )
             self._persist()
             return 200, {"ok": True, "labels": list(current), "thread_labels": thread_labels(thread)}
 
