@@ -483,7 +483,12 @@ marks the draft `sent` and returns `draft`, `message`, `thread_id` and
 `message_id`. The draft is claimed atomically (`status: "sending"`) before it
 is composed, so concurrent sends of the same draft produce exactly one
 message and the others get `409 conflict`; a failed send returns the draft to
-`draft`. Label permissions are re-checked at send time. When `in_reply_to`
+`draft`. The `sending` claim is persisted before the message is composed and
+the composed message carries an `origin` link to the draft: if the process
+stops between composing and marking the draft sent, the next store open
+reconciles it (a message with the draft's `origin` marks the draft `sent`
+with its thread and message ids; otherwise the draft returns to `draft`).
+Label permissions are re-checked at send time. When `in_reply_to`
 names a message in the same inbox the draft is sent as a reply in that
 thread; a message outside the inbox or hidden from the key is
 `404 not_found`. Sending an already-sent draft is `409 conflict`; a draft
@@ -499,7 +504,11 @@ idempotency; `in_reply_to` must name a message visible in the same inbox and
 is preserved so the due send is appended to that thread. A background
 scheduler flushes due sends once a second and starts on store open whenever
 restored schedules exist. Each due send is claimed atomically before it is
-composed, so concurrent flushes send it once; a send that fails (blocked
+composed and the claim is persisted, so concurrent flushes send it once; the
+composed message carries an `origin` link to the schedule, and a schedule
+left `sending` by an interrupted process is reconciled on the next store open
+before the scheduler starts (message found: `sent` with its thread and
+message ids; not found: back to `scheduled`). A send that fails (blocked
 recipient, deactivated inbox, missing thread) is recorded as `failed` with
 `error` and emits `scheduled.failed`. `DELETE .../scheduled/{schedule_id}`
 cancels a scheduled send (`400 invalid_request` when it is not `scheduled`).
@@ -525,7 +534,10 @@ Two mechanisms make retries safe:
 
 Both mechanisms reserve the key atomically before the handler runs: a
 concurrent duplicate of an in-flight request is `409 idempotency_in_progress`
-and a failed request releases the key so it can be retried.
+and a failed request releases the key so it can be retried. Before an
+`Idempotency-Key` response is replayed, the route's own authorization runs
+again (permission, inbox scope, webhook or thread visibility), so a key whose
+permissions were revoked or narrowed cannot keep reading a cached response.
 
 ## Organization
 

@@ -374,6 +374,92 @@ class TestStoreScheduled(unittest.TestCase):
             reopened.close()
 
 
+    def test_reconcile_draft_sending_with_and_without_message(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, "inbox.db")
+            store = InboxStore(db_path=db)
+            store.inboxes.create_inbox(email="agent@dirgha.mail")
+            sent_draft, _ = store.drafts.create("agent@dirgha.mail", self._fields())
+            lost_draft, _ = store.drafts.create("agent@dirgha.mail", self._fields(subject="Lost"))
+            store.drafts.claim(sent_draft.draft_id)
+            store.drafts.claim(lost_draft.draft_id)
+            code, payload = store.compose(
+                "agent@dirgha.mail", "customer@example.com", "Later", "Body",
+                origin=("draft", sent_draft.draft_id),
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(payload["message"]["origin"], {"type": "draft", "id": sent_draft.draft_id})
+            store._persist()
+            store.close()
+            reopened = InboxStore(db_path=db)
+            try:
+                recovered = reopened.drafts.get(sent_draft.draft_id)
+                self.assertEqual(recovered.status, "sent")
+                self.assertEqual(recovered.sent_thread_id, payload["thread"]["id"])
+                self.assertEqual(recovered.sent_message_id, payload["message"]["id"])
+                self.assertEqual(reopened.drafts.get(lost_draft.draft_id).status, "draft")
+                self.assertEqual(len(reopened.threads), len(store.threads))
+            finally:
+                reopened.close()
+
+    def test_interrupted_scheduled_send_is_reconciled_on_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, "inbox.db")
+            store = InboxStore(db_path=db)
+            store.inboxes.create_inbox(email="agent@dirgha.mail")
+            rec, _ = store.scheduled.schedule("agent@dirgha.mail", self._fields(), send_at=1000, now=100)
+
+            def crash(*args, **kwargs):
+                raise KeyboardInterrupt
+
+            original = store._finish_scheduled
+            store._finish_scheduled = crash  # type: ignore[method-assign]
+            with self.assertRaises(KeyboardInterrupt):
+                store.flush_scheduled(now=1000)
+            store._finish_scheduled = original  # type: ignore[method-assign]
+            self.assertEqual(store.scheduled.get(rec.schedule_id).status, "sending")
+            found = store._find_origin_message("scheduled", rec.schedule_id)
+            self.assertIsNotNone(found)
+            store.close()
+            reopened = InboxStore(db_path=db)
+            try:
+                recovered = reopened.scheduled.get(rec.schedule_id)
+                self.assertEqual(recovered.status, "sent")
+                self.assertEqual(recovered.thread_id, found[0])
+                self.assertEqual(recovered.message_id, found[1])
+                self.assertIsNotNone(recovered.sent_at)
+                self.assertEqual(len(reopened.threads), len(store.threads))
+                self.assertEqual(
+                    sum(1 for t in reopened.threads for m in t.get("messages") or []
+                        if m.get("origin") == {"type": "scheduled", "id": rec.schedule_id}),
+                    1,
+                )
+            finally:
+                reopened.close()
+
+    def test_interrupted_scheduled_claim_returns_to_scheduled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, "inbox.db")
+            store = InboxStore(db_path=db)
+            store.inboxes.create_inbox(email="agent@dirgha.mail")
+            rec, _ = store.scheduled.schedule("agent@dirgha.mail", self._fields(), send_at=1000, now=100)
+
+            def crash(*args, **kwargs):
+                raise KeyboardInterrupt
+
+            store.compose = crash  # type: ignore[method-assign]
+            with self.assertRaises(KeyboardInterrupt):
+                store.flush_scheduled(now=1000)
+            self.assertEqual(store.scheduled.get(rec.schedule_id).status, "sending")
+            store.close()
+            reopened = InboxStore(db_path=db)
+            try:
+                self.assertEqual(reopened.scheduled.get(rec.schedule_id).status, "scheduled")
+                self.assertIsNone(reopened._find_origin_message("scheduled", rec.schedule_id))
+            finally:
+                reopened.close()
+
+
 class TestDraftsApiV1(unittest.TestCase):
     def setUp(self) -> None:
         self.store = InboxStore()
@@ -677,7 +763,7 @@ class TestDraftsApiV1(unittest.TestCase):
         self.store.lists.add("send", "block", "customer@example.com")
         with self.assertRaises(ApiError) as ctx:
             self._call("POST", "/api/v1/inboxes/agent@dirgha.mail/messages/send", body)
-        self.assertEqual(ctx.exception.code, "invalid_request")
+        self.assertEqual(ctx.exception.code, "message_rejected")
         self.store.lists.remove("send", "block", "customer@example.com")
         status, result, _ = self._call("POST", "/api/v1/inboxes/agent@dirgha.mail/messages/send", body)
         self.assertEqual(status, 200)
@@ -712,6 +798,63 @@ class TestDraftsApiV1(unittest.TestCase):
             auth=other, headers={"Idempotency-Key": "send-1"},
         )
         self.assertEqual(status, 200)
+
+    def test_revoked_key_cannot_replay_cached_response(self) -> None:
+        key = self._key({"message_send": True, "message_read": True})
+        body = {"to": "customer@example.com", "subject": "Once", "text": "Body"}
+        headers = {"Idempotency-Key": "revoke-1"}
+        status, first, _ = self._call(
+            "POST", "/api/v1/inboxes/agent@dirgha.mail/messages/send", body, auth=key, headers=headers
+        )
+        self.assertEqual(status, 200)
+        self.store.inboxes.update_api_key(key.key.api_key_id, {"permissions": {"message_read": True}})
+        with self.assertRaises(ApiError) as ctx:
+            self._call(
+                "POST", "/api/v1/inboxes/agent@dirgha.mail/messages/send", body, auth=key, headers=headers
+            )
+        self.assertEqual(ctx.exception.code, "missing_permission")
+        self.assertEqual(ctx.exception.status, 403)
+        # Restoring the permission makes the stored response replayable again.
+        self.store.inboxes.update_api_key(
+            key.key.api_key_id, {"permissions": {"message_send": True, "message_read": True}}
+        )
+        status, again, _ = self._call(
+            "POST", "/api/v1/inboxes/agent@dirgha.mail/messages/send", body, auth=key, headers=headers
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(again["message_id"], first["message_id"])
+
+    def test_concurrent_scheduled_create_and_list(self) -> None:
+        errors: list[BaseException] = []
+        stop = threading.Event()
+
+        def creator() -> None:
+            try:
+                for i in range(40):
+                    self._call("POST", "/api/v1/inboxes/agent@dirgha.mail/messages/send", {
+                        "to": "customer@example.com", "subject": f"S{i}", "text": "Body",
+                        "send_at": int(time.time()) + 3600,
+                    })
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        def lister() -> None:
+            try:
+                while not stop.is_set():
+                    status, _, _ = self._call("GET", "/api/v1/inboxes/agent@dirgha.mail/scheduled")
+                    self.assertEqual(status, 200)
+                    self.store.scheduled.due(now=10**12)
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=creator)] + [threading.Thread(target=lister) for _ in range(3)]
+        for t in threads:
+            t.start()
+        threads[0].join()
+        stop.set()
+        for t in threads[1:]:
+            t.join()
+        self.assertEqual(errors, [])
 
     def test_client_id_on_send_reply_forward(self) -> None:
         body = {"to": "customer@example.com", "subject": "Once", "text": "Body", "client_id": "msg-1"}

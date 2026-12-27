@@ -129,9 +129,11 @@ class DraftStore:
 
     def __init__(self) -> None:
         self.drafts: dict[str, DraftRecord] = {}
+        self._lock = threading.RLock()
 
     def to_dict(self) -> dict[str, Any]:
-        return {"drafts": [d.to_dict() for d in self.drafts.values()]}
+        with self._lock:
+            return {"drafts": [d.to_dict() for d in self.drafts.values()]}
 
     @classmethod
     def from_dict(cls, data: Any) -> "DraftStore":
@@ -153,79 +155,87 @@ class DraftStore:
     ) -> tuple[DraftRecord, bool]:
         cid = validate_client_id(client_id)
         ts = _now(now)
-        if cid is not None:
-            for existing in self.drafts.values():
-                if existing.client_id == cid and existing.inbox_id == inbox_id:
-                    if existing.fields() == fields:
-                        return existing, False
-                    raise ApiError("conflict", f"client_id {cid!r} was already used for a different draft.")
-        rec = DraftRecord(
-            draft_id=f"drf_{uuid.uuid4().hex[:20]}",
-            inbox_id=inbox_id,
-            client_id=cid,
-            created_at=ts,
-            updated_at=ts,
-            **{name: fields.get(name) for name in DRAFT_FIELDS},
-        )
-        self.drafts[rec.draft_id] = rec
-        return rec, True
+        with self._lock:
+            if cid is not None:
+                for existing in self.drafts.values():
+                    if existing.client_id == cid and existing.inbox_id == inbox_id:
+                        if existing.fields() == fields:
+                            return existing, False
+                        raise ApiError("conflict", f"client_id {cid!r} was already used for a different draft.")
+            rec = DraftRecord(
+                draft_id=f"drf_{uuid.uuid4().hex[:20]}",
+                inbox_id=inbox_id,
+                client_id=cid,
+                created_at=ts,
+                updated_at=ts,
+                **{name: fields.get(name) for name in DRAFT_FIELDS},
+            )
+            self.drafts[rec.draft_id] = rec
+            return rec, True
 
     def get(self, draft_id: str) -> DraftRecord:
-        rec = self.drafts.get(str(draft_id or ""))
+        with self._lock:
+            rec = self.drafts.get(str(draft_id or ""))
         if rec is None:
             raise ApiError("not_found", f"Draft {draft_id!r} was not found.")
         return rec
 
     def list(self, inbox_id: str, *, limit: int = 50, offset: int = 0) -> tuple[list[DraftRecord], bool]:
-        items = [d for d in self.drafts.values() if d.inbox_id == inbox_id and d.status == "draft"]
+        with self._lock:
+            items = [d for d in self.drafts.values() if d.inbox_id == inbox_id and d.status == "draft"]
         items.sort(key=lambda d: (d.updated_at, d.draft_id), reverse=True)
         return items[offset : offset + limit], offset + limit < len(items)
 
     def update(self, draft_id: str, changes: dict[str, Any], *, now: int | None = None) -> DraftRecord:
-        rec = self.get(draft_id)
-        if rec.status != "draft":
-            raise ApiError("conflict", f"Draft {draft_id!r} is {rec.status}.")
-        if not changes:
-            raise ApiError("invalid_request", "An update must include at least one field.")
-        for name, value in changes.items():
-            if name not in DRAFT_FIELDS:
-                raise ApiError("invalid_parameter", f"Unknown field: {name}.")
-            setattr(rec, name, value)
-        rec.updated_at = _now(now)
-        return rec
+        with self._lock:
+            rec = self.get(draft_id)
+            if rec.status != "draft":
+                raise ApiError("conflict", f"Draft {draft_id!r} is {rec.status}.")
+            if not changes:
+                raise ApiError("invalid_request", "An update must include at least one field.")
+            for name, value in changes.items():
+                if name not in DRAFT_FIELDS:
+                    raise ApiError("invalid_parameter", f"Unknown field: {name}.")
+                setattr(rec, name, value)
+            rec.updated_at = _now(now)
+            return rec
 
     def delete(self, draft_id: str) -> DraftRecord:
-        rec = self.get(draft_id)
-        if rec.status == "sending":
-            raise ApiError("conflict", f"Draft {draft_id!r} is being sent.")
-        del self.drafts[rec.draft_id]
-        return rec
+        with self._lock:
+            rec = self.get(draft_id)
+            if rec.status == "sending":
+                raise ApiError("conflict", f"Draft {draft_id!r} is being sent.")
+            del self.drafts[rec.draft_id]
+            return rec
 
     def claim(self, draft_id: str, *, now: int | None = None) -> DraftRecord:
         """Atomically move a draft from ``draft`` to ``sending`` before composing."""
-        rec = self.get(draft_id)
-        if rec.status != "draft":
-            raise ApiError("conflict", f"Draft {draft_id!r} is {rec.status}.")
-        rec.status = "sending"
-        rec.updated_at = _now(now)
-        return rec
+        with self._lock:
+            rec = self.get(draft_id)
+            if rec.status != "draft":
+                raise ApiError("conflict", f"Draft {draft_id!r} is {rec.status}.")
+            rec.status = "sending"
+            rec.updated_at = _now(now)
+            return rec
 
     def rollback(self, draft_id: str) -> DraftRecord | None:
         """Return a claimed draft to ``draft`` after a failed send."""
-        rec = self.drafts.get(str(draft_id or ""))
-        if rec is not None and rec.status == "sending":
-            rec.status = "draft"
-        return rec
+        with self._lock:
+            rec = self.drafts.get(str(draft_id or ""))
+            if rec is not None and rec.status == "sending":
+                rec.status = "draft"
+            return rec
 
     def mark_sent(self, draft_id: str, *, thread_id: str, message_id: str, now: int | None = None) -> DraftRecord:
-        rec = self.get(draft_id)
-        ts = _now(now)
-        rec.status = "sent"
-        rec.sent_at = ts
-        rec.sent_thread_id = thread_id
-        rec.sent_message_id = message_id
-        rec.updated_at = ts
-        return rec
+        with self._lock:
+            rec = self.get(draft_id)
+            ts = _now(now)
+            rec.status = "sent"
+            rec.sent_at = ts
+            rec.sent_thread_id = thread_id
+            rec.sent_message_id = message_id
+            rec.updated_at = ts
+            return rec
 
 
 @dataclass
@@ -312,9 +322,11 @@ class ScheduledStore:
 
     def __init__(self) -> None:
         self.items: dict[str, ScheduledSendRecord] = {}
+        self._lock = threading.RLock()
 
     def to_dict(self) -> dict[str, Any]:
-        return {"items": [s.to_dict() for s in self.items.values()]}
+        with self._lock:
+            return {"items": [s.to_dict() for s in self.items.values()]}
 
     @classmethod
     def from_dict(cls, data: Any) -> "ScheduledStore":
@@ -337,53 +349,59 @@ class ScheduledStore:
     ) -> tuple[ScheduledSendRecord, bool]:
         cid = validate_client_id(client_id)
         ts = _now(now)
-        if cid is not None:
-            for existing in self.items.values():
-                if existing.client_id == cid and existing.inbox_id == inbox_id:
-                    if existing.fields() == fields and existing.send_at == send_at:
-                        return existing, False
-                    raise ApiError("conflict", f"client_id {cid!r} was already used for a different scheduled send.")
-        rec = ScheduledSendRecord(
-            schedule_id=f"sch_{uuid.uuid4().hex[:20]}",
-            inbox_id=inbox_id,
-            send_at=int(send_at),
-            client_id=cid,
-            created_at=ts,
-            **{name: fields.get(name) for name in DRAFT_FIELDS},
-        )
-        self.items[rec.schedule_id] = rec
-        return rec, True
+        with self._lock:
+            if cid is not None:
+                for existing in self.items.values():
+                    if existing.client_id == cid and existing.inbox_id == inbox_id:
+                        if existing.fields() == fields and existing.send_at == send_at:
+                            return existing, False
+                        raise ApiError("conflict", f"client_id {cid!r} was already used for a different scheduled send.")
+            rec = ScheduledSendRecord(
+                schedule_id=f"sch_{uuid.uuid4().hex[:20]}",
+                inbox_id=inbox_id,
+                send_at=int(send_at),
+                client_id=cid,
+                created_at=ts,
+                **{name: fields.get(name) for name in DRAFT_FIELDS},
+            )
+            self.items[rec.schedule_id] = rec
+            return rec, True
 
     def get(self, schedule_id: str) -> ScheduledSendRecord:
-        rec = self.items.get(str(schedule_id or ""))
+        with self._lock:
+            rec = self.items.get(str(schedule_id or ""))
         if rec is None:
             raise ApiError("not_found", f"Scheduled send {schedule_id!r} was not found.")
         return rec
 
     def list(self, inbox_id: str, *, limit: int = 50, offset: int = 0) -> tuple[list[ScheduledSendRecord], bool]:
-        items = [s for s in self.items.values() if s.inbox_id == inbox_id]
+        with self._lock:
+            items = [s for s in self.items.values() if s.inbox_id == inbox_id]
         items.sort(key=lambda s: (s.send_at, s.schedule_id))
         return items[offset : offset + limit], offset + limit < len(items)
 
     def cancel(self, schedule_id: str, *, now: int | None = None) -> ScheduledSendRecord:
-        rec = self.get(schedule_id)
-        if rec.status != "scheduled":
-            raise ApiError("invalid_request", f"Scheduled send {schedule_id!r} is {rec.status}.")
-        rec.status = "cancelled"
-        rec.sent_at = _now(now)
-        return rec
+        with self._lock:
+            rec = self.get(schedule_id)
+            if rec.status != "scheduled":
+                raise ApiError("invalid_request", f"Scheduled send {schedule_id!r} is {rec.status}.")
+            rec.status = "cancelled"
+            rec.sent_at = _now(now)
+            return rec
 
     def claim(self, schedule_id: str) -> ScheduledSendRecord:
         """Atomically move a due schedule from ``scheduled`` to ``sending``."""
-        rec = self.get(schedule_id)
-        if rec.status != "scheduled":
-            raise ApiError("invalid_request", f"Scheduled send {schedule_id!r} is {rec.status}.")
-        rec.status = "sending"
-        return rec
+        with self._lock:
+            rec = self.get(schedule_id)
+            if rec.status != "scheduled":
+                raise ApiError("invalid_request", f"Scheduled send {schedule_id!r} is {rec.status}.")
+            rec.status = "sending"
+            return rec
 
     def due(self, now: int | None = None) -> list[ScheduledSendRecord]:
         ts = _now(now)
-        items = [s for s in self.items.values() if s.status == "scheduled" and s.send_at <= ts]
+        with self._lock:
+            items = [s for s in self.items.values() if s.status == "scheduled" and s.send_at <= ts]
         items.sort(key=lambda s: (s.send_at, s.schedule_id))
         return items
 

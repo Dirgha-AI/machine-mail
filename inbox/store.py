@@ -288,10 +288,15 @@ class InboxStore:
             except sqlite3.Error:
                 self._fts = None
         self.inboxes.ensure_default()
-        if not snapshot or upgraded or migrated:
+        reconciled = self._reconcile_inflight()
+        if not snapshot or upgraded or migrated or reconciled:
             # A legacy snapshot upgraded to durable UIDs (or to the current
             # schema) is written back at once, so the migration happens once.
             self._persist()
+        # Restored scheduled sends must run even when no new schedule is created
+        # (started after reconciliation so recovered records are not re-sent).
+        if any(rec.status == "scheduled" for rec in self.scheduled.items.values()):
+            start_scheduler(self)
 
     # ---- persistence ------------------------------------------------------
     def _snapshot(self) -> dict[str, Any]:
@@ -387,9 +392,6 @@ class InboxStore:
         self.drafts = DraftStore.from_dict(snap.get("drafts"))
         self.scheduled = ScheduledStore.from_dict(snap.get("scheduled"))
         self.idempotency = IdempotencyStore.from_dict(snap.get("idempotency"))
-        # Restored scheduled sends must run even when no new schedule is created.
-        if any(rec.status == "scheduled" for rec in self.scheduled.items.values()):
-            start_scheduler(self)
 
     def _persist(self) -> None:
         if self.persistence is not None:
@@ -1174,7 +1176,8 @@ class InboxStore:
                 cc: str | None = None, bcc: str | None = None, html: str | None = None,
                 labels: list[str] | None = None, headers: dict[str, str] | None = None,
                 in_reply_to: str | None = None, references: list[str] | None = None,
-                from_name: str | None = None, inbound: bool = False) -> tuple[int, dict[str, Any]]:
+                from_name: str | None = None, inbound: bool = False,
+                origin: tuple[str, str] | None = None) -> tuple[int, dict[str, Any]]:
         """Compose a new thread or reply.
 
         ``folder`` (optional) pins the new thread's folder ("inbox"/"sent"/
@@ -1189,6 +1192,9 @@ class InboxStore:
         ``inbound=True`` marks mail delivered from outside (MX, SMTP relay,
         APPEND to INBOX): it skips the outbound deactivation/send-list checks
         that every locally authored message runs over To, Cc and Bcc.
+        ``origin`` links a message to the draft, scheduled send or approval
+        that produced it (``{"type": ..., "id": ...}`` on the message), so an
+        interrupted send can be reconciled on startup instead of repeated.
         """
         subject = (subject or "").strip()
         to_addr = (to_addr or "").strip()
@@ -1254,6 +1260,8 @@ class InboxStore:
                 msg["references"] = refs
                 if from_name:
                     msg["from_name"] = from_name
+                if origin is not None:
+                    msg["origin"] = {"type": origin[0], "id": origin[1]}
                 thread["messages"].append(msg)
                 thread["replied"] = True
                 self._event(thread["id"], "reply", f"reply to {to_addr}")
@@ -1336,6 +1344,8 @@ class InboxStore:
                 msg["references"] = list(references)
             if from_name:
                 msg["from_name"] = from_name
+            if origin is not None:
+                msg["origin"] = {"type": origin[0], "id": origin[1]}
             thread = {
                 "id": tid, "subject": subject, "from": msg["from"], "to": to_addr,
                 "from_did": msg["from_did"],
@@ -1419,6 +1429,54 @@ class InboxStore:
                     return thread["id"]
         return None
 
+    def _find_origin_message(self, origin_type: str, origin_id: str) -> tuple[str, str] | None:
+        """Find the message a draft/scheduled/approval send produced, if any."""
+        for thread in self.threads:
+            for message in thread.get("messages") or []:
+                origin = message.get("origin")
+                if (
+                    isinstance(origin, dict)
+                    and origin.get("type") == origin_type
+                    and origin.get("id") == origin_id
+                ):
+                    return str(thread.get("id") or ""), str(message.get("id") or "")
+        return None
+
+    def _reconcile_inflight(self) -> bool:
+        """Recover records left in flight by an interrupted process (startup).
+
+        A draft or scheduled send claimed (``sending``) before composing is
+        matched against the message carrying its ``origin`` link: found means
+        the send completed and the record is finalized; absent means it never
+        happened and the record returns to its pending state.
+        """
+        changed = False
+        now_ts = int(__import__("time").time())
+        with self._lock:
+            for rec in self.drafts.drafts.values():
+                if rec.status != "sending":
+                    continue
+                found = self._find_origin_message("draft", rec.draft_id)
+                if found is not None:
+                    self.drafts.mark_sent(rec.draft_id, thread_id=found[0], message_id=found[1], now=now_ts)
+                else:
+                    rec.status = "draft"
+                changed = True
+            for rec in self.scheduled.items.values():
+                if rec.status != "sending":
+                    continue
+                found = self._find_origin_message("scheduled", rec.schedule_id)
+                if found is not None:
+                    rec.status = "sent"
+                    rec.thread_id = found[0]
+                    rec.message_id = found[1]
+                    rec.sent_at = now_ts
+                    rec.error = None
+                else:
+                    rec.status = "scheduled"
+                changed = True
+        return changed
+
     def _finish_scheduled(
         self, schedule_id: str, ts: int, status: str, *, inbox_id: str | None,
         thread_id: str | None = None, message_id: str | None = None, error: str | None = None,
@@ -1456,6 +1514,7 @@ class InboxStore:
                 if rec is None or rec.status != "scheduled":
                     continue
                 rec = self.scheduled.claim(schedule_id)
+                self._persist()
                 inbox = self.inboxes._find(rec.inbox_id)
                 reply_thread = None
                 if rec.in_reply_to and inbox is not None:
@@ -1498,6 +1557,7 @@ class InboxStore:
                 "in_reply_to": args["in_reply_to"],
                 "references": args["references"] or None,
                 "from_name": args["display_name"] or None,
+                "origin": ("scheduled", schedule_id),
             }
             try:
                 if args["reply_thread"]:

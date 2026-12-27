@@ -639,6 +639,28 @@ class ApiV1:
         rest = segments[2:]
         if not isinstance(body, dict):
             body = {}
+        allowed: list[str] = []
+        route_handler: str | None = None
+        route_params: dict[str, str] = {}
+        for route_method, pattern, handler in ROUTES:
+            params = _match(pattern, rest)
+            if params is None:
+                continue
+            if route_method != method:
+                if route_method not in allowed:
+                    allowed.append(route_method)
+                continue
+            route_handler = handler
+            route_params = params
+            break
+        if route_handler is None:
+            if allowed:
+                raise ApiError(
+                    "method_not_allowed",
+                    f"{method} is not allowed on this route.",
+                    extra={"allow": allowed},
+                )
+            raise ApiError("not_found", "Unknown route.", fix="Check the path against docs/42-INBOX-API.md.")
         idem_key: str | None = None
         idem_actor = ""
         idem_fp = ""
@@ -649,37 +671,21 @@ class ApiV1:
                 raise ApiError("idempotency_key_empty")
             idem_actor = auth.actor or auth.kind
             idem_fp = request_fingerprint(method, path, body)
+            # Authorize before replaying a stored response: a revoked key must
+            # not keep reading cached results for the rest of the TTL.
+            self._authorize_route(route_handler, route_params, auth)
             hit = self._reserve_idempotency(idem_actor, idem_key, idem_fp)
             if hit is not None:
                 return hit[0], hit[1], {}
             idem_reserved = True
-        allowed: list[str] = []
-        result: tuple[int, Any, dict[str, str]] | None = None
         try:
-            for route_method, pattern, handler in ROUTES:
-                params = _match(pattern, rest)
-                if params is None:
-                    continue
-                if route_method != method:
-                    if route_method not in allowed:
-                        allowed.append(route_method)
-                    continue
-                raw = getattr(self, handler)(auth, query, body, **params)
-                if isinstance(raw, tuple) and len(raw) == 3:
-                    result = raw
-                elif isinstance(raw, tuple) and len(raw) == 2:
-                    result = (raw[0], raw[1], {})
-                else:
-                    result = (200, raw, {})
-                break
-            if result is None:
-                if allowed:
-                    raise ApiError(
-                        "method_not_allowed",
-                        f"{method} is not allowed on this route.",
-                        extra={"allow": allowed},
-                    )
-                raise ApiError("not_found", "Unknown route.", fix="Check the path against docs/42-INBOX-API.md.")
+            raw = getattr(self, route_handler)(auth, query, body, **route_params)
+            if isinstance(raw, tuple) and len(raw) == 3:
+                result = raw
+            elif isinstance(raw, tuple) and len(raw) == 2:
+                result = (raw[0], raw[1], {})
+            else:
+                result = (200, raw, {})
         except BaseException:
             if idem_reserved:
                 self.store.idempotency.release(idem_actor, idem_key, idem_fp)
@@ -691,6 +697,34 @@ class ApiV1:
             else:
                 self.store.idempotency.release(idem_actor, idem_key, idem_fp)
         return result
+
+    def _authorize_route(self, handler: str, params: dict[str, str], auth: AuthContext) -> None:
+        """Run a route's authorization checks without executing it (before a cached replay)."""
+        spec = ROUTE_PERMISSIONS.get(handler)
+        if spec is None:
+            return
+        permission, scope = spec
+        if scope == "org":
+            self._require_org_scope(auth, permission)
+        elif scope == "inbox":
+            self._inbox(auth, params.get("inbox_id", ""), permission)
+        elif scope == "webhook":
+            self._webhook(auth, params.get("webhook_id", ""), permission)
+        elif scope == "thread":
+            self._require(auth, permission)
+            thread_id = params.get("thread_id", "")
+            thread = self.store.thread(thread_id)
+            if thread is None:
+                raise ApiError("not_found", f"Thread {thread_id!r} was not found.")
+            if not auth.is_admin:
+                key = auth.key
+                assert key is not None
+                if key.scope.get("kind") == "inbox":
+                    inbox = self.store.inboxes.get(str(key.scope.get("inbox_id") or ""))
+                    if not self._thread_in_inbox(thread, inbox):
+                        raise ApiError("not_found", f"Thread {thread_id!r} was not found.")
+        else:
+            self._require(auth, permission)
 
     # ---- organization -----------------------------------------------------
     def get_organization(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, Any]:
@@ -1563,7 +1597,8 @@ class ApiV1:
         inbox = self._inbox(auth, inbox_id, "draft_read")
         limit = _limit(query)
         offset = _page_token(query)
-        items, more = self.store.drafts.list(inbox.inbox_id, limit=limit, offset=offset)
+        with self.store._lock:
+            items, more = self.store.drafts.list(inbox.inbox_id, limit=limit, offset=offset)
         payload: dict[str, Any] = {"count": len(items), "drafts": [d.to_dict() for d in items]}
         if more:
             payload["next_page_token"] = _make_page_token(offset + limit)
@@ -1612,6 +1647,7 @@ class ApiV1:
         self._check_label_permissions(auth, rec.labels)
         with self.store._lock:
             rec = self.store.drafts.claim(draft_id)
+            self.store._persist()
         try:
             if not rec.to:
                 raise ApiError("invalid_parameter", "Draft has no recipients.")
@@ -1634,6 +1670,7 @@ class ApiV1:
                 "in_reply_to": rec.in_reply_to,
                 "references": rec.references or None,
                 "from_name": inbox.display_name or None,
+                "origin": ("draft", draft_id),
             }
             if reply_thread:
                 code, payload = self.store.compose(
@@ -1663,7 +1700,11 @@ class ApiV1:
             }
         except BaseException:
             with self.store._lock:
-                self.store.drafts.rollback(draft_id)
+                found = self.store._find_origin_message("draft", draft_id)
+                if found is not None:
+                    self.store.drafts.mark_sent(draft_id, thread_id=found[0], message_id=found[1])
+                else:
+                    self.store.drafts.rollback(draft_id)
                 self.store._persist()
             raise
 
@@ -1677,7 +1718,8 @@ class ApiV1:
         inbox = self._inbox(auth, inbox_id, "message_read")
         limit = _limit(query)
         offset = _page_token(query)
-        items, more = self.store.scheduled.list(inbox.inbox_id, limit=limit, offset=offset)
+        with self.store._lock:
+            items, more = self.store.scheduled.list(inbox.inbox_id, limit=limit, offset=offset)
         payload: dict[str, Any] = {"count": len(items), "scheduled": [s.to_dict() for s in items]}
         if more:
             payload["next_page_token"] = _make_page_token(offset + limit)
@@ -1936,6 +1978,76 @@ def _match(pattern: str, segments: list[str]) -> dict[str, str] | None:
 
 #: Route table. Static segments must come before ``{param}`` patterns of the
 #: same depth (``inboxes/search`` before ``inboxes/{inbox_id}``).
+#: Route authorization used before replaying a cached idempotent response:
+#: handler -> (permission, scope), where scope is "org" (organization-scoped
+#: key required), "inbox" (the path's inbox_id must be accessible), "webhook"
+#: (the webhook must be visible), "thread" (the thread must be visible) or
+#: "none" (permission only).
+ROUTE_PERMISSIONS: dict[str, tuple[str, str]] = {
+    "get_organization": ("org_read", "none"),
+    "list_inboxes": ("inbox_read", "none"),
+    "create_inbox": ("inbox_create", "none"),
+    "search_inboxes": ("inbox_read", "none"),
+    "get_inbox": ("inbox_read", "inbox"),
+    "update_inbox": ("inbox_update", "inbox"),
+    "delete_inbox": ("inbox_delete", "inbox"),
+    "add_alias": ("inbox_update", "inbox"),
+    "remove_alias": ("inbox_update", "inbox"),
+    "list_api_keys": ("api_key_read", "none"),
+    "create_api_key": ("api_key_create", "none"),
+    "get_api_key": ("api_key_read", "none"),
+    "update_api_key": ("api_key_update", "none"),
+    "revoke_api_key": ("api_key_delete", "none"),
+    "list_org_entries": ("list_read", "org"),
+    "add_org_entry": ("list_create", "org"),
+    "get_org_entry": ("list_read", "org"),
+    "remove_org_entry": ("list_delete", "org"),
+    "list_inbox_entries": ("list_read", "inbox"),
+    "add_inbox_entry": ("list_create", "inbox"),
+    "get_inbox_entry": ("list_read", "inbox"),
+    "remove_inbox_entry": ("list_delete", "inbox"),
+    "list_webhooks": ("webhook_read", "none"),
+    "create_webhook": ("webhook_create", "none"),
+    "get_webhook": ("webhook_read", "webhook"),
+    "update_webhook": ("webhook_update", "webhook"),
+    "delete_webhook": ("webhook_delete", "webhook"),
+    "list_webhook_deliveries": ("webhook_read", "webhook"),
+    "test_webhook": ("webhook_update", "webhook"),
+    "list_events": ("webhook_read", "none"),
+    "list_security_events": ("security_read", "none"),
+    "list_inbox_security_events": ("security_read", "inbox"),
+    "get_security_verdict": ("security_read", "inbox"),
+    "release_message": ("security_release", "inbox"),
+    "submit_security_feedback": ("security_feedback", "inbox"),
+    "list_drafts": ("draft_read", "inbox"),
+    "create_draft": ("draft_create", "inbox"),
+    "get_draft": ("draft_read", "inbox"),
+    "update_draft": ("draft_update", "inbox"),
+    "delete_draft": ("draft_delete", "inbox"),
+    "send_draft": ("draft_send", "inbox"),
+    "list_scheduled": ("message_read", "inbox"),
+    "get_scheduled": ("message_read", "inbox"),
+    "cancel_scheduled": ("message_send", "inbox"),
+    "list_messages": ("message_read", "inbox"),
+    "search_messages": ("message_read", "inbox"),
+    "send_message": ("message_send", "inbox"),
+    "get_message": ("message_read", "inbox"),
+    "update_message": ("message_update", "inbox"),
+    "delete_message": ("message_delete", "inbox"),
+    "reply_message": ("message_reply", "inbox"),
+    "forward_message": ("message_reply", "inbox"),
+    "get_raw_message": ("message_read", "inbox"),
+    "get_attachment": ("message_read", "inbox"),
+    "list_threads": ("message_read", "inbox"),
+    "search_threads": ("message_read", "inbox"),
+    "get_thread": ("message_read", "inbox"),
+    "update_thread": ("message_update", "inbox"),
+    "delete_thread": ("message_delete", "inbox"),
+    "list_all_threads": ("message_read", "none"),
+    "search_all_threads": ("message_read", "none"),
+    "get_any_thread": ("message_read", "thread"),
+}
+
 ROUTES: tuple[tuple[str, str, str], ...] = (
     ("GET", "organizations", "get_organization"),
     ("GET", "inboxes", "list_inboxes"),
