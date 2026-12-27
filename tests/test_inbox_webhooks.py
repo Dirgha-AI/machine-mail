@@ -425,6 +425,44 @@ class TestDelivery(unittest.TestCase):
         self.assertEqual(conn.host, "93.184.216.34")
         self.assertEqual(conn._server_hostname, "hooks.example")
 
+    def test_ipv6_host_header_is_bracketed(self) -> None:
+        rec, _ = self.store.create(url="http://[2606:4700:4700::1111]:8080/hook", event_types=["message.received"])
+        calls: list[tuple] = []
+
+        class FakeConn:
+            def __init__(self, scheme: str, ip: str, port: int, host: str, timeout: float) -> None:
+                calls.append(("open", scheme, ip, port, host))
+
+            def request(self, method: str, path: str, body: bytes | None = None, headers: dict | None = None) -> None:
+                calls.append(("request", (headers or {}).get("Host")))
+
+            def getresponse(self):
+                class Response:
+                    status = 200
+
+                    def read(self, n: int) -> bytes:
+                        return b"ok"
+
+                return Response()
+
+            def close(self) -> None:
+                pass
+
+        answers = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2606:4700:4700::1111", 8080, 0, 0))]
+        old = os.environ.pop("INBOX_WEBHOOK_ALLOW_PRIVATE", None)
+        try:
+            with mock.patch("inbox.webhooks.socket.getaddrinfo", return_value=answers), mock.patch(
+                "inbox.webhooks._open_connection",
+                side_effect=lambda scheme, ip, port, host, timeout: FakeConn(scheme, ip, port, host, timeout),
+            ):
+                delivery = self.store.send_test(rec.webhook_id, timeout=1.0)
+            self.assertEqual(delivery["status"], "success")
+            self.assertEqual(calls[0], ("open", "http", "2606:4700:4700::1111", 8080, "2606:4700:4700::1111"))
+            self.assertEqual(calls[1], ("request", "[2606:4700:4700::1111]:8080"))
+        finally:
+            if old is not None:
+                os.environ["INBOX_WEBHOOK_ALLOW_PRIVATE"] = old
+
     def test_send_test(self) -> None:
         rec, _ = self.store.create(url=self.receiver.url, event_types=["message.received"])
         delivery = self.store.send_test(rec.webhook_id, timeout=2.0)
@@ -584,6 +622,54 @@ class TestStoreEvents(unittest.TestCase):
         self.assertEqual(code, 200)
         received = [e for e in self.store.webhooks.events if e["type"] == "message.received"][-1]
         self.assertEqual(received["data"]["labels"], ["support"])
+
+    def test_unauthenticated_event_redacts_protected_labels_and_snippet(self) -> None:
+        code, payload = self.store.compose(
+            "evil@example.com", "agent@dirgha.mail", "Hello", INJECTION, folder="inbox"
+        )
+        self.assertEqual(code, 200)
+        tid = payload["thread"]["id"]
+        self.assertIn("held", payload["message"]["labels"])
+        self.assertTrue(self.store.mark_unauthenticated(tid))
+        event = [e for e in self.store.webhooks.events if e["type"] == "message.received.unauthenticated"][-1]
+        self.assertEqual(event["data"]["labels"], ["unauthenticated"])
+        self.assertEqual(event["data"]["snippet"], "")
+        # A spam-labelled message is redacted the same way.
+        code, spam = self.store.compose(
+            "promo@example.com", "agent@dirgha.mail", "URGENT: FINAL NOTICE",
+            "Act now! Verify your account immediately. Click here: http://pay.xyz/claim", folder="inbox",
+        )
+        self.assertEqual(code, 200)
+        self.assertIn("spam", spam["message"]["labels"])
+        self.assertTrue(self.store.mark_unauthenticated(spam["thread"]["id"]))
+        event = [e for e in self.store.webhooks.events if e["type"] == "message.received.unauthenticated"][-1]
+        self.assertEqual(event["data"]["labels"], ["unauthenticated"])
+        self.assertEqual(event["data"]["snippet"], "")
+        # A plain message keeps its snippet and the unauthenticated label.
+        code, plain = self.store.compose("friend@example.com", "agent@dirgha.mail", "Hi", "hello there", folder="inbox")
+        self.assertEqual(code, 200)
+        self.assertTrue(self.store.mark_unauthenticated(plain["thread"]["id"]))
+        event = [e for e in self.store.webhooks.events if e["type"] == "message.received.unauthenticated"][-1]
+        self.assertEqual(event["data"]["labels"], ["unauthenticated"])
+        self.assertEqual(event["data"]["snippet"], "hello there")
+
+    def test_reply_on_inbound_multi_recipient_thread_keeps_fanout(self) -> None:
+        self.store.inboxes.create_inbox(email="other@dirgha.mail")
+        code, payload = self.store.compose(
+            "friend@example.com", "agent@dirgha.mail, other@dirgha.mail", "Hello", "body", folder="inbox"
+        )
+        self.assertEqual(code, 200)
+        tid = payload["thread"]["id"]
+        code, reply = self.store.compose(
+            "agent@dirgha.mail", "friend@example.com", "Re: Hello", "reply", reply_to_thread=tid
+        )
+        self.assertEqual(code, 200)
+        self.store.update_thread_labels(tid, add=["support"])
+        labeled = [e for e in self.store.webhooks.events if e["type"] == "message.labeled"]
+        self.assertEqual(sorted(e["inbox_id"] for e in labeled), ["agent@dirgha.mail", "other@dirgha.mail"])
+        self.store.set_deleted(tid, True)
+        deleted = [e for e in self.store.webhooks.events if e["type"] == "message.deleted"]
+        self.assertEqual(sorted(e["inbox_id"] for e in deleted), ["agent@dirgha.mail", "other@dirgha.mail"])
 
     def test_end_to_end_delivery_from_store(self) -> None:
         old = os.environ.get("INBOX_WEBHOOK_ALLOW_PRIVATE")

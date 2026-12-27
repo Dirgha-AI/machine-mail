@@ -392,7 +392,13 @@ without those permissions gets `missing_permission` when it subscribes to a
 matching pattern, and `GET /events` only returns event types the key may read.
 The payloads of `message.received`, `message.sent` and `message.replied` never
 include restricted system labels (`spam`, `blocked`, `unauthenticated`,
-`trash`, `held`); those labels appear only in the events gated above.
+`trash`, `held`); those labels appear only in the events gated above. More
+generally, a `message.received.*` payload drops any restricted label the
+event's own permission gate does not cover and withholds the body `snippet`
+when that happens: a held message later marked `unauthenticated` carries only
+the `unauthenticated` label and an empty snippet in
+`message.received.unauthenticated`, and a spam-labelled message is redacted
+the same way.
 
 Event types: `message.received`, `message.received.spam`,
 `message.received.blocked`, `message.received.unauthenticated`,
@@ -430,7 +436,8 @@ loopback, private, link-local, multicast, reserved and unspecified addresses
 are refused (`destination not allowed`); the connection is then made to that
 validated address with the original `Host` header and TLS server name, so a
 second DNS answer cannot redirect the request (DNS rebinding), and redirects
-are not followed. For local development against a loopback receiver set
+are not followed. IPv6 literal hosts are bracketed in the `Host` header
+(`[address]` or `[address]:port`). For local development against a loopback receiver set
 `INBOX_WEBHOOK_ALLOW_PRIVATE=1` in the server environment.
 
 Every event is also appended to a bounded polling log: `GET /events` lists
@@ -443,8 +450,9 @@ the sending inbox. A sent message with local Cc or Bcc recipients also emits
 `message.received` for each of those local inboxes, independently of
 `message.sent`. Label and deletion events fan out to every inbox the thread
 belongs to (the sender for outbound threads, every local recipient inbox for
-inbound threads), and a deletion emits `message.deleted` only on the
-false-to-true transition, so repeated deletes do not duplicate it. Events are
+inbound threads, including after a reply is added to the thread), and a
+deletion emits `message.deleted` only on the false-to-true transition, so
+repeated deletes do not duplicate it. Events are
 persisted with the mail state they describe.
 
 ## Organization

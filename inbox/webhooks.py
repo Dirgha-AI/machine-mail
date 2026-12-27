@@ -719,7 +719,8 @@ def _post(rec: WebhookRecord, delivery: dict[str, Any], raw: bytes, timestamp: i
         }
     )
     default_port = 443 if scheme == "https" else 80
-    headers["Host"] = host if port == default_port else f"{host}:{port}"
+    host_header = f"[{host}]" if ":" in host else host
+    headers["Host"] = host_header if port == default_port else f"{host_header}:{port}"
     parsed = urllib.parse.urlsplit(rec.url)
     path = parsed.path or "/"
     if parsed.query:

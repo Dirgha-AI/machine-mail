@@ -30,7 +30,7 @@ from .swarm import run_swarm
 from .taxonomy import fence_external
 from .triage import postage_is_locked, triage_message
 from .verification import VerificationCenter
-from .webhooks import WebhookStore, public_labels
+from .webhooks import RESTRICTED_LABEL_PERMISSIONS, WebhookStore, event_permissions, public_labels
 
 ALLOWED_ACTIONS = {"approve", "reject", "refund", "slash"}
 
@@ -979,7 +979,7 @@ class InboxStore:
         """Every inbox a thread event belongs to: sender for outbound, all local recipients for inbound."""
         try:
             messages = thread.get("messages") or []
-            if str(thread.get("folder") or "") == "sent" or thread.get("replied"):
+            if str(thread.get("folder") or "") == "sent":
                 for message in reversed(messages):
                     sender = self.inboxes._find(str(message.get("from") or ""))
                     if sender is not None:
@@ -1051,15 +1051,24 @@ class InboxStore:
             pass
         canonical = {"new_mail": "message.received", "new_reply": "message.replied"}.get(event, event)
         labels = list(message.get("labels") or [])
-        if canonical in ("message.received", "message.replied"):
-            labels = public_labels(labels)
+        snippet = str(message.get("human_markdown") or "")[:200]
+        allowed = event_permissions(canonical)
+        hidden = [
+            label for label in labels
+            if label in RESTRICTED_LABEL_PERMISSIONS and RESTRICTED_LABEL_PERMISSIONS[label] not in allowed
+        ]
+        if hidden:
+            # The event's permission gate does not cover every restricted label
+            # on this message: drop those labels and withhold the body snippet.
+            labels = [label for label in labels if label not in hidden]
+            snippet = ""
         data = {
             "thread_id": str(thread.get("id") or ""),
             "message_id": str(message.get("id") or ""),
             "from": str(message.get("from") or thread.get("from") or ""),
             "to": str(message.get("to") or thread.get("to") or ""),
             "subject": str(thread.get("subject") or ""),
-            "snippet": str(message.get("human_markdown") or "")[:200],
+            "snippet": snippet,
             "folder": str(thread.get("folder") or "inbox"),
             "labels": labels,
         }
