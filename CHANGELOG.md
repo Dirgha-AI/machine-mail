@@ -1,6 +1,6 @@
 # Changelog - Postboxd (`MIMP`)
 
-Version and tag history: `pyproject.toml` is `0.1.1`. Tags `v0.1.0` and `v0.1.1` (21 December 2026) are the public line. Tags `v0.2.0`–`v0.6.1` (19–21 December 2026) are pre-release iterations kept below as history. The `v0.1.1` GitHub release is a draft, not published.
+Version and tag history: `pyproject.toml` is `0.1.1`. Tags `v0.1.0` and `v0.1.1` (21 December 2026) are the public line. Tags `v0.3.0`, `v0.4.0`, `v0.4.1`, `v0.5.0` and `v0.6.0` (19–21 December 2026) are pre-release iterations kept below as history (the changelog also keeps v0.2.0 and v0.6.1 entries that were never tagged). The `v0.1.1` GitHub release is a draft, not published.
 
 ## [Unreleased]
 
