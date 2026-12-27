@@ -750,9 +750,29 @@ class _Handler(BaseHTTPRequestHandler):
         if console is not None:
             session = self._session()
             if session is not None:
+                if str(session.get("role", "admin")) != "admin":
+                    raise ApiError(
+                        "forbidden",
+                        "This console session is not an administrator.",
+                        fix="Sign in as an admin or use an API key.",
+                    )
+                if method != "GET" and not console.verify_csrf(
+                    session, self.headers.get("X-CSRF-Token", "")
+                ):
+                    raise ApiError(
+                        "forbidden",
+                        "CSRF token required.",
+                        fix="Send the X-CSRF-Token header from the console page.",
+                    )
                 return AuthContext(kind="admin", actor=f"console:{session.get('sub', 'user')}")
         proxy_id = self._proxy_identity()
         if proxy_id is not None:
+            if proxy_id[1] != "admin":
+                raise ApiError(
+                    "forbidden",
+                    "This proxy identity is not an administrator.",
+                    fix="Use an admin identity or an API key.",
+                )
             return AuthContext(kind="admin", actor=f"proxy:{proxy_id[0]}")
         policy = getattr(self.server, "auth", None)
         if policy is not None and policy.enabled:
@@ -760,8 +780,15 @@ class _Handler(BaseHTTPRequestHandler):
                 pubkey = verify_signed_request(auth_header, method, self.path, raw_bytes)
             except AuthError as exc:
                 raise ApiError("unauthorized") from exc
-            if policy.role_for(pubkey) is None:
+            role = policy.role_for(pubkey)
+            if role is None:
                 raise ApiError("invalid_api_key", "The signed key is not recognized.")
+            if role != "admin":
+                raise ApiError(
+                    "forbidden",
+                    "This signed key is not an administrator.",
+                    fix="Use an admin key or an API key.",
+                )
             return AuthContext(kind="admin", actor=f"signed:{pubkey[:16]}")
         if console is not None:
             raise ApiError("unauthorized")
@@ -784,6 +811,9 @@ class _Handler(BaseHTTPRequestHandler):
             status, payload, headers = ApiV1(store).handle(method, path, query, body, auth)
         except ApiError as exc:
             status, payload, headers = exc.status, exc.to_dict(), {}
+            allow = exc.extra.get("allow")
+            if isinstance(allow, list) and allow:
+                headers = {"Allow": ", ".join(str(m) for m in allow)}
         if isinstance(payload, RawResponse):
             self._bytes(status, payload.body, payload.content_type, payload.headers or {})
         else:

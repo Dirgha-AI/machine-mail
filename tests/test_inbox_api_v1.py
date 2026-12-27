@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 
 from inbox.api_v1 import ApiV1, AuthContext
-from inbox.auth import AuthPolicy, clear_replay_cache, make_signed_headers
+from inbox.auth import CONSOLE_COOKIE, AuthPolicy, ConsoleAuth, clear_replay_cache, make_signed_headers
 from inbox.errors import ApiError
 from inbox.inboxes import (
     MAX_ALIASES,
@@ -407,7 +407,153 @@ class TestApiV1Router(unittest.TestCase):
         self.assertEqual(ctx.exception.status, 404)
         with self.assertRaises(ApiError) as ctx:
             self._call("PUT", "/api/v1/inboxes")
+        self.assertEqual(ctx.exception.status, 405)
+        self.assertEqual(ctx.exception.code, "method_not_allowed")
+        self.assertIn("GET", ctx.exception.extra.get("allow", []))
+        self.assertIn("POST", ctx.exception.extra.get("allow", []))
+
+
+class TestApiV1Adversarial(unittest.TestCase):
+    def setUp(self) -> None:
+        self.store = InboxStore()
+        self.api = ApiV1(self.store)
+
+    def _call(self, method: str, path: str, body: dict | None = None, auth: AuthContext | None = None, query: dict | None = None):
+        return self.api.handle(method, path, query or {}, body or {}, auth or _admin())
+
+    def _key_auth(self, permissions: dict | None = None, scope: dict | None = None) -> AuthContext:
+        rec, token = self.store.inboxes.create_api_key(
+            name="test", scope=scope or {"kind": "org"}, permissions=permissions
+        )
+        assert token is not None
+        return AuthContext(kind="api_key", key=rec, actor="api_key:test")
+
+    def test_shared_thread_does_not_leak_other_participants_messages(self) -> None:
+        self._call("POST", "/api/v1/inboxes", {"email": "a@dirgha.mail"})
+        self._call("POST", "/api/v1/inboxes", {"email": "b@dirgha.mail"})
+        self._call("POST", "/api/v1/inboxes", {"email": "c@dirgha.mail"})
+        _, sent, _ = self._call(
+            "POST", "/api/v1/inboxes/a@dirgha.mail/messages/send",
+            {"to": "b@dirgha.mail", "subject": "Shared", "text": "from a to b"},
+        )
+        # B replies to C only inside the same thread.
+        self.store.compose(
+            "b@dirgha.mail", "c@dirgha.mail", "Re: Shared", "b to c only",
+            reply_to_thread=sent["thread_id"],
+        )
+        _, listing, _ = self._call("GET", "/api/v1/inboxes/a@dirgha.mail/messages")
+        self.assertEqual([m["text"] for m in listing["messages"]], ["from a to b"])
+        _, thread, _ = self._call("GET", f"/api/v1/inboxes/a@dirgha.mail/threads/{sent['thread_id']}")
+        self.assertEqual([m["text"] for m in thread["messages"]], ["from a to b"])
+        # The message between B and C is not reachable through A's inbox.
+        b_to_c = [m for m in self.store.thread(sent["thread_id"])["messages"] if m["human_markdown"] == "b to c only"][0]
+        with self.assertRaises(ApiError) as ctx:
+            self._call("GET", f"/api/v1/inboxes/a@dirgha.mail/messages/{b_to_c['id']}")
         self.assertEqual(ctx.exception.status, 404)
+
+    def test_hidden_labels_block_raw_attachment_forward_and_thread(self) -> None:
+        self._call("POST", "/api/v1/inboxes", {"email": "sec@dirgha.mail"})
+        content = base64.b64encode(b"secret bytes").decode()
+        _, sent, _ = self._call(
+            "POST", "/api/v1/inboxes/sec@dirgha.mail/messages/send",
+            {"to": "laptop@dirgha.mail", "subject": "Spammy", "text": "buy now",
+             "attachments": [{"filename": "a.txt", "content_type": "text/plain", "content": content}]},
+        )
+        mid = sent["message_id"]
+        att = sent["message"]["attachments"][0]["attachment_id"]
+        self._call("PATCH", f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}", {"add_labels": ["spam"]})
+        reader = self._key_auth({"message_read": True, "message_reply": True})
+        for path in (
+            f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}",
+            f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}/raw",
+            f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}/attachments/{att}",
+        ):
+            with self.assertRaises(ApiError) as ctx:
+                self._call("GET", path, auth=reader)
+            self.assertEqual(ctx.exception.status, 404, path)
+        with self.assertRaises(ApiError) as ctx:
+            self._call("POST", f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}/forward",
+                       {"to": "phone@dirgha.mail"}, auth=reader)
+        self.assertEqual(ctx.exception.status, 404)
+        with self.assertRaises(ApiError) as ctx:
+            self._call("GET", f"/api/v1/inboxes/sec@dirgha.mail/threads/{sent['thread_id']}", auth=reader)
+        self.assertEqual(ctx.exception.status, 404)
+        # With the label permission the same message is readable.
+        spam_reader = self._key_auth({"message_read": True, "label_spam_read": True})
+        status, got, _ = self._call("GET", f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}", auth=spam_reader)
+        self.assertEqual(status, 200)
+        self.assertIn("spam", got["labels"])
+
+    def test_restricted_key_cannot_escalate_via_update_or_null_permissions(self) -> None:
+        self._call("POST", "/api/v1/inboxes", {"email": "esc@dirgha.mail"})
+        parent, _ = self.store.inboxes.create_api_key(
+            name="parent", scope={"kind": "org"},
+            permissions={"api_key_update": True, "api_key_create": True, "message_read": True},
+        )
+        auth = AuthContext(kind="api_key", key=parent, actor="api_key:parent")
+        target, _ = self.store.inboxes.create_api_key(
+            name="target", scope={"kind": "org"}, permissions={"message_read": True}
+        )
+        with self.assertRaises(ApiError) as ctx:
+            self._call("PATCH", f"/api/v1/api-keys/{target.api_key_id}", {"permissions": None}, auth=auth)
+        self.assertEqual(ctx.exception.code, "missing_permission")
+        with self.assertRaises(ApiError) as ctx:
+            self._call("PATCH", f"/api/v1/api-keys/{target.api_key_id}", {"permissions": {"message_send": True}}, auth=auth)
+        self.assertEqual(ctx.exception.code, "missing_permission")
+        # A restricted creator cannot mint a child with an explicit permission it lacks.
+        with self.assertRaises(ApiError) as ctx:
+            self._call("POST", "/api/v1/api-keys",
+                       {"name": "child", "scope": {"kind": "org"}, "permissions": {"message_send": True}}, auth=auth)
+        self.assertEqual(ctx.exception.code, "missing_permission")
+        # Inheriting the parent's restricted set is allowed.
+        status, child, _ = self._call("POST", "/api/v1/api-keys", {"name": "child", "scope": {"kind": "org"}}, auth=auth)
+        self.assertEqual(status, 201)
+        self.assertEqual(set(child["effective_permissions"]), {"api_key_update", "api_key_create", "message_read"})
+
+    def test_child_key_cannot_outlive_creator(self) -> None:
+        future = int(time.time()) + 3600
+        parent, _ = self.store.inboxes.create_api_key(name="parent", scope={"kind": "org"}, expires_at=future)
+        with self.assertRaises(ApiError) as ctx:
+            self.store.inboxes.create_api_key(name="child", scope={"kind": "org"}, expires_at=future + 3600, creator=parent)
+        self.assertEqual(ctx.exception.code, "invalid_parameter")
+        child, _ = self.store.inboxes.create_api_key(name="child", scope={"kind": "org"}, creator=parent)
+        self.assertEqual(child.expires_at, future)
+        earlier, _ = self.store.inboxes.create_api_key(name="earlier", scope={"kind": "org"}, expires_at=future - 60, creator=parent)
+        self.assertEqual(earlier.expires_at, future - 60)
+
+    def test_client_id_fingerprint_covers_every_creation_field(self) -> None:
+        self._call("POST", "/api/v1/inboxes", {"email": "idem@dirgha.mail", "client_id": "c1", "metadata": {"a": 1}})
+        with self.assertRaises(ApiError) as ctx:
+            self._call("POST", "/api/v1/inboxes", {"email": "idem@dirgha.mail", "client_id": "c1", "metadata": {"a": 2}})
+        self.assertEqual(ctx.exception.status, 409)
+        with self.assertRaises(ApiError) as ctx:
+            self._call("POST", "/api/v1/inboxes", {"email": "idem@dirgha.mail", "client_id": "c1", "signature": {"text": "sig"}})
+        self.assertEqual(ctx.exception.status, 409)
+        with self.assertRaises(ApiError) as ctx:
+            self._call("POST", "/api/v1/inboxes", {"email": 123, "client_id": "c1"})
+        self.assertEqual(ctx.exception.code, "invalid_parameter")
+        # Key client_id covers expires_at too.
+        exp = int(time.time()) + 3600
+        self._call("POST", "/api/v1/api-keys", {"name": "k", "scope": {"kind": "org"}, "client_id": "k1", "expires_at": exp})
+        with self.assertRaises(ApiError) as ctx:
+            self._call("POST", "/api/v1/api-keys", {"name": "k", "scope": {"kind": "org"}, "client_id": "k1", "expires_at": exp + 60})
+        self.assertEqual(ctx.exception.status, 409)
+
+    def test_malformed_page_tokens_are_structured_errors(self) -> None:
+        self._call("POST", "/api/v1/inboxes", {"email": "tok@dirgha.mail"})
+        for token in ("!!!", base64.urlsafe_b64encode(b"null").decode().rstrip("="),
+                      base64.urlsafe_b64encode(b'{"o":[]}').decode().rstrip("="),
+                      base64.urlsafe_b64encode(b'{"o":-1}').decode().rstrip("=")):
+            with self.assertRaises(ApiError) as ctx:
+                self._call("GET", "/api/v1/inboxes/tok@dirgha.mail/messages", query={"page_token": [token]})
+            self.assertEqual(ctx.exception.code, "invalid_parameter", token)
+
+    def test_expired_and_revoked_keys_are_rejected(self) -> None:
+        rec, token = self.store.inboxes.create_api_key(name="short", scope={"kind": "org"}, expires_at=int(time.time()) + 60)
+        self.assertIsNotNone(self.store.inboxes.verify_token(token))
+        self.assertIsNone(self.store.inboxes.verify_token(token, now=int(time.time()) + 120))
+        self.store.inboxes.revoke_api_key(rec.api_key_id)
+        self.assertIsNone(self.store.inboxes.verify_token(token))
 
 
 class _HTTPBase(unittest.TestCase):
@@ -502,6 +648,51 @@ class TestApiV1HTTP(_HTTPBase):
         self.assertEqual(status, 200)
         self.assertEqual(raw, b"\x00\x01binary")
         self.assertIn("attachment", headers.get("Content-Disposition", ""))
+
+    def test_non_admin_signed_key_is_forbidden(self) -> None:
+        pub, priv = schnorr_derive_pubkey("22" * 32), "22" * 32
+        self.httpd.auth = AuthPolicy({pub: "viewer"})
+        headers = make_signed_headers(pub, priv, "GET", "/api/v1/inboxes")
+        status, payload, _ = self._request("GET", "/api/v1/inboxes", headers=headers)
+        self.assertEqual(status, 403)
+        self.assertEqual(payload["code"], "forbidden")
+        headers = make_signed_headers(pub, priv, "POST", "/api/v1/inboxes", b'{"email":"x@dirgha.mail"}')
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/v1/inboxes",
+            data=b'{"email":"x@dirgha.mail"}',
+            headers={**headers, "Content-Type": "application/json"},
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(ctx.exception.code, 403)
+
+    def test_console_viewer_is_forbidden_and_admin_needs_csrf(self) -> None:
+        viewer = ConsoleAuth(password="pw", role="viewer")
+        token, _csrf, _ttl = viewer.make_session()
+        self.httpd.console = viewer
+        status, payload, _ = self._request("GET", "/api/v1/inboxes", headers={"Cookie": f"{CONSOLE_COOKIE}={token}"})
+        self.assertEqual(status, 403)
+        self.assertEqual(payload["code"], "forbidden")
+        admin = ConsoleAuth(password="pw", role="admin")
+        token, csrf, _ttl = admin.make_session()
+        self.httpd.console = admin
+        cookie = {"Cookie": f"{CONSOLE_COOKIE}={token}"}
+        status, payload, _ = self._request("GET", "/api/v1/inboxes", headers=cookie)
+        self.assertEqual(status, 200)
+        status, payload, _ = self._request("POST", "/api/v1/inboxes", {"email": "csrf@dirgha.mail"}, headers=cookie)
+        self.assertEqual(status, 403)
+        self.assertIn("CSRF", payload["message"])
+        status, payload, _ = self._request(
+            "POST", "/api/v1/inboxes", {"email": "csrf@dirgha.mail"}, headers={**cookie, "X-CSRF-Token": csrf}
+        )
+        self.assertEqual(status, 201)
+
+    def test_method_not_allowed_has_allow_header(self) -> None:
+        status, payload, headers = self._request("PUT", "/api/v1/inboxes", {"email": "x@dirgha.mail"})
+        self.assertEqual(status, 405)
+        self.assertEqual(payload["code"], "method_not_allowed")
+        self.assertIn("GET", headers.get("Allow", ""))
 
     def test_signed_auth_still_works_for_v1(self) -> None:
         self.httpd.auth = AuthPolicy({})

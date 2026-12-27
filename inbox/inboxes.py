@@ -448,12 +448,10 @@ class InboxRegistry:
     ) -> tuple[InboxRecord, bool]:
         """Create an inbox; returns ``(record, created)`` (False on client_id replay)."""
         cid = validate_client_id(client_id)
-        if cid is not None:
-            for rec in self.inboxes.values():
-                if rec.client_id == cid:
-                    if rec.email == (email or rec.email).strip().lower() and rec.display_name == (display_name or ""):
-                        return rec, False
-                    raise ApiError("conflict", f"client_id {cid!r} was already used for a different inbox.")
+        if not isinstance(display_name, str) or len(display_name) > MAX_DISPLAY_NAME:
+            raise ApiError("invalid_parameter", f"display_name must be a string of at most {MAX_DISPLAY_NAME} characters.")
+        sig = validate_signature(signature)
+        meta = validate_metadata(metadata) if metadata is not None else {}
         if email is not None:
             address = validate_address(email, field_name="email")
         else:
@@ -466,12 +464,21 @@ class InboxRegistry:
             else:
                 dom = (domain or self.org).strip().lower()
                 address = validate_address(f"agent-{secrets.token_hex(4)}@{dom}", field_name="email")
+        if cid is not None:
+            for rec in self.inboxes.values():
+                if rec.client_id == cid:
+                    same = (
+                        rec.email == address
+                        and rec.display_name == display_name
+                        and rec.signature == sig
+                        and rec.metadata == (meta or {})
+                        and rec.pod_id == pod_id
+                    )
+                    if same:
+                        return rec, False
+                    raise ApiError("conflict", f"client_id {cid!r} was already used for a different inbox.")
         if self._address_taken(address):
             raise ApiError("conflict", f"Address {address!r} is already in use.", fix="Choose another username or domain.")
-        if not isinstance(display_name, str) or len(display_name) > MAX_DISPLAY_NAME:
-            raise ApiError("invalid_parameter", f"display_name must be a string of at most {MAX_DISPLAY_NAME} characters.")
-        sig = validate_signature(signature)
-        meta = validate_metadata(metadata) if metadata is not None else {}
         rec = InboxRecord(
             inbox_id=address,
             email=address,
@@ -613,23 +620,39 @@ class InboxRegistry:
             scope = {"kind": "inbox", "inbox_id": inbox.inbox_id}
         else:
             scope = {"kind": "org"}
-        if creator is not None:
-            if creator.scope.get("kind") == "inbox":
-                if scope["kind"] != "inbox" or scope.get("inbox_id") != creator.scope.get("inbox_id"):
-                    raise ApiError("forbidden", "An inbox-scoped key can only create keys for its own inbox.")
+        requested: set[str] = set()
+        perms_norm: dict[str, bool] | None = None
+        if permissions is not None:
+            if not isinstance(permissions, dict):
+                raise ApiError("invalid_parameter", "permissions must be an object of permission booleans.")
+            unknown = set(permissions) - set(PERMISSIONS)
+            if unknown:
+                raise ApiError("invalid_parameter", f"Unknown permission(s): {', '.join(sorted(unknown))}.")
+            if any(not isinstance(v, bool) for v in permissions.values()):
+                raise ApiError("invalid_parameter", "permission values must be booleans.")
+            requested = {k for k, v in permissions.items() if v is True}
+            perms_norm = {k: True for k in sorted(requested)}
+        expiry = parse_timestamp(expires_at, "expires_at")
+        if expiry is not None and expiry <= now_ts:
+            raise ApiError("invalid_parameter", "expires_at must be in the future.")
         if cid is not None:
             for existing in self.api_keys.values():
                 if existing.client_id == cid:
                     same = (
                         existing.name == name
                         and existing.scope == scope
-                        and existing.permissions == (self._normalise_permissions(permissions) if permissions is not None else None)
+                        and existing.permissions == perms_norm
+                        and existing.expires_at == expiry
                     )
                     if same:
                         return existing, None
                     raise ApiError("conflict", f"client_id {cid!r} was already used for a different key.")
+        if creator is not None:
+            if creator.scope.get("kind") == "inbox":
+                if scope["kind"] != "inbox" or scope.get("inbox_id") != creator.scope.get("inbox_id"):
+                    raise ApiError("forbidden", "An inbox-scoped key can only create keys for its own inbox.")
         creator_eff = self.effective_permissions(creator) if creator is not None else set(PERMISSIONS)
-        if permissions is None:
+        if perms_norm is None:
             if creator is not None and creator.permissions is not None:
                 perms: dict[str, bool] | None = {
                     k: v for k, v in creator.permissions.items() if k in self._scope_allowed(scope)
@@ -637,14 +660,6 @@ class InboxRegistry:
             else:
                 perms = None
         else:
-            if not isinstance(permissions, dict):
-                raise ApiError("invalid_parameter", "permissions must be an object of permission booleans.")
-            unknown = set(permissions) - set(PERMISSIONS)
-            if unknown:
-                raise ApiError("invalid_parameter", f"Unknown permission(s): {', '.join(sorted(unknown))}.")
-            requested = {k for k, v in permissions.items() if v is True}
-            if not isinstance(permissions, dict) or any(not isinstance(v, bool) for v in permissions.values()):
-                raise ApiError("invalid_parameter", "permission values must be booleans.")
             over = requested - creator_eff
             if over:
                 raise ApiError(
@@ -652,12 +667,26 @@ class InboxRegistry:
                     f"A key cannot grant permission(s) it does not hold: {', '.join(sorted(over))}.",
                     fix="Grant only permissions the creating key holds.",
                 )
-            perms = {k: True for k in sorted(requested)}
-        expiry = parse_timestamp(expires_at, "expires_at")
+            perms = perms_norm
+        if creator is not None:
+            child_eff = (
+                (self._scope_allowed(scope) - OPT_IN_PERMISSIONS)
+                if perms is None
+                else {k for k in perms if k in self._scope_allowed(scope)}
+            )
+            if not child_eff <= creator_eff:
+                raise ApiError(
+                    "missing_permission",
+                    "A restricted key cannot create a key with more access than itself.",
+                    fix="Grant only permissions the creating key holds.",
+                )
         if expiry is None and creator is not None:
             expiry = creator.expires_at
-        if expiry is not None and expiry <= now_ts:
-            raise ApiError("invalid_parameter", "expires_at must be in the future.")
+        if creator is not None and creator.expires_at is not None and expiry is not None and expiry > creator.expires_at:
+            raise ApiError(
+                "invalid_parameter",
+                "expires_at cannot be later than the creating key's expiry.",
+            )
         key_id = f"key_{uuid.uuid4().hex[:20]}"
         prefix = secrets.token_hex(4)
         secret = secrets.token_urlsafe(32)
@@ -748,6 +777,14 @@ class InboxRegistry:
                         raise ApiError("missing_permission", f"A key cannot grant permission(s) it does not hold: {', '.join(sorted(over))}.")
                 rec.permissions = {k: True for k in sorted(requested)}
             else:
+                if creator is not None:
+                    full_target = self._scope_allowed(rec.scope) - OPT_IN_PERMISSIONS
+                    if not full_target <= self.effective_permissions(creator):
+                        raise ApiError(
+                            "missing_permission",
+                            "A restricted key cannot grant full access.",
+                            fix="Grant only permissions the creating key holds.",
+                        )
                 rec.permissions = None
         return rec
 

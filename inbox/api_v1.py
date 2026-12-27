@@ -108,8 +108,12 @@ def _page_token(query: dict[str, list[str]], name: str = "page_token") -> int:
     try:
         padded = raw + "=" * (-len(raw) % 4)
         data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
-        offset = int(data.get("o", 0))
-    except (ValueError, binascii.Error, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        if not isinstance(data, dict):
+            raise ValueError("page_token must decode to an object")
+        offset = data.get("o", 0)
+        if isinstance(offset, bool) or not isinstance(offset, int):
+            raise ValueError("page_token offset must be an integer")
+    except (ValueError, TypeError, AttributeError, binascii.Error, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ApiError("invalid_parameter", "page_token is not valid.") from exc
     if offset < 0:
         raise ApiError("invalid_parameter", "page_token is not valid.")
@@ -368,21 +372,31 @@ class ApiV1:
             out["messages"] = [self._message_view(inbox, thread, m) for m in messages]
         return out
 
-    def _thread_in_inbox(self, thread: dict[str, Any], inbox: InboxRecord) -> bool:
-        addresses = {a.lower() for a in inbox.addresses()}
-        for addr in thread_recipients(thread) + thread_senders(thread):
-            if addr in addresses:
-                return True
-        return False
-
     def _message_in_inbox(self, thread: dict[str, Any], message: dict[str, Any], inbox: InboxRecord) -> bool:
-        if self._thread_in_inbox(thread, inbox):
-            return True
+        """True when this message itself addresses the inbox (not just its thread).
+
+        A shared thread can carry a later message between two other parties; a
+        thread-level match must never expose that message to an inbox that only
+        appeared in an earlier message. Legacy messages with no recipients fall
+        back to the thread's own from/to.
+        """
         addresses = {a.lower() for a in inbox.addresses()}
-        for addr in address_keys(message.get("from")) + address_keys(message.get("to")) + address_keys(message.get("cc")):
-            if addr in addresses:
-                return True
-        return False
+        keys = (
+            address_keys(message.get("from"))
+            + address_keys(message.get("to"))
+            + address_keys(message.get("cc"))
+            + address_keys(message.get("bcc"))
+        )
+        if not keys:
+            keys = address_keys(thread.get("from")) + address_keys(thread.get("to"))
+        return any(addr in addresses for addr in keys)
+
+    def _thread_in_inbox(self, thread: dict[str, Any], inbox: InboxRecord) -> bool:
+        messages = thread.get("messages") or []
+        if messages:
+            return any(self._message_in_inbox(thread, m, inbox) for m in messages)
+        addresses = {a.lower() for a in inbox.addresses()}
+        return any(addr in addresses for addr in thread_recipients(thread) + thread_senders(thread))
 
     def _iter_inbox_messages(
         self, inbox: InboxRecord, *, labels_filter: list[str] | None = None, before: int | None = None,
@@ -435,6 +449,15 @@ class ApiV1:
             raise ApiError("not_found", f"Message {message_id!r} was not found.")
         return thread, message
 
+    def _find_visible_message(
+        self, auth: AuthContext, inbox: InboxRecord, message_id: str
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Find a message the caller may see: inbox membership and label visibility."""
+        thread, message = self._find_message(inbox, message_id)
+        if not self._can_see_labels(auth, message_labels(thread, message)):
+            raise ApiError("not_found", f"Message {message_id!r} was not found.")
+        return thread, message
+
     def _find_thread(self, inbox: InboxRecord, thread_id: str) -> dict[str, Any]:
         thread = self.store.thread(thread_id)
         if thread is None or not self._thread_in_inbox(thread, inbox):
@@ -457,17 +480,27 @@ class ApiV1:
         rest = segments[2:]
         if not isinstance(body, dict):
             body = {}
+        allowed: list[str] = []
         for route_method, pattern, handler in ROUTES:
-            if route_method != method:
-                continue
             params = _match(pattern, rest)
-            if params is not None:
-                result = getattr(self, handler)(auth, query, body, **params)
-                if isinstance(result, tuple) and len(result) == 3:
-                    return result
-                if isinstance(result, tuple) and len(result) == 2:
-                    return result[0], result[1], {}
-                return 200, result, {}
+            if params is None:
+                continue
+            if route_method != method:
+                if route_method not in allowed:
+                    allowed.append(route_method)
+                continue
+            result = getattr(self, handler)(auth, query, body, **params)
+            if isinstance(result, tuple) and len(result) == 3:
+                return result
+            if isinstance(result, tuple) and len(result) == 2:
+                return result[0], result[1], {}
+            return 200, result, {}
+        if allowed:
+            raise ApiError(
+                "method_not_allowed",
+                f"{method} is not allowed on this route.",
+                extra={"allow": allowed},
+            )
         raise ApiError("not_found", "Unknown route.", fix="Check the path against docs/42-INBOX-API.md.")
 
     # ---- organization -----------------------------------------------------
@@ -694,15 +727,12 @@ class ApiV1:
 
     def get_message(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
         inbox = self._inbox(auth, inbox_id, "message_read")
-        thread, message = self._find_message(inbox, message_id)
-        labels = message_labels(thread, message)
-        if not self._can_see_labels(auth, labels):
-            raise ApiError("not_found", f"Message {message_id!r} was not found.")
+        thread, message = self._find_visible_message(auth, inbox, message_id)
         return 200, self._message_view(inbox, thread, message)
 
     def update_message(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
         inbox = self._inbox(auth, inbox_id, "message_update")
-        thread, message = self._find_message(inbox, message_id)
+        thread, message = self._find_visible_message(auth, inbox, message_id)
         if "add_labels" not in body and "remove_labels" not in body:
             raise ApiError("missing_parameter", "add_labels or remove_labels is required.")
         add = _labels(body.get("add_labels"), "add_labels")
@@ -715,7 +745,7 @@ class ApiV1:
 
     def delete_message(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
         inbox = self._inbox(auth, inbox_id, "message_delete")
-        thread, message = self._find_message(inbox, message_id)
+        thread, message = self._find_visible_message(auth, inbox, message_id)
         code, payload = self.store.update_message_labels(thread["id"], message_id, add=["trash"])
         if code != 200:
             raise ApiError("not_found", payload.get("error", "message not found"))
@@ -723,12 +753,12 @@ class ApiV1:
 
     def get_raw_message(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
         inbox = self._inbox(auth, inbox_id, "message_read")
-        thread, message = self._find_message(inbox, message_id)
+        thread, message = self._find_visible_message(auth, inbox, message_id)
         return 200, RawResponse(_rfc822(thread, message), "message/rfc822")
 
     def get_attachment(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str, attachment_id: str) -> tuple[int, Any]:
         inbox = self._inbox(auth, inbox_id, "message_read")
-        thread, message = self._find_message(inbox, message_id)
+        thread, message = self._find_visible_message(auth, inbox, message_id)
         hashes = {str(m.get("hash") or "") for m in (message.get("attachments") or []) if isinstance(m, dict)}
         if attachment_id not in hashes:
             raise ApiError("not_found", f"Attachment {attachment_id!r} was not found.")
@@ -822,7 +852,7 @@ class ApiV1:
         inbox = self._inbox(auth, inbox_id, "message_reply")
         if inbox.is_deactivated():
             raise ApiError("inbox_deactivated", f"Inbox {inbox.inbox_id} is deactivated.")
-        thread, original = self._find_message(inbox, message_id)
+        thread, original = self._find_visible_message(auth, inbox, message_id)
         reply_all = bool(body.get("reply_all"))
         own = {a.lower() for a in inbox.addresses()}
         to: list[str] = []
@@ -886,7 +916,7 @@ class ApiV1:
         inbox = self._inbox(auth, inbox_id, "message_reply")
         if inbox.is_deactivated():
             raise ApiError("inbox_deactivated", f"Inbox {inbox.inbox_id} is deactivated.")
-        thread, original = self._find_message(inbox, message_id)
+        thread, original = self._find_visible_message(auth, inbox, message_id)
         to = _recipients(body.get("to"), "to", required=True)
         subject = str(thread.get("subject") or "")
         if not subject.lower().startswith("fwd:"):
@@ -971,13 +1001,23 @@ class ApiV1:
     def get_thread(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, thread_id: str) -> tuple[int, Any]:
         inbox = self._inbox(auth, inbox_id, "message_read")
         thread = self._find_thread(inbox, thread_id)
+        if not self._can_see_labels(auth, thread_labels(thread)):
+            raise ApiError("not_found", f"Thread {thread_id!r} was not found.")
         include = self._include_flags(query)
         view = self._thread_view(inbox, thread, include_messages=True)
         view["messages"] = [
             m for m in view["messages"]
-            if not self._message_hidden(auth, m["labels"], include)
+            if self._message_in_inbox(thread, self._message_by_id(thread, m["message_id"]), inbox)
+            and not self._message_hidden(auth, m["labels"], include)
         ]
         return 200, view
+
+    @staticmethod
+    def _message_by_id(thread: dict[str, Any], message_id: str) -> dict[str, Any]:
+        for message in thread.get("messages") or []:
+            if message.get("id") == message_id:
+                return message
+        return {}
 
     def update_thread(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, thread_id: str) -> tuple[int, Any]:
         inbox = self._inbox(auth, inbox_id, "message_update")
@@ -1079,9 +1119,15 @@ class ApiV1:
             assert key is not None
             if key.scope.get("kind") == "inbox" and not self._thread_in_inbox(thread, inbox):
                 raise ApiError("not_found", f"Thread {thread_id!r} was not found.")
+        if not self._can_see_labels(auth, thread_labels(thread)):
+            raise ApiError("not_found", f"Thread {thread_id!r} was not found.")
         include = self._include_flags(query)
         view = self._thread_view(inbox, thread, include_messages=True)
-        view["messages"] = [m for m in view["messages"] if not self._message_hidden(auth, m["labels"], include)]
+        view["messages"] = [
+            m for m in view["messages"]
+            if self._message_in_inbox(thread, self._message_by_id(thread, m["message_id"]), inbox)
+            and not self._message_hidden(auth, m["labels"], include)
+        ]
         return 200, view
 
 

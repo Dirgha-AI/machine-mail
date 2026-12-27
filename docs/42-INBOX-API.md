@@ -16,10 +16,12 @@ Two kinds of caller reach `/api/v1/`:
 - **API key** — `Authorization: Bearer mm_<prefix>_<secret>`. The secret is
   shown once when the key is created; only its SHA-256 hash is stored. A
   revoked or expired key answers `401 invalid_api_key`.
-- **Local administrator** — the existing console session cookie, a NIP-98
-  signed request (`Authorization: Nostr ...`), a trusted reverse-proxy
-  identity, or an unauthenticated loopback request when no auth mechanism is
-  configured. Administrators hold every permission.
+- **Local administrator** — an **admin** console session cookie (with
+  `X-CSRF-Token` on mutations), an **admin** NIP-98 signed request
+  (`Authorization: Nostr ...`), an **admin** trusted reverse-proxy identity,
+  or an unauthenticated loopback request when no auth mechanism is configured.
+  Administrators hold every permission. A viewer or approver identity is
+  refused with `403 forbidden`; it never becomes an administrator on `/api/v1/`.
 
 When console login or signed-request auth is enabled, a request with neither a
 valid API key nor an administrator identity answers `401 unauthorized`.
@@ -59,7 +61,8 @@ Rules:
 - **Label visibility.** A key without `label_spam_read` (and the matching
   permission for `blocked`, `unauthenticated`, `trash`) never sees messages
   carrying that label: they are excluded from lists and answer `404` on direct
-  access.
+  access — including the raw message, attachment download, reply, forward,
+  label update, delete and thread reads.
 
 ## Inboxes
 
@@ -91,8 +94,9 @@ Inbox fields: `inbox_id` (the address it was created with; never changes),
 - **Deactivation** stops the inbox sending; `deactivate_at` accepts an
   ISO-8601 timestamp or epoch seconds.
 - **`client_id`** makes creation idempotent: the same `client_id` with the same
-  request returns the original inbox (`200`), a different request under the
-  same `client_id` answers `409 conflict`.
+  request (every creation field: email, display name, signature, metadata,
+  pod) returns the original inbox (`200`); a different request under the same
+  `client_id` answers `409 conflict`.
 
 ## API keys
 
@@ -106,7 +110,11 @@ Inbox fields: `inbox_id` (the address it was created with; never changes),
 
 `scope` is `{"kind": "org"}` or `{"kind": "inbox", "inbox_id": "..."}`.
 `expires_at` accepts an ISO-8601 timestamp or epoch seconds and must be in the
-future; a key created by an API key inherits the creator's expiry when omitted.
+future; a key created by an API key inherits the creator's expiry when omitted
+and cannot be given an expiry later than the creator's. `client_id` covers the
+name, scope, permissions and expiry: the same `client_id` with the same request
+returns the existing key without a new secret, a different request answers
+`409 conflict`.
 The create response carries `api_key` (the bearer token) once; every later
 response omits it. `effective_permissions` lists what the key can actually do
 after scope intersection and opt-in rules.
@@ -159,6 +167,11 @@ recipients. `forward` accepts `to`, `text` (a note above the quoted message),
 `trash` label maps to the thread's deleted flag. `DELETE` moves the message or
 thread to trash.
 
+**Message membership.** A message belongs to an inbox only when the message
+itself addresses it (from, to, cc or bcc); a shared thread never exposes a
+later message between two other parties. Thread reads return only the messages
+that address the inbox.
+
 Message fields include `message_id`, `thread_id`, `inbox_id`, `from`,
 `from_name`, `to`, `cc`, `bcc`, `subject`, `text`, `html`, `labels`,
 `timestamp`, `created_at`, `attachments`, `in_reply_to`, `references`,
@@ -209,7 +222,7 @@ Every v1 error is one JSON object:
 | `unauthorized`, `invalid_api_key` | 401 | Authentication is missing or the key is not valid |
 | `forbidden`, `missing_permission`, `message_rejected`, `inbox_deactivated`, `limit_exceeded` | 403 | The caller cannot do this |
 | `not_found` | 404 | The resource does not exist or is not visible to this key |
-| `method_not_allowed` | 405 | Wrong method on a known route |
+| `method_not_allowed` | 405 | Wrong method on a known route; the response carries an `Allow` header |
 | `conflict`, `idempotency_conflict` | 409 | The request conflicts with current state or a reused idempotency key |
 | `payload_too_large` | 413 | Body or attachment over the limit |
 | `rate_limit_exceeded` | 429 | Slow down; honour `Retry-After` |
