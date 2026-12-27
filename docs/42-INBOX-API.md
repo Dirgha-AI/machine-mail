@@ -455,6 +455,62 @@ deletion emits `message.deleted` only on the false-to-true transition, so
 repeated deletes do not duplicate it. Events are
 persisted with the mail state they describe.
 
+## Drafts and scheduled sends
+
+| Method | Path | Permission |
+|---|---|---|
+| `GET` | `/inboxes/{inbox_id}/drafts` | `draft_read` |
+| `POST` | `/inboxes/{inbox_id}/drafts` | `draft_create` |
+| `GET` | `/inboxes/{inbox_id}/drafts/{draft_id}` | `draft_read` |
+| `PATCH` | `/inboxes/{inbox_id}/drafts/{draft_id}` | `draft_update` |
+| `DELETE` | `/inboxes/{inbox_id}/drafts/{draft_id}` | `draft_delete` |
+| `POST` | `/inboxes/{inbox_id}/drafts/{draft_id}/send` | `draft_send` |
+| `GET` | `/inboxes/{inbox_id}/scheduled` | `message_read` |
+| `GET` | `/inboxes/{inbox_id}/scheduled/{schedule_id}` | `message_read` |
+| `DELETE` | `/inboxes/{inbox_id}/scheduled/{schedule_id}` | `message_send` |
+
+A draft holds `to`, `cc`, `bcc`, `subject`, `text`, `html`, `labels`,
+`headers`, `attachments`, `in_reply_to` and `references` and never sends mail
+until `POST .../drafts/{draft_id}/send`. Creating or updating a draft checks
+label permissions and attachment limits exactly like a send. `client_id`
+makes draft creation idempotent. A draft response carries `draft_id`,
+`inbox_id`, the message fields, `status` (`draft` or `sent`), `created_at`,
+`updated_at`, `sent_at`, `sent_message_id` and `sent_thread_id`.
+
+Sending a draft composes it through the same path as `messages/send` (list
+checks, spam/security screening, webhooks and the inbox signature apply),
+marks the draft `sent` and returns `draft`, `message`, `thread_id` and
+`message_id`. When `in_reply_to` names an existing message the draft is sent
+as a reply in that thread. Sending an already-sent draft is `409 conflict`;
+a draft with no recipients is `400 invalid_parameter`.
+
+Scheduling: `POST /inboxes/{inbox_id}/messages/send` with a future `send_at`
+(ISO-8601 or epoch seconds, at most a year ahead) returns `202` with
+`scheduled_send_id`, `status: "scheduled"`, `send_at` and the `scheduled`
+record instead of sending immediately. A scheduled send carries the same
+fields as a send (`to`, `cc`, `bcc`, `subject`, `text`, `html`, `labels`,
+`headers`, `attachments`, `in_reply_to`, `references`) and `client_id`
+idempotency. A background scheduler flushes due sends once a second; a send
+that fails (blocked recipient, deactivated inbox) is recorded as `failed`
+with `error`. `DELETE .../scheduled/{schedule_id}` cancels a scheduled send
+(`400 invalid_request` when it is not `scheduled`).
+
+## Idempotency
+
+Two mechanisms make retries safe:
+
+* **`Idempotency-Key` header** on any `POST`, `PATCH` or `DELETE` under
+  `/api/v1/`: the first successful response is stored for 24 hours under the
+  caller and key; the same key with the same request replays the stored
+  status and body, a different request under the same key is
+  `409 idempotency_conflict`, and an empty header is
+  `400 idempotency_key_empty`. Keys are scoped per caller (API key or
+  administrator).
+* **`client_id` body field** on `messages/send`, `messages/{id}/reply`,
+  `messages/{id}/forward`, draft creation and scheduled sends: the same
+  `client_id` with the same request returns the original result, a different
+  request is `409 conflict`.
+
 ## Organization
 
 `GET /organizations` (`org_read`) returns the organization id, inbox count,
@@ -490,8 +546,9 @@ Every v1 error is one JSON object:
 
 Inbox resources, API keys and settings live in the store snapshot under the
 `inboxes` key (schema version 3); allow/block lists live under `lists`,
-security verdicts and events under `security`, and webhook subscriptions,
-deliveries and the event log under `webhooks`. A
+security verdicts and events under `security`, webhook subscriptions,
+deliveries and the event log under `webhooks`, and drafts, scheduled sends
+and idempotency records under `drafts`, `scheduled` and `idempotency`. A
 version-2 database migrates forward on open (`inbox/migrations.py`,
 `migrate_2_to_3`); an older build refuses a version-3 snapshot instead of
 dropping the new state. Top-level snapshot keys this build does not know are
@@ -500,5 +557,5 @@ carried through a save unchanged.
 ## Verification
 
 ```bash
-python3 -m unittest tests.test_inbox_api_v1 tests.test_inbox_lists tests.test_inbox_security tests.test_inbox_webhooks tests.test_migrations
+python3 -m unittest tests.test_inbox_api_v1 tests.test_inbox_lists tests.test_inbox_security tests.test_inbox_webhooks tests.test_inbox_drafts tests.test_migrations
 ```

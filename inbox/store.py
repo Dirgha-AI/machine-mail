@@ -18,6 +18,7 @@ from . import notify as webhook
 from .attachments import AttachmentStore
 from .avatars import AvatarRegistry
 from .demo import ORG, QUARANTINED, VERIFIED_MACHINE, build_demo_threads
+from .drafts import DraftStore, IdempotencyStore, ScheduledStore
 from .fts import FtsIndex, clamp_limit, fts5_available, scan_search
 from .inboxes import InboxRegistry
 from .lists import ListStore
@@ -40,7 +41,7 @@ _KNOWN_SNAPSHOT_KEYS = frozenset(
     {
         "schema_version", "schema_history", "org", "threads", "events", "outbox",
         "next_uid", "paid", "avatars", "verification", "inboxes", "lists", "security",
-        "webhooks",
+        "webhooks", "drafts", "scheduled", "idempotency",
     }
 )
 
@@ -248,6 +249,10 @@ class InboxStore:
         self.security = SecurityStore()
         # Webhook subscriptions, deliveries and the typed event log.
         self.webhooks = WebhookStore()
+        # Drafts, scheduled sends and idempotency records for the v1 API.
+        self.drafts = DraftStore()
+        self.scheduled = ScheduledStore()
+        self.idempotency = IdempotencyStore()
         # Top-level snapshot keys this build does not know (a newer build's
         # state) are carried through a save instead of being dropped.
         self._extra_snapshot: dict[str, Any] = {}
@@ -324,6 +329,9 @@ class InboxStore:
             "lists": self.lists.to_dict(),
             "security": self.security.to_dict(),
             "webhooks": self.webhooks.to_dict(),
+            "drafts": self.drafts.to_dict(),
+            "scheduled": self.scheduled.to_dict(),
+            "idempotency": self.idempotency.to_dict(),
             **{k: v for k, v in self._extra_snapshot.items() if k not in _KNOWN_SNAPSHOT_KEYS},
         }
 
@@ -376,6 +384,9 @@ class InboxStore:
         self.lists = ListStore.from_dict(snap.get("lists"))
         self.security = SecurityStore.from_dict(snap.get("security"))
         self.webhooks = WebhookStore.from_dict(snap.get("webhooks"))
+        self.drafts = DraftStore.from_dict(snap.get("drafts"))
+        self.scheduled = ScheduledStore.from_dict(snap.get("scheduled"))
+        self.idempotency = IdempotencyStore.from_dict(snap.get("idempotency"))
 
     def _persist(self) -> None:
         if self.persistence is not None:
@@ -1381,6 +1392,96 @@ class InboxStore:
                         self.emit_event("message.received", received_data, inbox_id=inbox_id)
             self._persist()
             return 200, {"ok": True, "thread": self._thread_summary(thread), "message": msg}
+
+    def flush_scheduled(self, now: int | None = None) -> list[dict[str, Any]]:
+        """Send every scheduled message whose ``send_at`` is due."""
+        ts = int(__import__("time").time() if now is None else now)
+        outcomes: list[dict[str, Any]] = []
+        with self._lock:
+            due_ids = [rec.schedule_id for rec in self.scheduled.due(ts)]
+        for schedule_id in due_ids:
+            with self._lock:
+                rec = self.scheduled.items.get(schedule_id)
+                if rec is None or rec.status != "scheduled":
+                    continue
+                inbox = self.inboxes._find(rec.inbox_id)
+                reply_thread = None
+                if rec.in_reply_to:
+                    for thread in self.threads:
+                        if thread.get("id") == rec.in_reply_to or any(
+                            str(m.get("id", "")) == rec.in_reply_to for m in thread.get("messages") or []
+                        ):
+                            reply_thread = thread["id"]
+                            break
+                args = {
+                    "sender": inbox.email if inbox is not None else None,
+                    "display_name": inbox.display_name if inbox is not None else "",
+                    "reply_thread": reply_thread,
+                    "to": list(rec.to),
+                    "cc": list(rec.cc),
+                    "bcc": list(rec.bcc),
+                    "subject": rec.subject,
+                    "text": rec.text,
+                    "html": rec.html,
+                    "labels": list(rec.labels),
+                    "headers": dict(rec.headers),
+                    "attachments": list(rec.attachments),
+                    "in_reply_to": rec.in_reply_to,
+                    "references": list(rec.references),
+                    "inbox_id": rec.inbox_id,
+                }
+            if args["sender"] is None:
+                with self._lock:
+                    rec.status = "failed"
+                    rec.error = "inbox not found"
+                    rec.sent_at = ts
+                    self._persist()
+                outcomes.append({"schedule_id": schedule_id, "status": "failed", "error": "inbox not found"})
+                continue
+            kwargs: dict[str, Any] = {
+                "attachments": args["attachments"] or None,
+                "cc": ", ".join(args["cc"]) or None,
+                "bcc": ", ".join(args["bcc"]) or None,
+                "html": args["html"],
+                "labels": args["labels"] or None,
+                "headers": args["headers"] or None,
+                "in_reply_to": args["in_reply_to"],
+                "references": args["references"] or None,
+                "from_name": args["display_name"] or None,
+            }
+            if args["reply_thread"]:
+                code, payload = self.compose(
+                    args["sender"], ", ".join(args["to"]), args["subject"] or "(no subject)", args["text"],
+                    reply_to_thread=args["reply_thread"], **kwargs,
+                )
+            else:
+                code, payload = self.compose(
+                    args["sender"], ", ".join(args["to"]), args["subject"] or "(no subject)", args["text"], **kwargs
+                )
+            with self._lock:
+                rec = self.scheduled.items.get(schedule_id)
+                if rec is None:
+                    continue
+                rec.sent_at = ts
+                if code == 200:
+                    rec.status = "sent"
+                    rec.thread_id = payload["thread"]["id"]
+                    rec.message_id = (payload.get("message") or {}).get("id") or payload["thread"]["messages"][-1]["id"]
+                    outcome = {
+                        "schedule_id": schedule_id, "status": "sent",
+                        "thread_id": rec.thread_id, "message_id": rec.message_id,
+                    }
+                else:
+                    rec.status = "failed"
+                    rec.error = str(payload.get("error") or f"send failed ({code})")
+                    outcome = {"schedule_id": schedule_id, "status": "failed", "error": rec.error}
+                self._persist()
+            self.emit_event(
+                "scheduled.sent" if outcome["status"] == "sent" else "scheduled.failed",
+                outcome, inbox_id=args["inbox_id"],
+            )
+            outcomes.append(outcome)
+        return outcomes
 
     def set_star(self, thread_id: str, starred: bool) -> tuple[int, dict[str, Any]]:
         with self._lock:
