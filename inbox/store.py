@@ -24,6 +24,7 @@ from .lists import ListStore
 from .migrations import SCHEMA_VERSION, migrate_snapshot
 from .paid import AbundanceRail, Bid, LocalLedgerRail, PaidInboxEngine, default_rails
 from .persistence import SqlitePersistence
+from .security import SecurityStore, SecurityVerdict, evaluate_security
 from .spam import auth_is_unauthenticated, scan_message
 from .swarm import run_swarm
 from .taxonomy import fence_external
@@ -37,7 +38,7 @@ ALLOWED_ACTIONS = {"approve", "reject", "refund", "slash"}
 _KNOWN_SNAPSHOT_KEYS = frozenset(
     {
         "schema_version", "schema_history", "org", "threads", "events", "outbox",
-        "next_uid", "paid", "avatars", "verification", "inboxes", "lists",
+        "next_uid", "paid", "avatars", "verification", "inboxes", "lists", "security",
     }
 )
 
@@ -241,6 +242,8 @@ class InboxStore:
         self.inboxes = InboxRegistry(org, default_owner=default_owner(org))
         # Allow/block lists for the send, receive and reply directions.
         self.lists = ListStore()
+        # Security verdicts (allow/monitor/hold), releases and security events.
+        self.security = SecurityStore()
         # Top-level snapshot keys this build does not know (a newer build's
         # state) are carried through a save instead of being dropped.
         self._extra_snapshot: dict[str, Any] = {}
@@ -315,6 +318,7 @@ class InboxStore:
             "verification": self.verification.to_dict(),
             "inboxes": self.inboxes.to_dict(),
             "lists": self.lists.to_dict(),
+            "security": self.security.to_dict(),
             **{k: v for k, v in self._extra_snapshot.items() if k not in _KNOWN_SNAPSHOT_KEYS},
         }
 
@@ -365,6 +369,7 @@ class InboxStore:
             self.org, snap.get("inboxes"), default_owner=default_owner(self.org)
         )
         self.lists = ListStore.from_dict(snap.get("lists"))
+        self.security = SecurityStore.from_dict(snap.get("security"))
 
     def _persist(self) -> None:
         if self.persistence is not None:
@@ -960,15 +965,15 @@ class InboxStore:
         self, sender: str, to_addr: str, subject: str, body: str, *, html: str | None,
         headers: dict[str, str] | None, attachments: list[dict[str, Any]] | None,
         is_reply: bool, labels: list[str],
-    ) -> tuple[list[str], str, tuple[int, dict[str, Any]] | None]:
-        """Classify inbound mail: malware rejection, spam and list labels, event name."""
+    ) -> tuple[list[str], str, tuple[int, dict[str, Any]] | None, SecurityVerdict | None]:
+        """Classify inbound mail: malware rejection, spam, list labels, security verdict."""
         verdict = scan_message(subject, body, html=html, headers=headers, attachments=attachments)
         if verdict.is_virus:
             return labels, "", (400, {
                 "error": f"message rejected: {verdict.virus_reason}",
                 "code": "message_rejected",
                 "reason": "virus_detected",
-            })
+            }), None
         target_inbox = self.inboxes._find(to_addr) or self.inboxes.ensure_default()
         decision, _reason = self.lists.evaluate_inbound(
             sender, is_reply=is_reply, inbox_id=target_inbox.inbox_id
@@ -984,7 +989,14 @@ class InboxStore:
                 out.append("spam")
             if event == "new_mail":
                 event = "message.received.spam"
-        return out, event, None
+        security = evaluate_security(subject, body, html=html, headers=headers, attachments=attachments)
+        if security.verdict == "hold":
+            if "held" not in out:
+                out.append("held")
+            event = "message.received.held"
+        elif security.verdict == "monitor" and event == "new_mail":
+            event = "message.received.monitored"
+        return out, event, None, security
 
     def mark_unauthenticated(self, thread_id: str) -> bool:
         """Label the latest message in a thread ``unauthenticated`` (auth failed).
@@ -1009,6 +1021,7 @@ class InboxStore:
             latest["labels"] = labels
             self._sync_thread_labels_locked(thread)
             self._event(thread_id, "unauthenticated", "sender authentication failed")
+            self.security.mark_unauthenticated(str(latest.get("id") or ""))
             self._persist()
             self._emit_new_mail("message.received.unauthenticated", thread, latest)
             return True
@@ -1109,8 +1122,9 @@ class InboxStore:
                 "inbox" if local_recipient else "sent"
             )
             event_name = "new_mail"
+            security_verdict: SecurityVerdict | None = None
             if target_folder == "inbox":
-                clean_labels, event_name, rejected = self._inbound_classification(
+                clean_labels, event_name, rejected, security_verdict = self._inbound_classification(
                     sender, to_addr, subject, body or "", html=html, headers=clean_headers,
                     attachments=metas, is_reply=bool(in_reply_to or references), labels=clean_labels,
                 )
@@ -1190,6 +1204,12 @@ class InboxStore:
                 self._sync_thread_labels_locked(thread)
             self.threads.insert(0, thread)
             self._event(tid, "compose", f"new message to {to_addr}")
+            if security_verdict is not None:
+                security_verdict.message_id = mid
+                security_verdict.thread_id = tid
+                target_inbox = self.inboxes._find(to_addr) or self.inboxes.ensure_default()
+                security_verdict.inbox_id = target_inbox.inbox_id
+                self.security.record(security_verdict)
             self._persist()
             # Only mail that lands in INBOX is a delivery: a compose saved to
             # Sent (external recipient) or Drafts must not wake a consumer.

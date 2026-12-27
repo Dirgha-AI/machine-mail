@@ -136,8 +136,9 @@ after scope intersection and opt-in rules.
 
 List filters: `limit` (1–100, default 50), `page_token`, `labels` (comma
 separated), `before` / `after` (ISO-8601 or epoch), `q`, and the include flags
-`include_spam`, `include_blocked`, `include_unauthenticated`, `include_trash`
-(each also needs the matching label permission for an API key).
+`include_spam`, `include_blocked`, `include_unauthenticated`, `include_trash`,
+`include_held` (each also needs the matching label permission for an API key;
+`held` needs `security_read`).
 
 `POST .../messages/send` body:
 
@@ -285,6 +286,50 @@ label through `PATCH` or `labels` on send/reply/forward requires the matching
 label permission; the response to a label update shows the message with the
 labels just added.
 
+## Security verdicts
+
+| Method | Path | Permission |
+|---|---|---|
+| `GET` | `/inboxes/{inbox_id}/messages/{message_id}/security` | `security_read` |
+| `POST` | `/inboxes/{inbox_id}/messages/{message_id}/security/release` | `security_release` (opt-in) |
+| `POST` | `/inboxes/{inbox_id}/messages/{message_id}/security/feedback` | `security_feedback` |
+| `GET` | `/security/events` | `security_read` |
+| `GET` | `/inboxes/{inbox_id}/security/events` | `security_read` |
+
+Every inbound message gets a security verdict (`inbox/security.py`):
+
+* `allow` — nothing suspicious; delivered normally.
+* `monitor` — spam heuristics or failed sender authentication; delivered with
+  the `spam`/`unauthenticated` label and a `security.monitored` event.
+* `hold` — prompt-injection content detected (instruction overrides, hidden
+  or encoded text, unicode obfuscation); the message is stored with the `held`
+  label, hidden from default list reads, and fires `message.received.held`.
+  `held` is a restricted label: it needs `security_read` plus
+  `include_held=true` to appear in lists, and `security_read` for direct reads.
+
+A verdict object carries `message_id`, `thread_id`, `inbox_id`, `verdict`,
+`status` (`none`, `monitored`, `held`, `released`), `score`, `reasons`,
+`categories`, `evidence`, `created_at`, `updated_at`, `released_at`,
+`released_by`, `release_reason`, `manual_override` and `feedback`. Message
+views include the same object under `security`.
+
+`POST .../security/release` requires a non-empty `reason` (≤ 1,000
+characters) and the opt-in `security_release` permission; it sets `status` to
+`released`, records `manual_override: true`, `released_by` and
+`release_reason`, removes the `held` label so the message is delivered, and
+appends a `security.released` event. Releasing a message that is not held is
+`400 invalid_request`.
+
+`POST .../security/feedback` takes `type` (`false_positive`, `false_negative`
+or `confirmed`) and an optional `note` (≤ 1,000 characters); the entry is
+appended to the verdict's `feedback` list and a `security.feedback` event is
+recorded.
+
+`GET /security/events` and `GET /inboxes/{inbox_id}/security/events` list
+security events newest first, with `limit`, `before` and `type` filters
+(`security.held`, `security.monitored`, `security.released`,
+`security.feedback`).
+
 ## Organization
 
 `GET /organizations` (`org_read`) returns the organization id, inbox count,
@@ -319,7 +364,8 @@ Every v1 error is one JSON object:
 ## Persistence and migration
 
 Inbox resources, API keys and settings live in the store snapshot under the
-`inboxes` key (schema version 3); allow/block lists live under `lists`. A
+`inboxes` key (schema version 3); allow/block lists live under `lists` and
+security verdicts and events under `security`. A
 version-2 database migrates forward on open (`inbox/migrations.py`,
 `migrate_2_to_3`); an older build refuses a version-3 snapshot instead of
 dropping the new state. Top-level snapshot keys this build does not know are
@@ -328,5 +374,5 @@ carried through a save unchanged.
 ## Verification
 
 ```bash
-python3 -m unittest tests.test_inbox_api_v1 tests.test_inbox_lists tests.test_migrations
+python3 -m unittest tests.test_inbox_api_v1 tests.test_inbox_lists tests.test_inbox_security tests.test_migrations
 ```
