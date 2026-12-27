@@ -284,7 +284,9 @@ returns or acts on a message — list, get, raw, attachment, update, delete,
 reply and forward — not only to listings. Adding or removing a restricted
 label through `PATCH` or `labels` on send/reply/forward requires the matching
 label permission; the response to a label update shows the message with the
-labels just added.
+labels just added. `held` is the exception: it is managed only by the security
+release endpoint, so generic label updates that add or remove it are `403
+forbidden`.
 
 ## Security verdicts
 
@@ -305,7 +307,10 @@ Every inbound message gets a security verdict (`inbox/security.py`):
   or encoded text, unicode obfuscation); the message is stored with the `held`
   label, hidden from default list reads, and fires `message.received.held`.
   `held` is a restricted label: it needs `security_read` plus
-  `include_held=true` to appear in lists, and `security_read` for direct reads.
+  `include_held=true` on every route that returns or acts on the message
+  (lists and direct reads alike). `held` is reserved for inbound security
+  classification: generic label updates cannot add or remove it (`403
+  forbidden`); only the audited release endpoint removes it.
 
 A verdict object carries `message_id`, `thread_id`, `inbox_id`, `verdict`,
 `status` (`none`, `monitored`, `held`, `released`), `score`, `reasons`,

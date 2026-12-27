@@ -262,7 +262,12 @@ class TestSecurityApiV1(unittest.TestCase):
         with self.assertRaises(ApiError) as ctx:
             self._call("GET", f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}", auth=reader)
         self.assertEqual(ctx.exception.status, 404)
-        _, admin_msg, _ = self._call("GET", f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}")
+        with self.assertRaises(ApiError) as ctx:
+            self._call("GET", f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}")
+        self.assertEqual(ctx.exception.status, 404)
+        _, admin_msg, _ = self._call(
+            "GET", f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}", query={"include_held": ["true"]}
+        )
         self.assertIn("held", admin_msg["labels"])
         # Visible in lists with include_held and security_read.
         _, admin_held, _ = self._call(
@@ -366,11 +371,18 @@ class TestSecurityReviewRegressions(unittest.TestCase):
         mid = payload["message"]["id"]
         tid = payload["thread"]["id"]
         updater = self._key({"message_read": True, "message_update": True, "message_send": True, "security_read": True})
+        held_query = {"include_held": ["true"]}
         with self.assertRaises(ApiError) as ctx:
-            self._call("PATCH", f"/api/v1/inboxes/a@dirgha.mail/messages/{mid}", {"remove_labels": ["held"]}, auth=updater)
+            self._call(
+                "PATCH", f"/api/v1/inboxes/a@dirgha.mail/messages/{mid}", {"remove_labels": ["held"]},
+                auth=updater, query=held_query,
+            )
         self.assertEqual(ctx.exception.code, "forbidden")
         with self.assertRaises(ApiError) as ctx:
-            self._call("PATCH", f"/api/v1/inboxes/a@dirgha.mail/threads/{tid}", {"remove_labels": ["held"]}, auth=updater)
+            self._call(
+                "PATCH", f"/api/v1/inboxes/a@dirgha.mail/threads/{tid}", {"remove_labels": ["held"]},
+                auth=updater, query=held_query,
+            )
         self.assertEqual(ctx.exception.code, "forbidden")
         with self.assertRaises(ApiError) as ctx:
             self._call(
