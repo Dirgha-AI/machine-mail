@@ -22,6 +22,7 @@ from inbox.migrations import (
     SnapshotError,
     SnapshotTooNewError,
     detect_version,
+    migrate_2_to_3,
     migrate_snapshot,
     pending_migrations,
     snapshot_counts,
@@ -176,7 +177,7 @@ def run_backup_restore(*args: str) -> subprocess.CompletedProcess[str]:
 
 class TestMigrationRegistry(unittest.TestCase):
     def test_registry_forms_one_contiguous_chain_to_the_current_version(self) -> None:
-        self.assertEqual(SCHEMA_VERSION, 2)
+        self.assertEqual(SCHEMA_VERSION, 3)
         version = 0
         for step in MIGRATIONS:
             self.assertEqual(step.from_version, version, f"gap before step {step}")
@@ -186,8 +187,9 @@ class TestMigrationRegistry(unittest.TestCase):
         self.assertEqual(version, SCHEMA_VERSION)
 
     def test_pending_migrations_by_version(self) -> None:
-        self.assertEqual([s.to_version for s in pending_migrations(0)], [1, 2])
-        self.assertEqual([s.to_version for s in pending_migrations(1)], [2])
+        self.assertEqual([s.to_version for s in pending_migrations(0)], [1, 2, 3])
+        self.assertEqual([s.to_version for s in pending_migrations(1)], [2, 3])
+        self.assertEqual([s.to_version for s in pending_migrations(2)], [3])
         self.assertEqual(pending_migrations(SCHEMA_VERSION), [])
         self.assertEqual(detect_version({}), 0)
 
@@ -206,8 +208,8 @@ class TestMigrationRegistry(unittest.TestCase):
         legacy = legacy_snapshot_v0()
         original = copy.deepcopy(legacy)
         migrated, applied = migrate_snapshot(legacy, at=1_700_000_000)
-        self.assertEqual([e["to"] for e in applied], [1, 2])
-        self.assertEqual(len(migrated["schema_history"]), 2)
+        self.assertEqual([e["to"] for e in applied], [1, 2, 3])
+        self.assertEqual(len(migrated["schema_history"]), 3)
         self.assertEqual(migrated["schema_history"][0]["at"], 1_700_000_000)
         # The caller's dict is not mutated: the same file can be inspected twice.
         self.assertEqual(legacy, original)
@@ -219,7 +221,7 @@ class TestMigrationRegistry(unittest.TestCase):
 
     def test_v0_step_fills_folders_flags_and_chronological_uids(self) -> None:
         migrated, _ = migrate_snapshot(legacy_snapshot_v0())
-        self.assertEqual(migrated["schema_version"], 2)
+        self.assertEqual(migrated["schema_version"], 3)
         messages = messages_by_id(migrated)
         # 100 -> 1, 150 -> 2, 200 -> 3: timestamps, not list position.
         self.assertEqual({mid: m["uid"] for mid, m in messages.items()}, {"m-1": 1, "m-1b": 2, "m-2": 3})
@@ -238,8 +240,8 @@ class TestMigrationRegistry(unittest.TestCase):
 
     def test_v1_step_adds_next_uid_outbox_events_and_keeps_uid_and_delivery(self) -> None:
         migrated, applied = migrate_snapshot(versioned_snapshot_v1())
-        self.assertEqual([e["from"] for e in applied], [1])
-        self.assertEqual(migrated["schema_version"], 2)
+        self.assertEqual([e["from"] for e in applied], [1, 2])
+        self.assertEqual(migrated["schema_version"], 3)
         messages = messages_by_id(migrated)
         self.assertEqual(messages["m-v1a"]["uid"], 7)
         self.assertEqual(messages["m-v1b"]["uid"], 9)
@@ -248,6 +250,24 @@ class TestMigrationRegistry(unittest.TestCase):
         self.assertEqual(migrated["events"], [])
         self.assertEqual(threads_by_id(migrated)["th-v1"]["delivery"], {"status": "queued", "relay": "smtp"})
         self.assertEqual(threads_by_id(migrated)["th-v1"]["folder"], "sent")
+
+    def test_v2_step_adds_the_v1_api_container_and_keeps_unknown_keys(self) -> None:
+        snapshot = {
+            "schema_version": 2,
+            "threads": [],
+            "events": [],
+            "outbox": [],
+            "next_uid": 1,
+            "custom_top_level": {"keep": "me"},
+        }
+        migrated, applied = migrate_snapshot(snapshot)
+        self.assertEqual([e["from"] for e in applied], [2])
+        self.assertEqual(migrated["schema_version"], 3)
+        self.assertEqual(migrated["inboxes"], {"inboxes": [], "api_keys": [], "settings": {}})
+        self.assertEqual(migrated["custom_top_level"], {"keep": "me"})
+        # Idempotent: running the step again changes nothing.
+        again = migrate_2_to_3(copy.deepcopy(migrated))
+        self.assertEqual(again["inboxes"], migrated["inboxes"])
 
     def test_duplicate_uids_are_renumbered_never_reused(self) -> None:
         snapshot = {
@@ -334,19 +354,19 @@ class TestStoreAutoMigration(unittest.TestCase):
 
         stored = read_db(self.db)
         self.assertIsNotNone(stored)
-        self.assertEqual(stored["schema_version"], 2)
-        self.assertEqual(len(stored["schema_history"]), 2)
+        self.assertEqual(stored["schema_version"], 3)
+        self.assertEqual(len(stored["schema_history"]), 3)
         self.assertEqual(stored["next_uid"], 4)
         # Thread- and message-level keys survive the upgrade and the save.
         self.assertEqual(threads_by_id(stored)["th-leg-1"]["labels"], ["ops"])
         self.assertEqual(messages_by_id(stored)["m-2"]["weird_key"], {"kept": True})
-        self.assertEqual(read_meta_version(self.db), 2)
+        self.assertEqual(read_meta_version(self.db), 3)
 
     def test_reopening_does_not_migrate_again(self) -> None:
         make_db(self.db, legacy_snapshot_v0())
         InboxStore(db_path=str(self.db)).close()
         first = read_db(self.db)
-        self.assertEqual(len(first["schema_history"]), 2)
+        self.assertEqual(len(first["schema_history"]), 3)
         uids = {mid: m["uid"] for mid, m in messages_by_id(first).items()}
 
         store = InboxStore(db_path=str(self.db))
@@ -356,7 +376,7 @@ class TestStoreAutoMigration(unittest.TestCase):
             store.close()
 
         second = read_db(self.db)
-        self.assertEqual(second["schema_version"], 2)
+        self.assertEqual(second["schema_version"], 3)
         self.assertEqual(second["schema_history"], first["schema_history"])
         self.assertEqual({mid: m["uid"] for mid, m in messages_by_id(second).items()}, uids)
 
@@ -385,7 +405,7 @@ class TestStoreAutoMigration(unittest.TestCase):
         finally:
             store.close()
         stored = read_db(self.db)
-        self.assertEqual(stored["schema_version"], 2)
+        self.assertEqual(stored["schema_version"], 3)
         self.assertEqual(stored["outbox"], [])
         self.assertEqual(messages_by_id(stored)["m-v1b"]["uid"], 9)
 
@@ -416,7 +436,7 @@ class TestMigrateCli(unittest.TestCase):
         self.assertEqual(report["mode"], "check")
         self.assertEqual(report["before_version"], 0)
         self.assertEqual(report["after_version"], SCHEMA_VERSION)
-        self.assertEqual([s["to"] for s in report["pending"]], [1, 2])
+        self.assertEqual([s["to"] for s in report["pending"]], [1, 2, 3])
         self.assertEqual(report["applied"], [])
         self.assertEqual(report["counts_before"], {"threads": 2, "messages": 3, "outbox": 0, "events": 0})
         self.assertIsNone(report["backup"])
@@ -429,16 +449,16 @@ class TestMigrateCli(unittest.TestCase):
         make_db(self.db, legacy_snapshot_v0())
         proc = run_migrate("--db", str(self.db), "--apply")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("0 -> 2", proc.stdout)
+        self.assertIn("0 -> 3", proc.stdout)
         self.assertTrue(self.backup.is_file(), "default pre-migration backup missing")
 
         backup_snapshot = read_db(self.backup)
         self.assertEqual(backup_snapshot["threads"], legacy_snapshot_v0()["threads"])
 
         stored = read_db(self.db)
-        self.assertEqual(stored["schema_version"], 2)
+        self.assertEqual(stored["schema_version"], 3)
         self.assertEqual(stored["next_uid"], 4)
-        self.assertEqual(read_meta_version(self.db), 2)
+        self.assertEqual(read_meta_version(self.db), 3)
         self.assertEqual(
             {mid: m.get("uid") for mid, m in messages_by_id(stored).items()},
             {"m-1": 1, "m-1b": 2, "m-2": 3},
@@ -460,8 +480,8 @@ class TestMigrateCli(unittest.TestCase):
         report = json.loads(proc.stdout)
         self.assertEqual(report["applied"], [])
         self.assertEqual(report["pending"], [])
-        self.assertEqual(report["before_version"], 2)
-        self.assertEqual(report["after_version"], 2)
+        self.assertEqual(report["before_version"], 3)
+        self.assertEqual(report["after_version"], 3)
         self.assertIsNone(report["backup"], "a no-op must not rewrite the backup")
         self.assertEqual(read_db(self.db)["schema_history"], first["schema_history"])
         self.assertEqual(report["counts_after"], report["counts_before"])
@@ -483,7 +503,7 @@ class TestMigrateCli(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIsNone(json.loads(proc.stdout)["backup"])
         self.assertFalse(self.backup.exists())
-        self.assertEqual(read_db(self.db)["schema_version"], 2)
+        self.assertEqual(read_db(self.db)["schema_version"], 3)
 
     def test_newer_schema_exits_3_and_leaves_the_file_alone(self) -> None:
         newer = {"schema_version": SCHEMA_VERSION + 1, "threads": []}
@@ -537,9 +557,10 @@ class TestMigrateCli(unittest.TestCase):
         make_db(self.db, legacy_snapshot_v0())
         proc = run_migrate("--db", str(self.db))
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("schema: 0 -> 2 (2 applied)", proc.stdout)
+        self.assertIn("schema: 0 -> 3 (3 applied)", proc.stdout)
         self.assertIn("0 -> 1:", proc.stdout)
         self.assertIn("1 -> 2:", proc.stdout)
+        self.assertIn("2 -> 3:", proc.stdout)
         self.assertIn(str(self.backup), proc.stdout)
 
     def test_help_documents_the_stop_the_server_rule(self) -> None:

@@ -9,7 +9,7 @@ databases about it - this module is that lesson.
 Vocabulary
 ----------
 ``SCHEMA_VERSION``
-    The snapshot layout this build writes and expects (``2``).
+    The snapshot layout this build writes and expects (``3``).
 ``MIGRATIONS``
     Ordered migration steps, each a :class:`Migration` of
     ``(from_version, to_version, migrate_fn, description)``. A ``migrate_fn``
@@ -32,8 +32,11 @@ Versions
     oldest files; a snapshot that *does* say ``"schema_version": 1`` is treated
     as this layout.
 ``2``
-    Current: explicit ``schema_version``, ``next_uid``, ``outbox`` and
-    ``events`` guaranteed present.
+    Explicit ``schema_version``, ``next_uid``, ``outbox`` and ``events``
+    guaranteed present.
+``3``
+    Current: adds the v1 API state container ``inboxes`` (inbox resources,
+    scoped API keys and settings).
 
 Reading and writing
 -------------------
@@ -55,7 +58,7 @@ import time
 from typing import Any, Callable, NamedTuple
 
 #: Snapshot layout written and understood by this build.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 #: Key holding the JSON snapshot inside the ``kv`` table.
 SNAPSHOT_KEY = "snapshot"
@@ -229,6 +232,23 @@ def migrate_1_to_2(snapshot: dict[str, Any]) -> dict[str, Any]:
     return snapshot
 
 
+def migrate_2_to_3(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """Version 2 -> 3: guarantee the v1 API state container exists.
+
+    ``inboxes`` holds the inbox resources, scoped API keys and settings. An
+    older snapshot gets an empty container; the store registers the default
+    owner inbox lazily on open. Unknown keys are never touched.
+    """
+    value = snapshot.get("inboxes")
+    if not isinstance(value, dict):
+        snapshot["inboxes"] = {"inboxes": [], "api_keys": [], "settings": {}}
+    else:
+        for key, default in (("inboxes", []), ("api_keys", []), ("settings", {})):
+            if not isinstance(value.get(key), type(default)):
+                value[key] = default
+    return snapshot
+
+
 #: Ordered forward migrations. Append ``(n, n+1, fn, description)`` to extend.
 MIGRATIONS: list[Migration] = [
     Migration(
@@ -242,6 +262,12 @@ MIGRATIONS: list[Migration] = [
         2,
         migrate_1_to_2,
         "next_uid counter, outbox and events defaults",
+    ),
+    Migration(
+        2,
+        3,
+        migrate_2_to_3,
+        "v1 API state container: inboxes, API keys and settings",
     ),
 ]
 
