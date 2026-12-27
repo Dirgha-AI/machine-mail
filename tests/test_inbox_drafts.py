@@ -16,6 +16,7 @@ from inbox.drafts import (
     IdempotencyStore,
     ScheduledStore,
     request_fingerprint,
+    start_scheduler,
 )
 from inbox.errors import ApiError
 from inbox.server import InboxHTTPServer
@@ -163,6 +164,36 @@ class TestIdempotencyStore(unittest.TestCase):
         self.assertIsNone(store.lookup("admin", "k1", fp, now=100 + 24 * 3600 + 1))
 
 
+    def test_reserve_publish_release(self) -> None:
+        store = IdempotencyStore()
+        fp = request_fingerprint("POST", "/x", {"a": 1})
+        other = request_fingerprint("POST", "/x", {"a": 2})
+        self.assertEqual(store.reserve("admin", "k", fp, now=100), ("reserved", None))
+        self.assertEqual(store.reserve("admin", "k", fp, now=100), ("pending", None))
+        with self.assertRaises(ApiError) as ctx:
+            store.reserve("admin", "k", other, now=100)
+        self.assertEqual(ctx.exception.code, "idempotency_conflict")
+        store.publish("admin", "k", fp, 200, {"ok": True}, now=100)
+        self.assertEqual(store.reserve("admin", "k", fp, now=100), ("replay", (200, {"ok": True})))
+        self.assertEqual(store.reserve("admin", "k2", fp, now=100), ("reserved", None))
+        store.release("admin", "k2", fp)
+        self.assertEqual(store.reserve("admin", "k2", fp, now=100), ("reserved", None))
+        results: list[str] = []
+        barrier = threading.Barrier(8)
+
+        def worker() -> None:
+            barrier.wait()
+            results.append(store.reserve("admin", "race", fp, now=100)[0])
+
+        threads = [threading.Thread(target=worker) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(results.count("reserved"), 1)
+        self.assertEqual(results.count("pending"), 7)
+
+
 class TestStoreScheduled(unittest.TestCase):
     def setUp(self) -> None:
         self.store = InboxStore()
@@ -219,6 +250,111 @@ class TestStoreScheduled(unittest.TestCase):
         self.assertEqual(rec.status, "failed")
         self.assertIn("blocked", rec.error or "")
         self.assertIn("scheduled.failed", [e["type"] for e in self.store.webhooks.events])
+
+    def test_local_recipient_outbound_policy(self) -> None:
+        self.store.inboxes.create_inbox(email="other@dirgha.mail")
+        self.store.inboxes.create_inbox(email="third@dirgha.mail")
+        self.store.lists.add("send", "block", "other@dirgha.mail", reason="policy")
+        code, payload = self.store.compose("agent@dirgha.mail", "other@dirgha.mail", "Hi", "body")
+        self.assertEqual(code, 403)
+        self.assertEqual(payload["code"], "message_rejected")
+        rec, _ = self.store.scheduled.schedule(
+            "agent@dirgha.mail", self._fields(to=["other@dirgha.mail"]), send_at=1000, now=100
+        )
+        outcomes = self.store.flush_scheduled(now=1000)
+        self.assertEqual(outcomes[0]["status"], "failed")
+        self.assertIn("blocked", rec.error or "")
+        self.store.inboxes.update_inbox("third@dirgha.mail", {"deactivated": True})
+        code, payload = self.store.compose("third@dirgha.mail", "agent@dirgha.mail", "Hi", "body")
+        self.assertEqual(code, 403)
+        self.assertEqual(payload["code"], "inbox_deactivated")
+        rec, _ = self.store.scheduled.schedule(
+            "third@dirgha.mail", self._fields(to=["agent@dirgha.mail"]), send_at=1000, now=100
+        )
+        outcomes = self.store.flush_scheduled(now=1000)
+        self.assertEqual(outcomes[0]["status"], "failed")
+        self.assertIn("deactivated", rec.error or "")
+
+    def test_reply_bcc_checked_against_send_lists(self) -> None:
+        code, inbound = self.store.compose("friend@example.com", "agent@dirgha.mail", "Hi", "body", folder="inbox")
+        self.assertEqual(code, 200)
+        tid = inbound["thread"]["id"]
+        self.store.lists.add("send", "block", "hidden@competitor.com")
+        code, payload = self.store.compose(
+            "agent@dirgha.mail", "friend@example.com", "Re: Hi", "body",
+            reply_to_thread=tid, bcc="hidden@competitor.com",
+        )
+        self.assertEqual(code, 403)
+        self.assertEqual(payload["code"], "message_rejected")
+        self.assertEqual(len(self.store.thread(tid)["messages"]), 1)
+
+    def test_missing_inbox_failure_emits_event(self) -> None:
+        rec, _ = self.store.scheduled.schedule("ghost@dirgha.mail", self._fields(), send_at=1000, now=100)
+        outcomes = self.store.flush_scheduled(now=1000)
+        self.assertEqual(outcomes[0]["status"], "failed")
+        self.assertEqual(rec.status, "failed")
+        self.assertEqual(rec.error, "inbox not found")
+        self.assertIn("scheduled.failed", [e["type"] for e in self.store.webhooks.events])
+
+    def test_scheduled_reply_missing_thread_fails(self) -> None:
+        rec, _ = self.store.scheduled.schedule(
+            "agent@dirgha.mail", self._fields(in_reply_to="m-missing"), send_at=1000, now=100
+        )
+        outcomes = self.store.flush_scheduled(now=1000)
+        self.assertEqual(outcomes[0]["status"], "failed")
+        self.assertEqual(rec.status, "failed")
+        self.assertIn("in_reply_to", rec.error or "")
+        self.assertIn("scheduled.failed", [e["type"] for e in self.store.webhooks.events])
+
+    def test_concurrent_flush_sends_once(self) -> None:
+        rec, _ = self.store.scheduled.schedule(
+            "agent@dirgha.mail", self._fields(subject="Once"), send_at=1000, now=100
+        )
+        original_compose = self.store.compose
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow_compose(*args, **kwargs):
+            entered.set()
+            release.wait(2.0)
+            return original_compose(*args, **kwargs)
+
+        self.store.compose = slow_compose  # type: ignore[method-assign]
+        batches: list[list[dict]] = []
+
+        def worker() -> None:
+            batches.append(self.store.flush_scheduled(now=1000))
+
+        first = threading.Thread(target=worker)
+        first.start()
+        self.assertTrue(entered.wait(2.0))
+        second = threading.Thread(target=worker)
+        second.start()
+        second.join(2.0)
+        release.set()
+        first.join(2.0)
+        self.store.compose = original_compose  # type: ignore[method-assign]
+        self.assertEqual(rec.status, "sent")
+        self.assertEqual(len([b for b in batches if b]), 1)
+        self.assertEqual(len([t for t in self.store.threads if t.get("subject") == "Once"]), 1)
+
+    def test_scheduler_starts_when_restored_schedules_exist(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, "inbox.db")
+            store = InboxStore(db_path=db)
+            store.inboxes.create_inbox(email="agent@dirgha.mail")
+            store.scheduled.schedule("agent@dirgha.mail", self._fields(), send_at=10**12)
+            store._persist()
+            self.assertFalse(getattr(store, "_scheduler_started", False))
+            store.close()
+            reopened = InboxStore(db_path=db)
+            try:
+                self.assertTrue(getattr(reopened, "_scheduler_started", False))
+                before = threading.active_count()
+                start_scheduler(reopened)
+                self.assertEqual(threading.active_count(), before)
+            finally:
+                reopened.close()
 
     def test_drafts_scheduled_and_idempotency_survive_reopen(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -376,7 +512,7 @@ class TestDraftsApiV1(unittest.TestCase):
         status, first, _ = self._call("POST", "/api/v1/inboxes/agent@dirgha.mail/messages/send", body)
         self.assertEqual(status, 202)
         status, again, _ = self._call("POST", "/api/v1/inboxes/agent@dirgha.mail/messages/send", body)
-        self.assertEqual(status, 200)
+        self.assertEqual(status, 202)
         self.assertEqual(again["scheduled_send_id"], first["scheduled_send_id"])
         # Flushing due sends delivers the message.
         outcomes = self.store.flush_scheduled(now=future + 1)
@@ -384,6 +520,168 @@ class TestDraftsApiV1(unittest.TestCase):
         _, got, _ = self._call("GET", f"/api/v1/inboxes/agent@dirgha.mail/scheduled/{first['scheduled_send_id']}")
         self.assertEqual(got["status"], "sent")
         self.assertIsNotNone(got["thread_id"])
+
+    def test_scheduled_reply_preserves_threading(self) -> None:
+        code, inbound = self.store.compose("friend@example.com", "agent@dirgha.mail", "Hi", "body", folder="inbox")
+        self.assertEqual(code, 200)
+        mid = inbound["message"]["id"]
+        future = int(time.time()) + 3600
+        status, result, _ = self._call(
+            "POST", "/api/v1/inboxes/agent@dirgha.mail/messages/send",
+            {"to": "friend@example.com", "subject": "Re: Hi", "text": "Later reply", "send_at": future,
+             "in_reply_to": mid, "references": [mid]},
+        )
+        self.assertEqual(status, 202)
+        self.assertEqual(result["scheduled"]["in_reply_to"], mid)
+        self.assertEqual(result["scheduled"]["references"], [mid])
+        outcomes = self.store.flush_scheduled(now=future + 1)
+        self.assertEqual(outcomes[0]["status"], "sent")
+        self.assertEqual(outcomes[0]["thread_id"], inbound["thread"]["id"])
+        thread = self.store.thread(inbound["thread"]["id"])
+        self.assertEqual(len(thread["messages"]), 2)
+        self.assertEqual(thread["messages"][-1]["in_reply_to"], mid)
+        _, other_inbound = self.store.compose("friend@example.com", "other@dirgha.mail", "Other", "body", folder="inbox")
+        with self.assertRaises(ApiError) as ctx:
+            self._call(
+                "POST", "/api/v1/inboxes/agent@dirgha.mail/messages/send",
+                {"to": "friend@example.com", "subject": "Re: Other", "text": "x", "send_at": future,
+                 "in_reply_to": other_inbound["message"]["id"]},
+            )
+        self.assertEqual(ctx.exception.code, "not_found")
+
+    def test_scheduled_retry_after_due_replays_original(self) -> None:
+        future = int(time.time()) + 3600
+        body = {
+            "to": "customer@example.com", "subject": "Later", "text": "Body",
+            "send_at": future, "client_id": "sched-retry",
+        }
+        status, first, _ = self._call("POST", "/api/v1/inboxes/agent@dirgha.mail/messages/send", body)
+        self.assertEqual(status, 202)
+        outcomes = self.store.flush_scheduled(now=future + 1)
+        self.assertEqual(outcomes[0]["status"], "sent")
+        status, again, _ = self._call("POST", "/api/v1/inboxes/agent@dirgha.mail/messages/send", body)
+        self.assertEqual(status, 202)
+        self.assertEqual(again["scheduled_send_id"], first["scheduled_send_id"])
+        self.assertEqual(len([t for t in self.store.threads if t.get("subject") == "Later"]), 1)
+
+    def test_send_draft_rechecks_label_permissions(self) -> None:
+        _, draft, _ = self._call(
+            "POST", "/api/v1/inboxes/agent@dirgha.mail/drafts",
+            {"to": ["customer@example.com"], "subject": "Spammy", "text": "Body", "labels": ["spam"]},
+        )
+        sender = self._key({"draft_send": True, "draft_read": True})
+        with self.assertRaises(ApiError) as ctx:
+            self._call("POST", f"/api/v1/inboxes/agent@dirgha.mail/drafts/{draft['draft_id']}/send", auth=sender)
+        self.assertEqual(ctx.exception.code, "missing_permission")
+        self.assertEqual(self.store.drafts.get(draft["draft_id"]).status, "draft")
+
+    def test_send_draft_cannot_thread_into_other_inbox(self) -> None:
+        _, other_inbound = self.store.compose("friend@example.com", "other@dirgha.mail", "Other", "body", folder="inbox")
+        mid = other_inbound["message"]["id"]
+        _, draft, _ = self._call(
+            "POST", "/api/v1/inboxes/agent@dirgha.mail/drafts",
+            {"to": ["friend@example.com"], "subject": "Re: Other", "text": "Body", "in_reply_to": mid},
+        )
+        sender = self._key(
+            {"draft_send": True, "draft_read": True}, scope={"kind": "inbox", "inbox_id": "agent@dirgha.mail"}
+        )
+        with self.assertRaises(ApiError) as ctx:
+            self._call("POST", f"/api/v1/inboxes/agent@dirgha.mail/drafts/{draft['draft_id']}/send", auth=sender)
+        self.assertEqual(ctx.exception.code, "not_found")
+        self.assertEqual(self.store.drafts.get(draft["draft_id"]).status, "draft")
+        self.assertEqual(len(self.store.thread(other_inbound["thread"]["id"])["messages"]), 1)
+
+    def test_concurrent_send_draft_sends_once(self) -> None:
+        _, draft, _ = self._call(
+            "POST", "/api/v1/inboxes/agent@dirgha.mail/drafts",
+            {"to": ["customer@example.com"], "subject": "Once", "text": "Body"},
+        )
+        original_compose = self.store.compose
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow_compose(*args, **kwargs):
+            entered.set()
+            release.wait(2.0)
+            return original_compose(*args, **kwargs)
+
+        self.store.compose = slow_compose  # type: ignore[method-assign]
+        results: list[Any] = []
+
+        def worker() -> None:
+            try:
+                results.append(self._call("POST", f"/api/v1/inboxes/agent@dirgha.mail/drafts/{draft['draft_id']}/send")[0])
+            except ApiError as exc:
+                results.append(exc.code)
+
+        first = threading.Thread(target=worker)
+        first.start()
+        self.assertTrue(entered.wait(2.0))
+        second = threading.Thread(target=worker)
+        second.start()
+        second.join(2.0)
+        release.set()
+        first.join(2.0)
+        self.store.compose = original_compose  # type: ignore[method-assign]
+        self.assertEqual(sorted(map(str, results)), ["200", "conflict"])
+        self.assertEqual(len([t for t in self.store.threads if t.get("subject") == "Once"]), 1)
+        self.assertEqual(self.store.drafts.get(draft["draft_id"]).status, "sent")
+
+    def test_concurrent_idempotent_reply_runs_once(self) -> None:
+        code, inbound = self.store.compose("friend@example.com", "agent@dirgha.mail", "Hi", "body", folder="inbox")
+        self.assertEqual(code, 200)
+        mid = inbound["message"]["id"]
+        body = {"text": "Reply", "client_id": "race-reply"}
+        original_compose = self.store.compose
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow_compose(*args, **kwargs):
+            entered.set()
+            release.wait(2.0)
+            return original_compose(*args, **kwargs)
+
+        self.store.compose = slow_compose  # type: ignore[method-assign]
+        results: list[Any] = []
+
+        def worker() -> None:
+            try:
+                status, payload, _ = self._call(
+                    "POST", f"/api/v1/inboxes/agent@dirgha.mail/messages/{mid}/reply", body
+                )
+                results.append(("ok", status, payload["message_id"]))
+            except ApiError as exc:
+                results.append(("err", exc.code))
+
+        first = threading.Thread(target=worker)
+        first.start()
+        self.assertTrue(entered.wait(2.0))
+        second = threading.Thread(target=worker)
+        second.start()
+        second.join(2.0)
+        release.set()
+        first.join(2.0)
+        self.store.compose = original_compose  # type: ignore[method-assign]
+        self.assertEqual(len(results), 2)
+        self.assertEqual([r for r in results if r[0] == "err"], [("err", "idempotency_in_progress")])
+        ok = [r for r in results if r[0] == "ok"]
+        self.assertEqual(len(ok), 1)
+        self.assertEqual(len(self.store.thread(inbound["thread"]["id"])["messages"]), 2)
+        # The stored response replays after the first request completed.
+        status, replay, _ = self._call("POST", f"/api/v1/inboxes/agent@dirgha.mail/messages/{mid}/reply", body)
+        self.assertEqual(status, 200)
+        self.assertEqual(replay["message_id"], ok[0][2])
+
+    def test_failed_request_releases_idempotency_claim(self) -> None:
+        body = {"to": "customer@example.com", "subject": "Once", "text": "Body", "client_id": "retry-1"}
+        self.store.lists.add("send", "block", "customer@example.com")
+        with self.assertRaises(ApiError) as ctx:
+            self._call("POST", "/api/v1/inboxes/agent@dirgha.mail/messages/send", body)
+        self.assertEqual(ctx.exception.code, "invalid_request")
+        self.store.lists.remove("send", "block", "customer@example.com")
+        status, result, _ = self._call("POST", "/api/v1/inboxes/agent@dirgha.mail/messages/send", body)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["message"]["to"], ["customer@example.com"])
 
     def test_idempotency_key_header(self) -> None:
         body = {"to": "customer@example.com", "subject": "Once", "text": "Body"}

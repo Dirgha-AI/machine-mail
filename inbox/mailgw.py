@@ -1720,6 +1720,7 @@ class _IMAPHandler(_MailHandler):
                 sender, to_addr, subject, text, folder=folder,
                 attachments=hashes or None,
                 in_reply_to=in_reply_to, references=references or None,
+                inbound=(mailbox == "INBOX"),
             )
             if code != 200:
                 self._no(tag, f"APPEND failed: {payload.get('error', 'rejected')}")
@@ -2254,6 +2255,7 @@ class _SMTPHandler(_MailHandler):
             code, payload = store.compose(
                 sender, to_addr, subject, text, attachments=hashes or None,
                 in_reply_to=in_reply_to, references=references or None,
+                inbound=not self.authenticated and to_addr.lower().endswith("@" + store.org.lower()),
             )
             if code != 200:
                 if code == 400 and isinstance(payload, dict) and payload.get("code") == "message_rejected":

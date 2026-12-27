@@ -184,7 +184,7 @@ class DraftStore:
     def update(self, draft_id: str, changes: dict[str, Any], *, now: int | None = None) -> DraftRecord:
         rec = self.get(draft_id)
         if rec.status != "draft":
-            raise ApiError("conflict", f"Draft {draft_id!r} was already sent.")
+            raise ApiError("conflict", f"Draft {draft_id!r} is {rec.status}.")
         if not changes:
             raise ApiError("invalid_request", "An update must include at least one field.")
         for name, value in changes.items():
@@ -196,7 +196,25 @@ class DraftStore:
 
     def delete(self, draft_id: str) -> DraftRecord:
         rec = self.get(draft_id)
+        if rec.status == "sending":
+            raise ApiError("conflict", f"Draft {draft_id!r} is being sent.")
         del self.drafts[rec.draft_id]
+        return rec
+
+    def claim(self, draft_id: str, *, now: int | None = None) -> DraftRecord:
+        """Atomically move a draft from ``draft`` to ``sending`` before composing."""
+        rec = self.get(draft_id)
+        if rec.status != "draft":
+            raise ApiError("conflict", f"Draft {draft_id!r} is {rec.status}.")
+        rec.status = "sending"
+        rec.updated_at = _now(now)
+        return rec
+
+    def rollback(self, draft_id: str) -> DraftRecord | None:
+        """Return a claimed draft to ``draft`` after a failed send."""
+        rec = self.drafts.get(str(draft_id or ""))
+        if rec is not None and rec.status == "sending":
+            rec.status = "draft"
         return rec
 
     def mark_sent(self, draft_id: str, *, thread_id: str, message_id: str, now: int | None = None) -> DraftRecord:
@@ -355,6 +373,14 @@ class ScheduledStore:
         rec.sent_at = _now(now)
         return rec
 
+    def claim(self, schedule_id: str) -> ScheduledSendRecord:
+        """Atomically move a due schedule from ``scheduled`` to ``sending``."""
+        rec = self.get(schedule_id)
+        if rec.status != "scheduled":
+            raise ApiError("invalid_request", f"Scheduled send {schedule_id!r} is {rec.status}.")
+        rec.status = "sending"
+        return rec
+
     def due(self, now: int | None = None) -> list[ScheduledSendRecord]:
         ts = _now(now)
         items = [s for s in self.items.values() if s.status == "scheduled" and s.send_at <= ts]
@@ -363,13 +389,23 @@ class ScheduledStore:
 
 
 class IdempotencyStore:
-    """Successful mutation responses keyed by actor + idempotency key (24 h TTL)."""
+    """Successful mutation responses keyed by actor + idempotency key (24 h TTL).
+
+    ``reserve`` atomically claims a key before the handler runs, so two
+    concurrent requests with the same key cannot both execute: the first gets
+    ``reserved``, a concurrent duplicate gets ``pending`` and a completed
+    request replays its stored response. ``publish`` stores the response and
+    ``release`` frees the claim when the handler fails.
+    """
 
     def __init__(self) -> None:
         self.entries: dict[str, dict[str, Any]] = {}
+        self._inflight: dict[str, str] = {}
+        self._lock = threading.RLock()
 
     def to_dict(self) -> dict[str, Any]:
-        return {"entries": {k: dict(v) for k, v in self.entries.items()}}
+        with self._lock:
+            return {"entries": {k: dict(v) for k, v in self.entries.items()}}
 
     @classmethod
     def from_dict(cls, data: Any) -> "IdempotencyStore":
@@ -388,43 +424,86 @@ class IdempotencyStore:
             oldest = min(self.entries, key=lambda k: int(self.entries[k].get("created_at") or 0))
             del self.entries[oldest]
 
+    def _conflict(self) -> ApiError:
+        return ApiError(
+            "idempotency_conflict",
+            "The idempotency key was already used for a different request.",
+            fix="Use a new key for a different request.",
+        )
+
     def lookup(self, actor: str, key: str, fingerprint: str, *, now: int | None = None) -> tuple[int, Any] | None:
         ts = _now(now)
-        self._prune(ts)
-        entry = self.entries.get(f"{actor}:{key}")
-        if entry is None:
-            return None
-        if entry.get("fingerprint") != fingerprint:
-            raise ApiError(
-                "idempotency_conflict",
-                "The idempotency key was already used for a different request.",
-                fix="Use a new key for a different request.",
-            )
-        return int(entry.get("status") or 200), entry.get("payload")
+        with self._lock:
+            self._prune(ts)
+            entry = self.entries.get(f"{actor}:{key}")
+            if entry is None:
+                return None
+            if entry.get("fingerprint") != fingerprint:
+                raise self._conflict()
+            return int(entry.get("status") or 200), entry.get("payload")
+
+    def reserve(
+        self, actor: str, key: str, fingerprint: str, *, now: int | None = None
+    ) -> tuple[str, tuple[int, Any] | None]:
+        """Claim ``key``: ``("replay", response)``, ``("pending", None)`` or ``("reserved", None)``."""
+        ts = _now(now)
+        with self._lock:
+            self._prune(ts)
+            full = f"{actor}:{key}"
+            entry = self.entries.get(full)
+            if entry is not None:
+                if entry.get("fingerprint") != fingerprint:
+                    raise self._conflict()
+                return "replay", (int(entry.get("status") or 200), entry.get("payload"))
+            inflight = self._inflight.get(full)
+            if inflight is not None:
+                if inflight != fingerprint:
+                    raise self._conflict()
+                return "pending", None
+            self._inflight[full] = fingerprint
+            return "reserved", None
+
+    def publish(
+        self, actor: str, key: str, fingerprint: str, status: int, payload: Any, *, now: int | None = None
+    ) -> None:
+        ts = _now(now)
+        with self._lock:
+            full = f"{actor}:{key}"
+            self.entries[full] = {
+                "fingerprint": fingerprint,
+                "status": int(status),
+                "payload": payload,
+                "created_at": ts,
+                "expires_at": ts + IDEMPOTENCY_TTL,
+            }
+            self._inflight.pop(full, None)
+            self._prune(ts)
+
+    def release(self, actor: str, key: str, fingerprint: str) -> None:
+        with self._lock:
+            full = f"{actor}:{key}"
+            if self._inflight.get(full) == fingerprint:
+                del self._inflight[full]
 
     def store(
         self, actor: str, key: str, fingerprint: str, status: int, payload: Any, *, now: int | None = None
     ) -> None:
-        ts = _now(now)
-        self.entries[f"{actor}:{key}"] = {
-            "fingerprint": fingerprint,
-            "status": int(status),
-            "payload": payload,
-            "created_at": ts,
-            "expires_at": ts + IDEMPOTENCY_TTL,
-        }
-        self._prune(ts)
+        self.publish(actor, key, fingerprint, status, payload, now=now)
 
 
 def request_fingerprint(method: str, path: str, body: Any) -> str:
     return _fingerprint({"method": method.upper(), "path": path, "body": body})
 
 
+_SCHEDULER_LOCK = threading.Lock()
+
+
 def start_scheduler(store: Any) -> None:
     """Start the daemon thread that flushes due scheduled sends (once per store)."""
-    if getattr(store, "_scheduler_started", False):
-        return
-    store._scheduler_started = True
+    with _SCHEDULER_LOCK:
+        if getattr(store, "_scheduler_started", False):
+            return
+        store._scheduler_started = True
 
     def loop() -> None:
         while True:

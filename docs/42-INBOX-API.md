@@ -480,9 +480,14 @@ makes draft creation idempotent. A draft response carries `draft_id`,
 Sending a draft composes it through the same path as `messages/send` (list
 checks, spam/security screening, webhooks and the inbox signature apply),
 marks the draft `sent` and returns `draft`, `message`, `thread_id` and
-`message_id`. When `in_reply_to` names an existing message the draft is sent
-as a reply in that thread. Sending an already-sent draft is `409 conflict`;
-a draft with no recipients is `400 invalid_parameter`.
+`message_id`. The draft is claimed atomically (`status: "sending"`) before it
+is composed, so concurrent sends of the same draft produce exactly one
+message and the others get `409 conflict`; a failed send returns the draft to
+`draft`. Label permissions are re-checked at send time. When `in_reply_to`
+names a message in the same inbox the draft is sent as a reply in that
+thread; a message outside the inbox or hidden from the key is
+`404 not_found`. Sending an already-sent draft is `409 conflict`; a draft
+with no recipients is `400 invalid_parameter`.
 
 Scheduling: `POST /inboxes/{inbox_id}/messages/send` with a future `send_at`
 (ISO-8601 or epoch seconds, at most a year ahead) returns `202` with
@@ -490,10 +495,16 @@ Scheduling: `POST /inboxes/{inbox_id}/messages/send` with a future `send_at`
 record instead of sending immediately. A scheduled send carries the same
 fields as a send (`to`, `cc`, `bcc`, `subject`, `text`, `html`, `labels`,
 `headers`, `attachments`, `in_reply_to`, `references`) and `client_id`
-idempotency. A background scheduler flushes due sends once a second; a send
-that fails (blocked recipient, deactivated inbox) is recorded as `failed`
-with `error`. `DELETE .../scheduled/{schedule_id}` cancels a scheduled send
-(`400 invalid_request` when it is not `scheduled`).
+idempotency; `in_reply_to` must name a message visible in the same inbox and
+is preserved so the due send is appended to that thread. A background
+scheduler flushes due sends once a second and starts on store open whenever
+restored schedules exist. Each due send is claimed atomically before it is
+composed, so concurrent flushes send it once; a send that fails (blocked
+recipient, deactivated inbox, missing thread) is recorded as `failed` with
+`error` and emits `scheduled.failed`. `DELETE .../scheduled/{schedule_id}`
+cancels a scheduled send (`400 invalid_request` when it is not `scheduled`).
+Outbound deactivation and send-list checks run for every locally authored
+message over To, Cc and Bcc, whatever folder it lands in.
 
 ## Idempotency
 
@@ -508,8 +519,13 @@ Two mechanisms make retries safe:
   administrator).
 * **`client_id` body field** on `messages/send`, `messages/{id}/reply`,
   `messages/{id}/forward`, draft creation and scheduled sends: the same
-  `client_id` with the same request returns the original result, a different
-  request is `409 conflict`.
+  `client_id` with the same request returns the original result (including
+  the original `202` for a scheduled send, even after it has been sent), a
+  different request is `409 conflict`.
+
+Both mechanisms reserve the key atomically before the handler runs: a
+concurrent duplicate of an in-flight request is `409 idempotency_in_progress`
+and a failed request releases the key so it can be retried.
 
 ## Organization
 
@@ -537,7 +553,7 @@ Every v1 error is one JSON object:
 | `forbidden`, `missing_permission`, `message_rejected` (list or deactivation), `inbox_deactivated`, `limit_exceeded` | 403 | The caller cannot do this |
 | `not_found` | 404 | The resource does not exist or is not visible to this key |
 | `method_not_allowed` | 405 | Wrong method on a known route; the response carries an `Allow` header |
-| `conflict`, `idempotency_conflict` | 409 | The request conflicts with current state or a reused idempotency key |
+| `conflict`, `idempotency_conflict`, `idempotency_in_progress` | 409 | The request conflicts with current state, a reused idempotency key, or a duplicate request still in flight |
 | `payload_too_large` | 413 | Body or attachment over the limit |
 | `rate_limit_exceeded` | 429 | Slow down; honour `Retry-After` |
 | `internal_error` | 500 | Retry; check the server log if it repeats |
