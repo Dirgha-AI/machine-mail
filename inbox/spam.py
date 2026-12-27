@@ -19,6 +19,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 SPAM_THRESHOLD = 5
+#: Lure phrases alone can contribute at most this much: ordinary billing or
+#: support wording ("urgent", "invoice attached", "update your payment") must
+#: not cross the threshold without a corroborating signal (suspicious link,
+#: header mismatch, hidden HTML, dangerous attachment, all-caps subject).
+PHRASE_CAP = 3
 
 #: Extensions that are never delivered as attachments.
 DANGEROUS_EXTENSIONS: frozenset[str] = frozenset(
@@ -51,7 +56,7 @@ _DOUBLE_EXTENSION_RE = re.compile(
 #: (phrase, points) — matched case-insensitively on subject + text.
 _LURE_PHRASES: tuple[tuple[str, int], ...] = (
     ("act now", 2),
-    ("urgent", 2),
+    ("urgent", 1),
     ("immediately", 1),
     ("final notice", 2),
     ("last chance", 2),
@@ -73,9 +78,9 @@ _LURE_PHRASES: tuple[tuple[str, int], ...] = (
     ("risk-free", 1),
     ("guaranteed", 1),
     ("password expired", 2),
-    ("update your payment", 2),
+    ("update your payment", 1),
     ("bank account", 1),
-    ("invoice attached", 2),
+    ("invoice attached", 1),
     ("pay now", 2),
     ("overdue", 1),
     ("wire the funds", 2),
@@ -157,14 +162,16 @@ def score_message(
     score = 0
     reasons: list[str] = []
 
+    phrase_score = 0
     for phrase, points in _LURE_PHRASES:
         if phrase in haystack:
-            score += points
+            phrase_score += points
             reasons.append(f"phrase:{phrase}")
+    score += min(phrase_score, PHRASE_CAP)
 
     letters = [c for c in subject if c.isalpha()]
     if len(letters) >= 8 and sum(1 for c in letters if c.isupper()) / len(letters) >= 0.6:
-        score += 2
+        score += 1
         reasons.append("subject:all-caps")
 
     if subject.count("!") + text.count("!") >= 4:

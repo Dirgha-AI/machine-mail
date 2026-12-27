@@ -478,11 +478,48 @@ class TestApiV1Adversarial(unittest.TestCase):
         with self.assertRaises(ApiError) as ctx:
             self._call("GET", f"/api/v1/inboxes/sec@dirgha.mail/threads/{sent['thread_id']}", auth=reader)
         self.assertEqual(ctx.exception.status, 404)
-        # With the label permission the same message is readable.
-        spam_reader = self._key_auth({"message_read": True, "label_spam_read": True})
-        status, got, _ = self._call("GET", f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}", auth=spam_reader)
+        # The label permission alone is not enough: the include flag is required too.
+        spam_reader = self._key_auth({"message_read": True, "label_spam_read": True, "message_reply": True})
+        for path in (
+            f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}",
+            f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}/raw",
+            f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}/attachments/{att}",
+        ):
+            with self.assertRaises(ApiError) as ctx:
+                self._call("GET", path, auth=spam_reader)
+            self.assertEqual(ctx.exception.status, 404, path)
+        with self.assertRaises(ApiError) as ctx:
+            self._call("POST", f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}/forward",
+                       {"to": "phone@dirgha.mail"}, auth=spam_reader)
+        self.assertEqual(ctx.exception.status, 404)
+        # With the label permission and include_spam the message is readable on every route.
+        status, got, _ = self._call(
+            "GET", f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}", query={"include_spam": ["true"]}, auth=spam_reader
+        )
         self.assertEqual(status, 200)
         self.assertIn("spam", got["labels"])
+        status, raw, _ = self._call(
+            "GET", f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}/raw", query={"include_spam": ["true"]}, auth=spam_reader
+        )
+        self.assertEqual(status, 200)
+        self.assertIn(b"buy now", raw.body)
+        status, blob, _ = self._call(
+            "GET", f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}/attachments/{att}",
+            query={"include_spam": ["true"]}, auth=spam_reader,
+        )
+        self.assertEqual(status, 200)
+        status, fwd, _ = self._call(
+            "POST", f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}/forward",
+            {"to": "phone@dirgha.mail"}, query={"include_spam": ["true"]}, auth=spam_reader,
+        )
+        self.assertEqual(status, 200)
+        # The include flag without the label permission still hides the message.
+        plain = self._key_auth({"message_read": True})
+        with self.assertRaises(ApiError) as ctx:
+            self._call(
+                "GET", f"/api/v1/inboxes/sec@dirgha.mail/messages/{mid}", query={"include_spam": ["true"]}, auth=plain
+            )
+        self.assertEqual(ctx.exception.status, 404)
 
     def test_restricted_key_cannot_escalate_via_update_or_null_permissions(self) -> None:
         self._call("POST", "/api/v1/inboxes", {"email": "esc@dirgha.mail"})

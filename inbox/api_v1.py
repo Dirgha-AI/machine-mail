@@ -524,13 +524,37 @@ class ApiV1:
         return thread, message
 
     def _find_visible_message(
-        self, auth: AuthContext, inbox: InboxRecord, message_id: str
+        self, auth: AuthContext, inbox: InboxRecord, message_id: str, include: dict[str, bool] | None = None
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Find a message the caller may see: inbox membership and label visibility."""
+        """Find a message the caller may see: inbox membership, label permission and include flags."""
         thread, message = self._find_message(inbox, message_id)
-        if not self._can_see_labels(auth, message_labels(thread, message)):
+        if self._message_hidden(auth, message_labels(thread, message), include or {}):
             raise ApiError("not_found", f"Message {message_id!r} was not found.")
         return thread, message
+
+    def _require_org_scope(self, auth: AuthContext, permission: str) -> None:
+        """Organization-wide lists need an administrator or an organization-scoped key."""
+        self._require(auth, permission)
+        if auth.is_admin:
+            return
+        key = auth.key
+        if key is None or key.scope.get("kind") != "org":
+            raise ApiError(
+                "forbidden",
+                "Organization-wide lists require an organization-scoped key.",
+                fix="Use an organization key or the inbox-scoped /inboxes/{inbox_id}/lists routes.",
+            )
+
+    def _compose_error(self, payload: dict[str, Any], fallback: str) -> ApiError:
+        """Turn a store compose failure into the matching v1 error (code, status and extras)."""
+        code = str(payload.get("code") or "")
+        extra: dict[str, Any] = {}
+        for name in ("reason", "decision"):
+            if payload.get(name) is not None:
+                extra[name] = payload[name]
+        if code:
+            return ApiError(code, str(payload.get("error") or fallback), extra=extra or None)
+        return ApiError("invalid_request", str(payload.get("error") or fallback))
 
     def _find_thread(self, inbox: InboxRecord, thread_id: str) -> dict[str, Any]:
         thread = self.store.thread(thread_id)
@@ -770,25 +794,27 @@ class ApiV1:
     def _add_list_entry(self, direction: str, type: str, body: dict[str, Any], *, scope: str, inbox_id: str | None = None) -> tuple[int, Any]:
         if "entry" not in body:
             raise ApiError("missing_parameter", "entry is required.")
-        reason = body.get("reason") or ""
-        rec = self.store.lists.add(direction, type, body.get("entry"), reason=str(reason), scope=scope, inbox_id=inbox_id)
+        reason = body.get("reason")
+        if reason is None:
+            reason = ""
+        rec = self.store.lists.add(direction, type, body.get("entry"), reason=reason, scope=scope, inbox_id=inbox_id)
         self.store._persist()
         return 201, rec.to_dict()
 
     def list_org_entries(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], direction: str, type: str) -> tuple[int, Any]:
-        self._require(auth, "list_read")
+        self._require_org_scope(auth, "list_read")
         return self._list_entries(direction, type, scope="org")
 
     def add_org_entry(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], direction: str, type: str) -> tuple[int, Any]:
-        self._require(auth, "list_create")
+        self._require_org_scope(auth, "list_create")
         return self._add_list_entry(direction, type, body, scope="org")
 
     def get_org_entry(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], direction: str, type: str, entry: str) -> tuple[int, Any]:
-        self._require(auth, "list_read")
+        self._require_org_scope(auth, "list_read")
         return 200, self.store.lists.get(direction, type, entry, scope="org").to_dict()
 
     def remove_org_entry(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], direction: str, type: str, entry: str) -> tuple[int, Any]:
-        self._require(auth, "list_delete")
+        self._require_org_scope(auth, "list_delete")
         rec = self.store.lists.remove(direction, type, entry, scope="org")
         self.store._persist()
         return 200, {"ok": True, "removed": rec.to_dict()}
@@ -850,12 +876,13 @@ class ApiV1:
 
     def get_message(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
         inbox = self._inbox(auth, inbox_id, "message_read")
-        thread, message = self._find_visible_message(auth, inbox, message_id)
+        thread, message = self._find_visible_message(auth, inbox, message_id, self._include_flags(query))
         return 200, self._message_view(inbox, thread, message)
 
     def update_message(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
         inbox = self._inbox(auth, inbox_id, "message_update")
-        thread, message = self._find_visible_message(auth, inbox, message_id)
+        include = self._include_flags(query)
+        thread, message = self._find_visible_message(auth, inbox, message_id, include)
         if "add_labels" not in body and "remove_labels" not in body:
             raise ApiError("missing_parameter", "add_labels or remove_labels is required.")
         add = _labels(body.get("add_labels"), "add_labels")
@@ -864,12 +891,13 @@ class ApiV1:
         code, payload = self.store.update_message_labels(thread["id"], message_id, add=add, remove=remove)
         if code != 200:
             raise ApiError("not_found", payload.get("error", "message not found"))
-        thread, message = self._find_visible_message(auth, inbox, message_id)
+        after = {**include, **{label: True for label in add if label in LABEL_PERMISSIONS}}
+        thread, message = self._find_visible_message(auth, inbox, message_id, after)
         return 200, self._message_view(inbox, thread, message)
 
     def delete_message(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
         inbox = self._inbox(auth, inbox_id, "message_delete")
-        thread, message = self._find_visible_message(auth, inbox, message_id)
+        thread, message = self._find_visible_message(auth, inbox, message_id, self._include_flags(query))
         code, payload = self.store.update_message_labels(thread["id"], message_id, add=["trash"])
         if code != 200:
             raise ApiError("not_found", payload.get("error", "message not found"))
@@ -877,12 +905,12 @@ class ApiV1:
 
     def get_raw_message(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
         inbox = self._inbox(auth, inbox_id, "message_read")
-        thread, message = self._find_visible_message(auth, inbox, message_id)
+        thread, message = self._find_visible_message(auth, inbox, message_id, self._include_flags(query))
         return 200, RawResponse(_rfc822(thread, message), "message/rfc822")
 
     def get_attachment(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str, attachment_id: str) -> tuple[int, Any]:
         inbox = self._inbox(auth, inbox_id, "message_read")
-        thread, message = self._find_visible_message(auth, inbox, message_id)
+        thread, message = self._find_visible_message(auth, inbox, message_id, self._include_flags(query))
         hashes = {str(m.get("hash") or "") for m in (message.get("attachments") or []) if isinstance(m, dict)}
         if attachment_id not in hashes:
             raise ApiError("not_found", f"Attachment {attachment_id!r} was not found.")
@@ -967,7 +995,7 @@ class ApiV1:
             from_name=inbox.display_name or None,
         )
         if code != 200:
-            raise ApiError("invalid_request", str(payload.get("error") or "send failed"))
+            raise self._compose_error(payload, "send failed")
         thread = self.store.thread(payload["thread"]["id"])
         assert thread is not None
         message = payload.get("message") or thread["messages"][-1]
@@ -977,7 +1005,7 @@ class ApiV1:
         inbox = self._inbox(auth, inbox_id, "message_reply")
         if inbox.is_deactivated():
             raise ApiError("inbox_deactivated", f"Inbox {inbox.inbox_id} is deactivated.")
-        thread, original = self._find_visible_message(auth, inbox, message_id)
+        thread, original = self._find_visible_message(auth, inbox, message_id, self._include_flags(query))
         reply_all = bool(body.get("reply_all"))
         own = {a.lower() for a in inbox.addresses()}
         to: list[str] = []
@@ -1032,7 +1060,7 @@ class ApiV1:
             from_name=inbox.display_name or None,
         )
         if code != 200:
-            raise ApiError("invalid_request", str(payload.get("error") or "reply failed"))
+            raise self._compose_error(payload, "reply failed")
         full = self.store.thread(thread["id"])
         assert full is not None
         message = payload.get("message") or full["messages"][-1]
@@ -1042,7 +1070,7 @@ class ApiV1:
         inbox = self._inbox(auth, inbox_id, "message_reply")
         if inbox.is_deactivated():
             raise ApiError("inbox_deactivated", f"Inbox {inbox.inbox_id} is deactivated.")
-        thread, original = self._find_visible_message(auth, inbox, message_id)
+        thread, original = self._find_visible_message(auth, inbox, message_id, self._include_flags(query))
         to = _recipients(body.get("to"), "to", required=True)
         subject = str(thread.get("subject") or "")
         if not subject.lower().startswith("fwd:"):
@@ -1071,7 +1099,7 @@ class ApiV1:
             from_name=inbox.display_name or None,
         )
         if code != 200:
-            raise ApiError("invalid_request", str(payload.get("error") or "forward failed"))
+            raise self._compose_error(payload, "forward failed")
         full = self.store.thread(payload["thread"]["id"])
         assert full is not None
         message = payload.get("message") or full["messages"][-1]
@@ -1180,7 +1208,8 @@ class ApiV1:
         if code != 200:
             raise ApiError("not_found", payload.get("error", "thread not found"))
         thread = self._find_thread(inbox, thread_id)
-        messages = self._visible_thread_messages(auth, inbox, thread, include)
+        after = {**include, **{label: True for label in add if label in LABEL_PERMISSIONS}}
+        messages = self._visible_thread_messages(auth, inbox, thread, after)
         return 200, self._thread_view(inbox, thread, messages, include_messages=True)
 
     def delete_thread(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, thread_id: str) -> tuple[int, Any]:

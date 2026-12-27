@@ -1,6 +1,8 @@
 """Allow/block lists, spam classification and label visibility."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import os
 import tempfile
 import unittest
@@ -118,6 +120,33 @@ class TestSpam(unittest.TestCase):
             verdict = scan_message(subject, body)
             self.assertFalse(verdict.is_spam, f"{subject}: {verdict.reasons}")
             self.assertLess(verdict.score, SPAM_THRESHOLD)
+
+    def test_benign_business_wording_is_not_spam(self) -> None:
+        for subject, body in (
+            ("Urgent: invoice attached", "Please act now and update your payment immediately."),
+            ("Invoice INV-2041 attached", "Payment is due on 15 January; bank account details are unchanged."),
+            ("Support ticket #4821", "We have received your request and will reply within one business day."),
+            ("Security alert", "We noticed a new sign-in to your account. If this was you, no action is needed."),
+            ("URGENT: INVOICE ATTACHED", "Please review the attached invoice and pay now."),
+        ):
+            verdict = scan_message(subject, body)
+            self.assertFalse(verdict.is_spam, f"{subject}: {verdict.score} {verdict.reasons}")
+            self.assertLess(verdict.score, SPAM_THRESHOLD)
+
+    def test_lure_phrases_alone_are_capped_below_threshold(self) -> None:
+        verdict = scan_message(
+            "Urgent: final notice",
+            "Act now, verify your account, confirm your identity, click here, pay now, limited time.",
+        )
+        self.assertFalse(verdict.is_spam, verdict.reasons)
+        self.assertLessEqual(verdict.score, 3)
+        # A corroborating signal (suspicious link) pushes the same text over the threshold.
+        verdict = scan_message(
+            "Urgent: final notice",
+            "Act now, verify your account, confirm your identity, click here, pay now: http://pay.xyz/claim",
+        )
+        self.assertTrue(verdict.is_spam)
+        self.assertIn("links:suspicious-tld(1)", verdict.reasons)
 
     def test_spammy_message_is_flagged(self) -> None:
         verdict = scan_message(
@@ -254,6 +283,49 @@ class TestStoreListsAndSpam(unittest.TestCase):
         self.assertEqual(payload["code"], "message_rejected")
         self.assertEqual(len(self.store.threads), before)
 
+    def test_references_only_message_uses_reply_lists(self) -> None:
+        from inbox.mailgw import _reply_headers
+
+        self.store.lists.add("reply", "block", "noreply@example.com")
+        raw = (
+            b"From: noreply@example.com\r\nTo: agent@dirgha.mail\r\nSubject: Re: First\r\n"
+            b"References: <m0@example.com> <m1@example.com>\r\n\r\nreply body\r\n"
+        )
+        in_reply_to, references = _reply_headers(raw)
+        self.assertIsNone(in_reply_to)
+        self.assertEqual(references, ["<m0@example.com>", "<m1@example.com>"])
+        code, payload = self.store.compose(
+            "noreply@example.com", "agent@dirgha.mail", "Re: First", "reply body",
+            folder="inbox", in_reply_to=in_reply_to, references=references,
+        )
+        self.assertEqual(code, 200)
+        thread = self.store.thread(payload["thread"]["id"])
+        self.assertIn("blocked", thread_labels(thread))
+        self.assertIn("blocked", message_labels(thread, thread["messages"][-1]))
+
+    def test_mark_unauthenticated_labels_only_latest_message(self) -> None:
+        code, first = self.store.compose("friend@example.com", "agent@dirgha.mail", "Hi", "body", folder="inbox")
+        self.assertEqual(code, 200)
+        tid = first["thread"]["id"]
+        code, second = self.store.compose(
+            "friend@example.com", "agent@dirgha.mail", "Re: Hi", "reply",
+            reply_to_thread=tid, in_reply_to=first["message"]["id"],
+        )
+        self.assertEqual(code, 200)
+        self.assertTrue(self.store.mark_unauthenticated(tid))
+        thread = self.store.thread(tid)
+        older, latest = thread["messages"][0], thread["messages"][-1]
+        self.assertNotIn("unauthenticated", message_labels(thread, older))
+        self.assertIn("unauthenticated", message_labels(thread, latest))
+        self.assertIn("unauthenticated", thread_labels(thread))
+        # The older authenticated message stays visible in default listings.
+        api = ApiV1(self.store)
+        status, listing, _ = api.handle(
+            "GET", "/api/v1/inboxes/agent@dirgha.mail/messages", {}, {}, _admin()
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual([m["message_id"] for m in listing["messages"]], [older["id"]])
+
     def test_mark_unauthenticated_labels_and_emits(self) -> None:
         code, payload = self.store.compose("sender@example.com", "agent@dirgha.mail", "Hi", "body", folder="inbox")
         tid = payload["thread"]["id"]
@@ -342,6 +414,87 @@ class TestListsApiV1(unittest.TestCase):
             self._call("POST", "/api/v1/lists/receive/block", {"entry": "x@example.com"}, auth=reader)
         self.assertEqual(ctx.exception.code, "missing_permission")
 
+    def test_inbox_scoped_key_cannot_administer_org_lists(self) -> None:
+        key = self._key(
+            {
+                "list_read": True, "list_create": True, "list_delete": True,
+            },
+            scope={"kind": "inbox", "inbox_id": "agent@dirgha.mail"},
+        )
+        for method, path, body in (
+            ("GET", "/api/v1/lists/receive/block", None),
+            ("POST", "/api/v1/lists/receive/block", {"entry": "spam@example.com"}),
+            ("GET", f"/api/v1/lists/receive/block/{quote('spam@example.com', safe='')}", None),
+            ("DELETE", f"/api/v1/lists/receive/block/{quote('spam@example.com', safe='')}", None),
+        ):
+            with self.assertRaises(ApiError, msg=path) as ctx:
+                self._call(method, path, body, auth=key)
+            self.assertEqual(ctx.exception.code, "forbidden", path)
+        self.assertEqual(self.store.lists.list("receive", "block", scope="org"), [])
+        # The inbox-scoped routes still work for the same key.
+        status, created, _ = self._call(
+            "POST", "/api/v1/inboxes/agent@dirgha.mail/lists/receive/block", {"entry": "spam@example.com"}, auth=key
+        )
+        self.assertEqual(status, 201)
+        status, listing, _ = self._call("GET", "/api/v1/inboxes/agent@dirgha.mail/lists/receive/block", auth=key)
+        self.assertEqual(status, 200)
+        self.assertEqual(listing["count"], 1)
+        status, removed, _ = self._call(
+            "DELETE", f"/api/v1/inboxes/agent@dirgha.mail/lists/receive/block/{quote('spam@example.com', safe='')}",
+            auth=key,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(removed["ok"])
+        # An organization-scoped key with the list permissions can still use the org routes.
+        org_key = self._key({"list_read": True, "list_create": True, "list_delete": True})
+        status, _, _ = self._call("POST", "/api/v1/lists/receive/block", {"entry": "spam@example.com"}, auth=org_key)
+        self.assertEqual(status, 201)
+
+    def test_api_rejections_keep_status_and_code(self) -> None:
+        self.store.lists.add("send", "block", "competitor.com", reason="policy")
+        with self.assertRaises(ApiError) as ctx:
+            self._call(
+                "POST", "/api/v1/inboxes/agent@dirgha.mail/messages/send",
+                {"to": "ceo@competitor.com", "subject": "Hi", "text": "Body"},
+            )
+        self.assertEqual(ctx.exception.status, 403)
+        self.assertEqual(ctx.exception.code, "message_rejected")
+        self.assertIn("ceo@competitor.com", ctx.exception.message)
+        code, inbound = self.store.compose("friend@example.com", "agent@dirgha.mail", "Hi", "body", folder="inbox")
+        self.assertEqual(code, 200)
+        mid = inbound["message"]["id"]
+        with self.assertRaises(ApiError) as ctx:
+            self._call(
+                "POST", f"/api/v1/inboxes/agent@dirgha.mail/messages/{mid}/reply",
+                {"text": "Reply", "to": "ceo@competitor.com"},
+            )
+        self.assertEqual(ctx.exception.status, 403)
+        self.assertEqual(ctx.exception.code, "message_rejected")
+        with self.assertRaises(ApiError) as ctx:
+            self._call(
+                "POST", f"/api/v1/inboxes/agent@dirgha.mail/messages/{mid}/forward",
+                {"to": "ceo@competitor.com"},
+            )
+        self.assertEqual(ctx.exception.status, 403)
+        self.assertEqual(ctx.exception.code, "message_rejected")
+        self.store.inboxes.update_inbox("agent@dirgha.mail", {"deactivated": True})
+        with self.assertRaises(ApiError) as ctx:
+            self._call(
+                "POST", "/api/v1/inboxes/agent@dirgha.mail/messages/send",
+                {"to": "customer@example.com", "subject": "Hi", "text": "Body"},
+            )
+        self.assertEqual(ctx.exception.status, 403)
+        self.assertEqual(ctx.exception.code, "inbox_deactivated")
+
+    def test_list_reason_validation(self) -> None:
+        for bad in (123, False, [], {}, "x" * 501):
+            with self.assertRaises(ApiError, msg=repr(bad)) as ctx:
+                self._call("POST", "/api/v1/lists/receive/block", {"entry": "spam@example.com", "reason": bad})
+            self.assertEqual(ctx.exception.code, "invalid_parameter", repr(bad))
+        status, created, _ = self._call("POST", "/api/v1/lists/receive/block", {"entry": "spam@example.com", "reason": None})
+        self.assertEqual(status, 201)
+        self.assertEqual(created["reason"], "")
+
     def test_spam_and_blocked_visibility_flags(self) -> None:
         self.store.lists.add("receive", "block", "blocked@example.com")
         self.store.compose(
@@ -375,6 +528,68 @@ class TestListsApiV1(unittest.TestCase):
         # Without the include flag even a permitted key does not see spam by default.
         _, default_spam_reader, _ = self._call("GET", "/api/v1/inboxes/agent@dirgha.mail/messages", auth=spam_reader)
         self.assertEqual(default_spam_reader["count"], 0)
+
+
+class TestWirePaths(unittest.TestCase):
+    """References-only replies and malware screening on the MX wire path."""
+
+    def setUp(self) -> None:
+        from inbox import mx as mx_module
+
+        self.mx = mx_module
+        self._saved = dict(os.environ)
+        for name in list(os.environ):
+            if name.startswith("INBOX_MX_") or name.startswith("INBOX_INBOUND_"):
+                del os.environ[name]
+        os.environ.pop("INBOX_VERIFIED_SENDER_DOMAINS", None)
+        mx_module.MX_RESOLVER = None
+        self.store = InboxStore(threads=[])
+        self.store.inboxes.create_inbox(email="agent@dirgha.mail")
+        self.gateway = mx_module.MXGateway(self.store, "127.0.0.1", 0)
+        self.gateway.start()
+        self.addCleanup(self.gateway.stop)
+
+    def tearDown(self) -> None:
+        os.environ.clear()
+        os.environ.update(self._saved)
+        self.mx.MX_RESOLVER = None
+
+    def _deliver(self, message: bytes, sender: str = "sender@example.com") -> str:
+        from tests.test_mx_listener import _Client
+
+        with _Client(self.gateway) as client:
+            client.send("EHLO test.example")
+            self.assertTrue(client.send(f"MAIL FROM:<{sender}>").startswith("250"))
+            self.assertTrue(client.send("RCPT TO:<agent@dirgha.mail>").startswith("250"))
+            return client.data(message)
+
+    def test_references_only_reply_is_blocked_by_reply_list(self) -> None:
+        self.store.lists.add("reply", "block", "noreply@example.com")
+        raw = (
+            b"From: noreply@example.com\r\nTo: agent@dirgha.mail\r\nSubject: Re: First\r\n"
+            b"References: <m0@example.com> <m1@example.com>\r\n\r\nreply body\r\n"
+        )
+        reply = self._deliver(raw, sender="noreply@example.com")
+        self.assertTrue(reply.startswith("250"), reply)
+        thread = self.store.threads[0]
+        self.assertIn("blocked", thread_labels(thread))
+        self.assertIn("blocked", message_labels(thread, thread["messages"][-1]))
+
+    def test_malware_attachment_rejected_before_bytes_are_stored(self) -> None:
+        payload_b64 = "TVqQAAMAAAAEAAAA"
+        raw = (
+            b"From: sender@example.com\r\nTo: agent@dirgha.mail\r\nSubject: Invoice\r\n"
+            b"MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n"
+            b"--b\r\nContent-Type: text/plain\r\n\r\nsee attached\r\n"
+            b"--b\r\nContent-Type: application/octet-stream\r\n"
+            b"Content-Disposition: attachment; filename=\"invoice.exe\"\r\n"
+            b"Content-Transfer-Encoding: base64\r\n\r\n" + payload_b64.encode() + b"\r\n--b--\r\n"
+        )
+        reply = self._deliver(raw)
+        self.assertTrue(reply.startswith("550"), reply)
+        self.assertEqual(self.store.threads, [])
+        digest = hashlib.sha256(base64.b64decode(payload_b64)).hexdigest()
+        self.assertIsNone(self.store.attachments.get(digest))
 
 
 if __name__ == "__main__":

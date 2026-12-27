@@ -60,6 +60,7 @@ from .mailgw import (
     _is_local_address,
     _message_payload,
     _reply_headers,
+    _screen_attachment_specs,
     _smtp_path,
     _store_attachments,
 )
@@ -428,6 +429,10 @@ class _MXHandler(socketserver.StreamRequestHandler):
             if not to_addr or not _is_local_address(to_addr, domain):
                 to_addr = recipients[0] if recipients else to_addr
             auth = self._verify(raw, mail_from)
+            virus = _screen_attachment_specs(attachment_specs)
+            if virus:
+                self._reply("550 5.7.1 message rejected: " + virus)
+                return
             hashes = _store_attachments(store, attachment_specs)
             # ``folder="inbox"`` pins the destination: internet mail is always
             # inbound for us, even when INBOX_MX_DOMAIN differs from the store's

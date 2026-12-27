@@ -220,9 +220,12 @@ that touch a restricted system label need the matching label permission.
 `direction` is `send`, `receive` or `reply`; `type` is `allow` or `block`.
 An entry is a full address (`spam@example.com`) or a domain (`example.com`,
 which also matches subdomains). `POST` takes `{"entry": "...", "reason": "..."}`
-(`reason` optional, ≤ 500 characters); a duplicate entry is `409 conflict`.
-The top-level `/lists/...` routes manage organization lists; the
-`/inboxes/{inbox_id}/lists/...` routes manage lists scoped to one inbox.
+(`reason` optional, a string of at most 500 characters; any other type is
+`400 invalid_parameter`); a duplicate entry is `409 conflict`.
+The top-level `/lists/...` routes manage organization lists and require an
+administrator or an organization-scoped key (`403 forbidden` for an
+inbox-scoped key); the `/inboxes/{inbox_id}/lists/...` routes manage lists
+scoped to one inbox.
 
 Semantics:
 
@@ -234,12 +237,14 @@ Semantics:
   match, an allow match, or an allow list that does not match), organization
   lists are not consulted.
 * `receive` lists apply to first-contact inbound mail; `reply` lists apply only
-  to inbound mail that is a reply (it carries `In-Reply-To`/`References`). The
-  branches are separate, so an empty reply list allows every reply.
+  to inbound mail that is a reply (it carries `In-Reply-To` or `References`).
+  The branches are separate, so an empty reply list allows every reply.
 * Blocked inbound mail is still stored, labelled `blocked`, and fires
   `message.received.blocked` instead of `message.received`.
 * Outbound mail to a blocked recipient (or outside a non-empty `send` allow
-  list) is refused before send with `403 message_rejected`.
+  list) is refused before send with `403 message_rejected`; a deactivated
+  inbox is `403 inbox_deactivated`. The v1 send, reply and forward routes
+  return that status and code unchanged.
 
 ## Spam and authentication labels
 
@@ -247,24 +252,33 @@ Inbound mail is scanned on delivery (`inbox/spam.py`):
 
 * **Malware:** attachments with dangerous extensions (`.exe`, `.scr`, `.docm`,
   double extensions, executable MIME types) are rejected with
-  `400 message_rejected` (`reason: virus_detected`); the message is not stored.
+  `400 message_rejected` (`reason: virus_detected`); the message is not stored
+  and the MX, SMTP and IMAP APPEND listeners screen attachment metadata before
+  any bytes are persisted, so a rejected attachment leaves nothing behind.
   The SMTP and MX listeners answer `550 5.7.1`.
 * **Spam:** a heuristic score (lure phrases, ALL-CAPS subject, exclamation
   marks, suspicious TLDs, many links, Reply-To mismatch, authority display
   names, hidden HTML text, dangerous attachments) at or above the threshold
-  labels the message `spam` and fires `message.received.spam`.
+  labels the message `spam` and fires `message.received.spam`. Lure phrases
+  alone are capped below the threshold, so ordinary billing or support wording
+  ("urgent", "invoice attached", "update your payment") is not spam without a
+  corroborating signal such as a suspicious link or a header mismatch.
 * **Unauthenticated:** when inbound verification runs and the sender fails
-  authentication without a DMARC reject policy, the thread and message are
-  labelled `unauthenticated` and `message.received.unauthenticated` fires.
+  authentication without a DMARC reject policy, the latest message is labelled
+  `unauthenticated` and `message.received.unauthenticated` fires. Earlier
+  messages in the thread keep their own labels and stay visible.
 
 The system labels `spam`, `blocked`, `unauthenticated` and `trash` are hidden
 by default. A key sees such a message only when it holds the matching label
 permission (`label_spam_read`, `label_blocked_read`,
 `label_unauthenticated_read`, `label_trash_read`) **and** the request passes
 the matching include flag (`include_spam`, `include_blocked`,
-`include_unauthenticated`, `include_trash`). Adding or removing a restricted
+`include_unauthenticated`, `include_trash`). This applies to every route that
+returns or acts on a message — list, get, raw, attachment, update, delete,
+reply and forward — not only to listings. Adding or removing a restricted
 label through `PATCH` or `labels` on send/reply/forward requires the matching
-label permission.
+label permission; the response to a label update shows the message with the
+labels just added.
 
 ## Organization
 

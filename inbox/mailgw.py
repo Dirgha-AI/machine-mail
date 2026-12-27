@@ -48,6 +48,7 @@ from .attachments import MAX_ATTACHMENT_BYTES
 from .demo import QUARANTINED
 from .inbound import quarantine_decision, verify_inbound
 from .outbound import OutboundRelay, deliver_outbound, render_message
+from .spam import scan_attachments
 from .store import (
     InboxStore,
     address_key,
@@ -381,6 +382,17 @@ def _message_parts(raw: bytes) -> tuple[str, str, str, str]:
     """Backwards-compatible view of :func:`_message_payload` (no attachments)."""
     sender, to_addr, subject, text, _attachments = _message_payload(raw)
     return sender, to_addr, subject, text
+
+
+def _screen_attachment_specs(specs: list[dict[str, Any]]) -> str | None:
+    """Return the malware reason for a wire attachment before its bytes are stored."""
+    metas = [
+        {"filename": str(spec.get("filename") or ""), "mime": str(spec.get("mime") or "")}
+        for spec in specs or []
+        if isinstance(spec, dict)
+    ]
+    is_virus, reason = scan_attachments(metas)
+    return reason if is_virus else None
 
 
 def _store_attachments(store: InboxStore, specs: list[dict[str, Any]]) -> list[str]:
@@ -1698,6 +1710,10 @@ class _IMAPHandler(_MailHandler):
                 to_addr = to_addr or (self.user or f"laptop@{store.org}")
             else:
                 to_addr = to_addr or f"laptop@{store.org}"
+            virus = _screen_attachment_specs(attachment_specs)
+            if virus:
+                self._no(tag, f"APPEND failed: message rejected: {virus}")
+                return
             hashes = _store_attachments(store, attachment_specs)
             in_reply_to, references = _reply_headers(data)
             code, payload = store.compose(
@@ -2228,6 +2244,11 @@ class _SMTPHandler(_MailHandler):
                 sender = mail_from or self.user or f"laptop@{store.org}"
             if not to_addr:
                 to_addr = (rcpt_to[0] if rcpt_to else "") or f"laptop@{store.org}"
+            virus = _screen_attachment_specs(attachment_specs)
+            if virus:
+                self.wfile.write(f"550 5.7.1 message rejected: {virus}\r\n".encode())
+                self.wfile.flush()
+                return
             hashes = _store_attachments(store, attachment_specs)
             in_reply_to, references = _reply_headers(raw_msg)
             code, payload = store.compose(

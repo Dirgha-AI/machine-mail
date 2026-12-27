@@ -987,22 +987,30 @@ class InboxStore:
         return out, event, None
 
     def mark_unauthenticated(self, thread_id: str) -> bool:
-        """Label a thread and its latest message ``unauthenticated`` (auth failed)."""
+        """Label the latest message in a thread ``unauthenticated`` (auth failed).
+
+        Earlier messages keep their own labels (pinned explicitly when they had
+        none) so a failed check on new mail never hides authenticated history.
+        """
         with self._lock:
             thread = next((t for t in self.threads if t["id"] == thread_id), None)
             if thread is None:
                 return False
-            for target in [thread] + list(thread.get("messages") or []):
-                labels = list(target.get("labels") or thread.get("labels") or [])
-                if "unauthenticated" not in labels:
-                    labels.append("unauthenticated")
-                target["labels"] = labels
+            messages = thread.get("messages") or []
+            if not messages:
+                return False
+            for message in messages[:-1]:
+                if not isinstance(message.get("labels"), list):
+                    message["labels"] = list(thread.get("labels") or [])
+            latest = messages[-1]
+            labels = list(latest.get("labels") or thread.get("labels") or [])
+            if "unauthenticated" not in labels:
+                labels.append("unauthenticated")
+            latest["labels"] = labels
             self._sync_thread_labels_locked(thread)
             self._event(thread_id, "unauthenticated", "sender authentication failed")
             self._persist()
-            messages = thread.get("messages") or []
-            if messages:
-                self._emit_new_mail("message.received.unauthenticated", thread, messages[-1])
+            self._emit_new_mail("message.received.unauthenticated", thread, latest)
             return True
 
     def compose(self, from_addr: str, to_addr: str, subject: str, body: str, reply_to_thread: str | None = None,
@@ -1104,7 +1112,7 @@ class InboxStore:
             if target_folder == "inbox":
                 clean_labels, event_name, rejected = self._inbound_classification(
                     sender, to_addr, subject, body or "", html=html, headers=clean_headers,
-                    attachments=metas, is_reply=bool(in_reply_to), labels=clean_labels,
+                    attachments=metas, is_reply=bool(in_reply_to or references), labels=clean_labels,
                 )
                 if rejected is not None:
                     return rejected
