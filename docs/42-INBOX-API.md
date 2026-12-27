@@ -1,0 +1,243 @@
+# 42 — Inbox v1 API: inboxes, scoped API keys and messages
+
+**Applies to:** `inbox/api_v1.py`, `inbox/inboxes.py`, `inbox/errors.py` on `main` after schema version 3.
+**Base URL:** `http://127.0.0.1:8090/api/v1/` (the local `python -m inbox serve` server).
+
+The v1 API turns the Inbox store into addressable resources: an **inbox** is a
+provisioned address with aliases, a display name, a signature, metadata and an
+optional deactivation time; an **API key** is a bearer credential scoped to the
+organization or one inbox with a whitelist of permissions; **messages** and
+**threads** are read and sent through the same routes.
+
+## Authentication
+
+Two kinds of caller reach `/api/v1/`:
+
+- **API key** — `Authorization: Bearer mm_<prefix>_<secret>`. The secret is
+  shown once when the key is created; only its SHA-256 hash is stored. A
+  revoked or expired key answers `401 invalid_api_key`.
+- **Local administrator** — an **admin** console session cookie (with
+  `X-CSRF-Token` on mutations), an **admin** NIP-98 signed request
+  (`Authorization: Nostr ...`), an **admin** trusted reverse-proxy identity,
+  or an unauthenticated loopback request when no auth mechanism is configured.
+  Administrators hold every permission. A viewer or approver identity is
+  refused with `403 forbidden`; it never becomes an administrator on `/api/v1/`.
+
+When console login or signed-request auth is enabled, a request with neither a
+valid API key nor an administrator identity answers `401 unauthorized`.
+
+## Permissions
+
+A key created **without** a `permissions` object has every permission its scope
+allows, except opt-in permissions. A key created **with** a `permissions`
+object has only the permissions explicitly set to `true`.
+
+| Group | Permissions |
+|---|---|
+| Inboxes | `inbox_read`, `inbox_create`, `inbox_update`, `inbox_delete` |
+| Messages | `message_read`, `message_send`, `message_reply`, `message_update`, `message_delete` |
+| Label visibility | `label_spam_read`, `label_blocked_read`, `label_unauthenticated_read`, `label_trash_read` |
+| Drafts | `draft_read`, `draft_create`, `draft_update`, `draft_delete`, `draft_send` |
+| Webhooks | `webhook_read`, `webhook_create`, `webhook_update`, `webhook_delete` |
+| Lists | `list_read`, `list_create`, `list_delete` |
+| Security | `security_read`, `security_release` (opt-in), `security_feedback` |
+| Send guard | `guard_read`, `guard_update` |
+| Audit / metrics | `audit_read`, `metrics_read` |
+| Domains | `domain_read`, `domain_create`, `domain_update`, `domain_delete` |
+| Contacts / templates | `contact_read`, `contact_create`, `contact_update`, `contact_delete`, `template_read`, `template_create`, `template_update`, `template_delete` |
+| API keys | `api_key_read`, `api_key_create`, `api_key_update`, `api_key_delete` |
+| Organization | `org_read`, `org_update` |
+
+Rules:
+
+- **Scope intersection.** An inbox-scoped key never gains organization-level
+  capabilities (`inbox_create`, `org_*`, `audit_read`, `domain_*`), even when
+  the permission is set to `true`.
+- **No privilege escalation.** A restricted key cannot create or update a key
+  with a permission it does not hold itself; a child created without
+  `permissions` inherits the parent's restricted set.
+- **Opt-in permissions.** `security_release` is held by no key unless it was
+  granted explicitly, including keys created without a `permissions` object.
+- **Label visibility.** A key without `label_spam_read` (and the matching
+  permission for `blocked`, `unauthenticated`, `trash`) never sees messages
+  carrying that label: they are excluded from lists and answer `404` on direct
+  access — including the raw message, attachment download, reply, forward,
+  label update, delete and thread reads.
+
+## Inboxes
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| `GET` | `/inboxes` | `inbox_read` | `limit`, `page_token`, `search`; an inbox-scoped key sees only its inbox |
+| `POST` | `/inboxes` | `inbox_create` | `email` or `username` + `domain`; `display_name`, `signature`, `metadata`, `client_id` |
+| `GET` | `/inboxes/search?q=` | `inbox_read` | Match address, alias, display name or `client_id` |
+| `GET` | `/inboxes/{inbox_id}` | `inbox_read` | Any of `inbox_id`, `email` or an alias resolves the inbox |
+| `PATCH` | `/inboxes/{inbox_id}` | `inbox_update` | `email`, `display_name`, `signature`, `metadata`, `deactivate_at`, `deactivated` |
+| `DELETE` | `/inboxes/{inbox_id}` | `inbox_delete` | Revokes inbox-scoped keys |
+| `POST` | `/inboxes/{inbox_id}/aliases` | `inbox_update` | `{"address": "..."}`; at most 5 aliases |
+| `DELETE` | `/inboxes/{inbox_id}/aliases/{address}` | `inbox_update` | The main and original addresses cannot be removed |
+
+Inbox fields: `inbox_id` (the address it was created with; never changes),
+`email` (the main address it sends from), `aliases`, `display_name`,
+`signature` (`{"text", "html"?}`; text ≤ 1,000 characters, html ≤ 4,000),
+`metadata` (up to 256 keys; values string, number or boolean; string values
+≤ 256 characters), `deactivate_at`, `deactivated`, `created_at`, `pod_id`,
+`client_id`.
+
+- **Changing the main address** (`PATCH {"email": "..."}`) keeps the old
+  address as an alias; `inbox_id` stays the original address.
+- **Metadata updates merge**: keys you send are added or overwritten, keys you
+  omit are preserved, a `null` value removes one key, and `metadata: null`
+  clears all of it.
+- **Signatures** are appended to every message the inbox sends (send, reply,
+  forward) above quoted text, without duplicating a signature already present.
+- **Deactivation** stops the inbox sending; `deactivate_at` accepts an
+  ISO-8601 timestamp or epoch seconds.
+- **`client_id`** makes creation idempotent: the same `client_id` with the same
+  request (every creation field: email, display name, signature, metadata,
+  pod) returns the original inbox (`200`); a different request under the same
+  `client_id` answers `409 conflict`.
+
+## API keys
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| `GET` | `/api-keys` | `api_key_read` | `inbox_id` filters to one inbox's keys |
+| `POST` | `/api-keys` | `api_key_create` | `name`, `scope`, `permissions`, `expires_at`, `client_id` |
+| `GET` | `/api-keys/{api_key_id}` | `api_key_read` | Never returns the secret |
+| `PATCH` | `/api-keys/{api_key_id}` | `api_key_update` | `name`, `permissions` |
+| `DELETE` | `/api-keys/{api_key_id}` | `api_key_delete` | Revokes the key |
+
+`scope` is `{"kind": "org"}` or `{"kind": "inbox", "inbox_id": "..."}`.
+`expires_at` accepts an ISO-8601 timestamp or epoch seconds and must be in the
+future; a key created by an API key inherits the creator's expiry when omitted
+and cannot be given an expiry later than the creator's. `client_id` covers the
+name, scope, permissions and expiry: the same `client_id` with the same request
+returns the existing key without a new secret, a different request answers
+`409 conflict`.
+The create response carries `api_key` (the bearer token) once; every later
+response omits it. `effective_permissions` lists what the key can actually do
+after scope intersection and opt-in rules.
+
+## Messages
+
+| Method | Path | Permission |
+|---|---|---|
+| `GET` | `/inboxes/{inbox_id}/messages` | `message_read` |
+| `GET` | `/inboxes/{inbox_id}/messages/search?q=` | `message_read` |
+| `POST` | `/inboxes/{inbox_id}/messages/send` | `message_send` |
+| `GET` | `/inboxes/{inbox_id}/messages/{message_id}` | `message_read` |
+| `PATCH` | `/inboxes/{inbox_id}/messages/{message_id}` | `message_update` |
+| `DELETE` | `/inboxes/{inbox_id}/messages/{message_id}` | `message_delete` |
+| `POST` | `/inboxes/{inbox_id}/messages/{message_id}/reply` | `message_reply` |
+| `POST` | `/inboxes/{inbox_id}/messages/{message_id}/forward` | `message_reply` |
+| `GET` | `/inboxes/{inbox_id}/messages/{message_id}/raw` | `message_read` |
+| `GET` | `/inboxes/{inbox_id}/messages/{message_id}/attachments/{attachment_id}` | `message_read` |
+
+List filters: `limit` (1–100, default 50), `page_token`, `labels` (comma
+separated), `before` / `after` (ISO-8601 or epoch), `q`, and the include flags
+`include_spam`, `include_blocked`, `include_unauthenticated`, `include_trash`
+(each also needs the matching label permission for an API key).
+
+`POST .../messages/send` body:
+
+```json
+{
+  "to": ["customer@example.com"],
+  "cc": ["manager@example.com"],
+  "bcc": [],
+  "subject": "Your receipt",
+  "text": "Thanks for your order.",
+  "html": "<p>Thanks for your order.</p>",
+  "labels": ["support"],
+  "attachments": [{"filename": "receipt.txt", "content_type": "text/plain", "content": "<base64>"}],
+  "headers": {"X-Campaign": "spring"}
+}
+```
+
+`text` or `html` is required; when only `html` is sent the plain-text part is
+derived from it. Attachments are base64 content (8 MiB each, content-addressed
+by SHA-256); URL attachments are refused because this server does not fetch
+remote files. `reply` accepts `text`, `html`, `reply_all`, `to`, `labels`,
+`attachments`; replying to a message the inbox sent goes back to its
+recipients. `forward` accepts `to`, `text` (a note above the quoted message),
+`labels` and copies the original attachments.
+
+`PATCH` on a message or thread takes `add_labels` and/or `remove_labels`; the
+`trash` label maps to the thread's deleted flag. `DELETE` moves the message or
+thread to trash.
+
+**Message membership.** A message belongs to an inbox only when the message
+itself addresses it (from, to, cc or bcc); a shared thread never exposes a
+later message between two other parties. Thread reads return only the messages
+that address the inbox.
+
+Message fields include `message_id`, `thread_id`, `inbox_id`, `from`,
+`from_name`, `to`, `cc`, `bcc`, `subject`, `text`, `html`, `labels`,
+`timestamp`, `created_at`, `attachments`, `in_reply_to`, `references`,
+`headers`, `size`, `folder`, `trust`, `trust_score`, `from_did`, `intent`,
+`typed_intent`, `postage`, `capability`, `uid`, `flags`, `opened_at`,
+`expires_at` and `security` (when a security verdict exists).
+
+## Threads
+
+| Method | Path | Permission |
+|---|---|---|
+| `GET` | `/inboxes/{inbox_id}/threads` | `message_read` |
+| `GET` | `/inboxes/{inbox_id}/threads/search?q=` | `message_read` |
+| `GET` | `/inboxes/{inbox_id}/threads/{thread_id}` | `message_read` |
+| `PATCH` | `/inboxes/{inbox_id}/threads/{thread_id}` | `message_update` |
+| `DELETE` | `/inboxes/{inbox_id}/threads/{thread_id}` | `message_delete` |
+| `GET` | `/threads` | `message_read` |
+| `GET` | `/threads/search?q=` | `message_read` |
+| `GET` | `/threads/{thread_id}` | `message_read` |
+
+Thread fields: `thread_id`, `inbox_id`, `subject`, `from`, `to`, `cc`,
+`labels`, `message_count`, `timestamp`, `created_at`, `folder`, `starred`,
+`archived`, `deleted`, `priority`, `quarantined`, `replied`, `snippet`, and
+`messages` on a single-thread read.
+
+## Organization
+
+`GET /organizations` (`org_read`) returns the organization id, inbox count,
+usage counters, and the permission catalog with groups and opt-in flags.
+
+## Pagination
+
+List responses carry `count` (the number of items in this page) and, when more
+items exist, `next_page_token`. Pass it back as `page_token` until it is
+absent.
+
+## Errors
+
+Every v1 error is one JSON object:
+
+```json
+{"code": "missing_permission", "message": "This API key lacks the message_send permission.", "fix": "Create a key with this permission, or use an organization key."}
+```
+
+| Code | Status | Meaning |
+|---|---|---|
+| `invalid_request`, `invalid_json`, `missing_parameter`, `invalid_parameter`, `idempotency_key_empty` | 400 | The request is malformed or a field is missing |
+| `unauthorized`, `invalid_api_key` | 401 | Authentication is missing or the key is not valid |
+| `forbidden`, `missing_permission`, `message_rejected`, `inbox_deactivated`, `limit_exceeded` | 403 | The caller cannot do this |
+| `not_found` | 404 | The resource does not exist or is not visible to this key |
+| `method_not_allowed` | 405 | Wrong method on a known route; the response carries an `Allow` header |
+| `conflict`, `idempotency_conflict` | 409 | The request conflicts with current state or a reused idempotency key |
+| `payload_too_large` | 413 | Body or attachment over the limit |
+| `rate_limit_exceeded` | 429 | Slow down; honour `Retry-After` |
+| `internal_error` | 500 | Retry; check the server log if it repeats |
+
+## Persistence and migration
+
+Inbox resources, API keys and settings live in the store snapshot under the
+`inboxes` key (schema version 3). A version-2 database migrates forward on
+open (`inbox/migrations.py`, `migrate_2_to_3`); an older build refuses a
+version-3 snapshot instead of dropping the new state. Top-level snapshot keys
+this build does not know are carried through a save unchanged.
+
+## Verification
+
+```bash
+python3 -m unittest tests.test_inbox_api_v1 tests.test_migrations
+```

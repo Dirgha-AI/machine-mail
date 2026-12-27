@@ -1,0 +1,1304 @@
+"""Versioned JSON API for Inbox resources, messages and threads.
+
+Routes live under ``/api/v1/``. Authentication is a bearer API key
+(``Authorization: Bearer mm_<prefix>_<secret>``) or, for the local console,
+the existing session / signed-request / proxy identity (treated as an
+organization administrator). Every route checks a permission from
+:mod:`inbox.inboxes`; an inbox-scoped key is limited to its own inbox.
+
+The router is deliberately transport-agnostic: :meth:`ApiV1.handle` takes the
+method, path, query, parsed JSON body and an :class:`AuthContext`, and returns
+``(status, payload, headers)``. The HTTP handler in :mod:`inbox.server` does
+the socket work, so every route is testable without a server.
+"""
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import time
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import unquote
+
+from .attachments import MAX_ATTACHMENT_BYTES
+from .errors import ApiError
+from .htmlsanitize import html_to_text
+from .inboxes import (
+    PERMISSION_GROUPS,
+    PERMISSION_SPECS,
+    ApiKeyRecord,
+    InboxRecord,
+    parse_timestamp,
+    validate_address,
+)
+from .store import address_keys, message_labels, thread_labels, thread_recipients, thread_senders
+
+DEFAULT_LIMIT = 50
+MAX_LIMIT = 100
+MAX_LABELS = 50
+MAX_LABEL_LEN = 64
+MAX_HEADERS = 50
+
+#: System labels and the permission that reveals them.
+LABEL_PERMISSIONS: dict[str, str] = {
+    "spam": "label_spam_read",
+    "blocked": "label_blocked_read",
+    "unauthenticated": "label_unauthenticated_read",
+    "trash": "label_trash_read",
+}
+
+
+@dataclass
+class AuthContext:
+    """Who is calling: an API key, or an administrator (console/signed/local)."""
+
+    kind: str  # "api_key" | "admin"
+    key: ApiKeyRecord | None = None
+    actor: str = "local"
+
+    @property
+    def is_admin(self) -> bool:
+        return self.kind == "admin"
+
+
+@dataclass
+class RawResponse:
+    """A non-JSON response (attachment bytes, raw RFC 822 message)."""
+
+    body: bytes
+    content_type: str
+    headers: dict[str, str] | None = None
+
+
+def _iso(ts: Any) -> str | None:
+    if ts is None:
+        return None
+    try:
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(ts)))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _first(query: dict[str, list[str]], name: str, default: str = "") -> str:
+    values = query.get(name) or []
+    return values[0] if values else default
+
+
+def _flag(query: dict[str, list[str]], name: str) -> bool:
+    raw = _first(query, name, "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def _limit(query: dict[str, list[str]], name: str = "limit", default: int = DEFAULT_LIMIT) -> int:
+    raw = _first(query, name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ApiError("invalid_parameter", f"{name} must be an integer.") from exc
+    return max(1, min(value, MAX_LIMIT))
+
+
+def _page_token(query: dict[str, list[str]], name: str = "page_token") -> int:
+    raw = _first(query, name, "").strip()
+    if not raw:
+        return 0
+    try:
+        padded = raw + "=" * (-len(raw) % 4)
+        data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("page_token must decode to an object")
+        offset = data.get("o", 0)
+        if isinstance(offset, bool) or not isinstance(offset, int):
+            raise ValueError("page_token offset must be an integer")
+    except (ValueError, TypeError, AttributeError, binascii.Error, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ApiError("invalid_parameter", "page_token is not valid.") from exc
+    if offset < 0:
+        raise ApiError("invalid_parameter", "page_token is not valid.")
+    return offset
+
+
+def _make_page_token(offset: int) -> str:
+    raw = json.dumps({"o": int(offset)}, separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _split_addresses(value: Any) -> list[str]:
+    return address_keys(value)
+
+
+def _recipients(value: Any, field: str, *, required: bool = False) -> list[str]:
+    if value is None or value == "" or value == []:
+        if required:
+            raise ApiError("missing_parameter", f"{field} is required.")
+        return []
+    items = value if isinstance(value, list) else [value]
+    out: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            raise ApiError("invalid_parameter", f"{field} must be an address or a list of addresses.")
+        for part in item.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            address = validate_address(part, field_name=field)
+            if address not in out:
+                out.append(address)
+    if required and not out:
+        raise ApiError("missing_parameter", f"{field} is required.")
+    return out
+
+
+def _labels(value: Any, field: str = "labels") -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ApiError("invalid_parameter", f"{field} must be a list of strings.")
+    if len(value) > MAX_LABELS:
+        raise ApiError("invalid_parameter", f"{field} holds at most {MAX_LABELS} labels.")
+    out: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise ApiError("invalid_parameter", f"{field} must be a list of strings.")
+        label = item.strip().lower()
+        if not label or len(label) > MAX_LABEL_LEN or not label.replace("-", "").replace("_", "").isalnum():
+            raise ApiError("invalid_parameter", f"Invalid label: {item!r}.")
+        if label not in out:
+            out.append(label)
+    return out
+
+
+def _apply_signature(inbox: InboxRecord, text: str, html: str | None) -> tuple[str, str | None]:
+    """Append the inbox signature above any quoted text, without duplicating it."""
+    sig = inbox.signature
+    if not sig or not sig.get("text"):
+        return text, html
+    sig_text = sig["text"]
+    if sig_text not in text:
+        text = f"{text}\n\n{sig_text}" if text else sig_text
+    if html is not None:
+        sig_html = sig.get("html") or sig_text.replace("\n", "<br />")
+        if sig_html not in html:
+            html = f"{html}<br /><br />{sig_html}" if html else sig_html
+    return text, html
+
+
+def _attachment_views(message: dict[str, Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for meta in message.get("attachments") or []:
+        if not isinstance(meta, dict):
+            continue
+        out.append(
+            {
+                "attachment_id": meta.get("hash") or meta.get("attachment_id") or "",
+                "filename": meta.get("filename") or "attachment.bin",
+                "content_type": meta.get("mime") or meta.get("content_type") or "application/octet-stream",
+                "size": int(meta.get("size") or 0),
+            }
+        )
+    return out
+
+
+def _rfc822(thread: dict[str, Any], message: dict[str, Any]) -> bytes:
+    """Minimal RFC 822 rendering of one stored message."""
+    from email.utils import formatdate
+
+    from_addr = message.get("from") or thread.get("from") or ""
+    from_name = message.get("from_name")
+    if from_name and from_addr:
+        from_addr = f"{from_name} <{from_addr}>"
+    to_addr = message.get("to") or thread.get("to") or ""
+    lines = [
+        f"From: {from_addr}",
+        f"To: {to_addr}",
+    ]
+    if message.get("cc"):
+        lines.append(f"Cc: {message['cc']}")
+    lines += [
+        f"Subject: {thread.get('subject') or ''}",
+        f"Date: {formatdate(int(message.get('created_at') or thread.get('created_at') or 0), usegmt=True)}",
+        f"Message-ID: <{message.get('id') or 'message'}@{'dirgha.mail'}>",
+        "MIME-Version: 1.0",
+        "Content-Type: text/plain; charset=utf-8",
+        "Content-Transfer-Encoding: 8bit",
+    ]
+    if message.get("in_reply_to"):
+        lines.append(f"In-Reply-To: <{message['in_reply_to']}>")
+    if message.get("references"):
+        lines.append("References: " + " ".join(f"<{r}>" for r in message["references"]))
+    for key, value in (message.get("headers") or {}).items():
+        if key.lower() in ("from", "to", "cc", "bcc", "subject", "date", "message-id", "mime-version", "content-type", "content-transfer-encoding"):
+            continue
+        lines.append(f"{key}: {value}")
+    body = str(message.get("human_markdown") or message.get("text") or "")
+    return ("\r\n".join(lines) + "\r\n\r\n" + body.replace("\r\n", "\n").replace("\n", "\r\n")).encode("utf-8")
+
+
+class ApiV1:
+    """Router for ``/api/v1/``; one instance per request (stateless)."""
+
+    def __init__(self, store: Any) -> None:
+        self.store = store
+
+    # ---- auth / permission helpers ---------------------------------------
+    def _require(self, auth: AuthContext, permission: str, inbox: InboxRecord | None = None) -> None:
+        if auth.is_admin:
+            return
+        key = auth.key
+        if key is None:
+            raise ApiError("unauthorized")
+        if inbox is not None and not self.store.inboxes.can_access_inbox(key, inbox):
+            raise ApiError(
+                "forbidden",
+                "This API key is scoped to a different inbox.",
+                fix="Use a key scoped to this inbox or an organization key.",
+            )
+        if not self.store.inboxes.has_permission(key, permission):
+            raise ApiError(
+                "missing_permission",
+                f"This API key lacks the {permission} permission.",
+                fix="Create a key with this permission, or use an organization key.",
+            )
+
+    def _inbox(self, auth: AuthContext, ref: str, permission: str) -> InboxRecord:
+        inbox = self.store.inboxes.get(ref)
+        self._require(auth, permission, inbox)
+        return inbox
+
+    def _visible_labels(self, auth: AuthContext) -> set[str]:
+        """System labels this caller may see (admins see all)."""
+        if auth.is_admin:
+            return set(LABEL_PERMISSIONS)
+        key = auth.key
+        if key is None:
+            return set()
+        return {label for label, perm in LABEL_PERMISSIONS.items() if self.store.inboxes.has_permission(key, perm)}
+
+    def _can_see_labels(self, auth: AuthContext, labels: list[str]) -> bool:
+        visible = self._visible_labels(auth)
+        for label in labels:
+            if label in LABEL_PERMISSIONS and label not in visible:
+                return False
+        return True
+
+    def _check_label_permissions(self, auth: AuthContext, labels: list[str]) -> None:
+        """Refuse to mutate a restricted system label the caller cannot see."""
+        visible = self._visible_labels(auth)
+        for label in labels:
+            if label in LABEL_PERMISSIONS and label not in visible:
+                raise ApiError(
+                    "missing_permission",
+                    f"This API key lacks the {LABEL_PERMISSIONS[label]} permission needed to change the {label!r} label.",
+                    fix="Use a key with the matching label permission.",
+                )
+
+    def _include_flags(self, query: dict[str, list[str]]) -> dict[str, bool]:
+        return {
+            "spam": _flag(query, "include_spam"),
+            "blocked": _flag(query, "include_blocked"),
+            "unauthenticated": _flag(query, "include_unauthenticated"),
+            "trash": _flag(query, "include_trash"),
+        }
+
+    def _message_hidden(self, auth: AuthContext, labels: list[str], include: dict[str, bool]) -> bool:
+        visible = self._visible_labels(auth)
+        for label in labels:
+            if label in LABEL_PERMISSIONS:
+                if label not in visible or not include.get(label, False):
+                    return True
+        return False
+
+    # ---- views ------------------------------------------------------------
+    def _inbox_view(self, inbox: InboxRecord) -> dict[str, Any]:
+        out = inbox.to_dict()
+        out.pop("request_fingerprint", None)
+        return out
+
+    def _message_view(self, inbox: InboxRecord, thread: dict[str, Any], message: dict[str, Any]) -> dict[str, Any]:
+        labels = message_labels(thread, message)
+        text = str(message.get("human_markdown") or message.get("text") or "")
+        html = message.get("html_safe") or message.get("html")
+        return {
+            "message_id": message.get("id"),
+            "thread_id": thread.get("id"),
+            "inbox_id": inbox.inbox_id,
+            "from": message.get("from") or thread.get("from") or "",
+            "from_name": message.get("from_name"),
+            "to": _split_addresses(message.get("to") or thread.get("to")),
+            "cc": _split_addresses(message.get("cc") or thread.get("cc")),
+            "bcc": _split_addresses(message.get("bcc")),
+            "subject": message.get("subject") or thread.get("subject") or "",
+            "text": text,
+            "html": html,
+            "extracted_text": message.get("extracted_text"),
+            "extracted_html": message.get("extracted_html"),
+            "labels": labels,
+            "timestamp": _iso(message.get("created_at") or thread.get("created_at")),
+            "created_at": int(message.get("created_at") or thread.get("created_at") or 0),
+            "attachments": _attachment_views(message),
+            "security": message.get("security"),
+            "in_reply_to": message.get("in_reply_to"),
+            "references": list(message.get("references") or []),
+            "headers": dict(message.get("headers") or {}),
+            "size": len(text.encode("utf-8")),
+            "folder": thread.get("folder") or "inbox",
+            "trust": message.get("trust") or thread.get("trust"),
+            "trust_score": message.get("trust_score") or thread.get("trust_score"),
+            "from_did": message.get("from_did") or thread.get("from_did") or "",
+            "intent": message.get("intent"),
+            "typed_intent": message.get("typed_intent"),
+            "postage": message.get("postage"),
+            "capability": message.get("capability"),
+            "uid": message.get("uid"),
+            "flags": dict(message.get("flags") or {}),
+            "opened_at": message.get("opened_at"),
+            "expires_at": message.get("expires_at"),
+        }
+
+    @staticmethod
+    def _labels_for_messages(thread: dict[str, Any], messages: list[dict[str, Any]]) -> list[str]:
+        labels: list[str] = []
+        for message in messages:
+            for label in message_labels(thread, message):
+                if label not in labels:
+                    labels.append(label)
+        if thread.get("deleted") and "trash" not in labels:
+            labels.append("trash")
+        return labels
+
+    def _thread_view(
+        self,
+        inbox: InboxRecord,
+        thread: dict[str, Any],
+        messages: list[dict[str, Any]] | None = None,
+        *,
+        include_messages: bool = False,
+    ) -> dict[str, Any]:
+        """Thread summary built only from the messages the caller may see.
+
+        ``messages`` must already be filtered for inbox membership and label
+        visibility: the snippet, labels, message count and recipients are all
+        derived from it so excluded messages cannot leak through a summary.
+        """
+        if messages is None:
+            messages = list(thread.get("messages") or [])
+        last = messages[-1] if messages else {}
+        text = str(last.get("human_markdown") or last.get("text") or "")
+        out: dict[str, Any] = {
+            "thread_id": thread.get("id"),
+            "inbox_id": inbox.inbox_id,
+            "subject": thread.get("subject") or "",
+            "from": last.get("from") or thread.get("from") or "",
+            "to": _split_addresses(last.get("to") or thread.get("to")),
+            "cc": _split_addresses(last.get("cc") or thread.get("cc")),
+            "labels": self._labels_for_messages(thread, messages),
+            "message_count": len(messages),
+            "timestamp": _iso(thread.get("created_at")),
+            "created_at": int(thread.get("created_at") or 0),
+            "folder": thread.get("folder") or "inbox",
+            "starred": bool(thread.get("starred")),
+            "archived": bool(thread.get("archived")),
+            "deleted": bool(thread.get("deleted")),
+            "priority": bool(thread.get("priority")),
+            "quarantined": bool(thread.get("quarantined")),
+            "replied": bool(thread.get("replied")),
+            "snippet": text[:200],
+        }
+        if include_messages:
+            out["messages"] = [self._message_view(inbox, thread, m) for m in messages]
+        return out
+
+    def _visible_thread_messages(
+        self, auth: AuthContext, inbox: InboxRecord, thread: dict[str, Any], include: dict[str, bool]
+    ) -> list[dict[str, Any]]:
+        """Messages of ``thread`` this caller may read through ``inbox``."""
+        out: list[dict[str, Any]] = []
+        for message in thread.get("messages") or []:
+            if not self._message_in_inbox(thread, message, inbox):
+                continue
+            if self._message_hidden(auth, message_labels(thread, message), include):
+                continue
+            out.append(message)
+        return out
+
+    def _message_in_inbox(self, thread: dict[str, Any], message: dict[str, Any], inbox: InboxRecord) -> bool:
+        """True when this message itself addresses the inbox (not just its thread).
+
+        A shared thread can carry a later message between two other parties; a
+        thread-level match must never expose that message to an inbox that only
+        appeared in an earlier message. Legacy messages with no recipients fall
+        back to the thread's own from/to.
+        """
+        addresses = {a.lower() for a in inbox.addresses()}
+        keys = (
+            address_keys(message.get("from"))
+            + address_keys(message.get("to"))
+            + address_keys(message.get("cc"))
+            + address_keys(message.get("bcc"))
+        )
+        if not keys:
+            keys = address_keys(thread.get("from")) + address_keys(thread.get("to"))
+        return any(addr in addresses for addr in keys)
+
+    def _thread_in_inbox(self, thread: dict[str, Any], inbox: InboxRecord) -> bool:
+        messages = thread.get("messages") or []
+        if messages:
+            return any(self._message_in_inbox(thread, m, inbox) for m in messages)
+        addresses = {a.lower() for a in inbox.addresses()}
+        return any(addr in addresses for addr in thread_recipients(thread) + thread_senders(thread))
+
+    def _iter_inbox_messages(
+        self, inbox: InboxRecord, *, labels_filter: list[str] | None = None, before: int | None = None,
+        after: int | None = None, text: str | None = None,
+    ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        out: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        needle = (text or "").strip().lower()
+        with self.store._lock:
+            threads = list(self.store.threads)
+        for thread in threads:
+            for message in thread.get("messages") or []:
+                if not self._message_in_inbox(thread, message, inbox):
+                    continue
+                ts = int(message.get("created_at") or thread.get("created_at") or 0)
+                if before is not None and ts >= before:
+                    continue
+                if after is not None and ts <= after:
+                    continue
+                if labels_filter:
+                    have = set(message_labels(thread, message))
+                    if not set(labels_filter).issubset(have):
+                        continue
+                if needle:
+                    hay = " ".join(
+                        [
+                            str(thread.get("subject") or ""),
+                            str(message.get("from") or ""),
+                            str(message.get("to") or ""),
+                            str(message.get("human_markdown") or ""),
+                        ]
+                    ).lower()
+                    if needle not in hay:
+                        continue
+                out.append((thread, message))
+        out.sort(key=lambda pair: (int(pair[1].get("created_at") or pair[0].get("created_at") or 0), str(pair[1].get("id") or "")), reverse=True)
+        return out
+
+    def _iter_inbox_threads(self, inbox: InboxRecord) -> list[dict[str, Any]]:
+        with self.store._lock:
+            threads = [t for t in self.store.threads if self._thread_in_inbox(t, inbox)]
+        threads.sort(key=lambda t: (int(t.get("created_at") or 0), str(t.get("id") or "")), reverse=True)
+        return threads
+
+    def _org_visible_thread_messages(
+        self, auth: AuthContext, thread: dict[str, Any], include: dict[str, bool]
+    ) -> list[dict[str, Any]]:
+        """Messages of a thread visible through an organization-wide route.
+
+        An organization key or administrator is authorized for every inbox in
+        the organization, so every message of the thread is a candidate (still
+        filtered per message by restricted-label visibility). An inbox-scoped
+        key sees only the messages that address its own inbox.
+        """
+        if not auth.is_admin:
+            key = auth.key
+            assert key is not None
+            if key.scope.get("kind") == "inbox":
+                inbox = self.store.inboxes.get(str(key.scope.get("inbox_id") or ""))
+                return self._visible_thread_messages(auth, inbox, thread, include)
+        out: list[dict[str, Any]] = []
+        for message in thread.get("messages") or []:
+            if self._message_hidden(auth, message_labels(thread, message), include):
+                continue
+            out.append(message)
+        return out
+
+    def _find_message(self, inbox: InboxRecord, message_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        found = self.store.find_message(message_id)
+        if found is None:
+            raise ApiError("not_found", f"Message {message_id!r} was not found.")
+        thread, message = found
+        if not self._message_in_inbox(thread, message, inbox):
+            raise ApiError("not_found", f"Message {message_id!r} was not found.")
+        return thread, message
+
+    def _find_visible_message(
+        self, auth: AuthContext, inbox: InboxRecord, message_id: str
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Find a message the caller may see: inbox membership and label visibility."""
+        thread, message = self._find_message(inbox, message_id)
+        if not self._can_see_labels(auth, message_labels(thread, message)):
+            raise ApiError("not_found", f"Message {message_id!r} was not found.")
+        return thread, message
+
+    def _find_thread(self, inbox: InboxRecord, thread_id: str) -> dict[str, Any]:
+        thread = self.store.thread(thread_id)
+        if thread is None or not self._thread_in_inbox(thread, inbox):
+            raise ApiError("not_found", f"Thread {thread_id!r} was not found.")
+        return thread
+
+    # ---- dispatch ---------------------------------------------------------
+    def handle(
+        self,
+        method: str,
+        path: str,
+        query: dict[str, list[str]],
+        body: Any,
+        auth: AuthContext,
+    ) -> tuple[int, Any, dict[str, str]]:
+        method = method.upper()
+        segments = [unquote(s) for s in path.strip("/").split("/") if s]
+        if segments[:2] != ["api", "v1"]:
+            raise ApiError("not_found", "Unknown route.")
+        rest = segments[2:]
+        if not isinstance(body, dict):
+            body = {}
+        allowed: list[str] = []
+        for route_method, pattern, handler in ROUTES:
+            params = _match(pattern, rest)
+            if params is None:
+                continue
+            if route_method != method:
+                if route_method not in allowed:
+                    allowed.append(route_method)
+                continue
+            result = getattr(self, handler)(auth, query, body, **params)
+            if isinstance(result, tuple) and len(result) == 3:
+                return result
+            if isinstance(result, tuple) and len(result) == 2:
+                return result[0], result[1], {}
+            return 200, result, {}
+        if allowed:
+            raise ApiError(
+                "method_not_allowed",
+                f"{method} is not allowed on this route.",
+                extra={"allow": allowed},
+            )
+        raise ApiError("not_found", "Unknown route.", fix="Check the path against docs/42-INBOX-API.md.")
+
+    # ---- organization -----------------------------------------------------
+    def get_organization(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, Any]:
+        self._require(auth, "org_read")
+        reg = self.store.inboxes
+        stats = self.store.state()["stats"]
+        return 200, {
+            "organization_id": self.store.org,
+            "name": self.store.org,
+            "inbox_count": len(reg.inboxes),
+            "inbox_limit": None,
+            "usage": {
+                "threads": stats.get("threads", 0),
+                "messages": stats.get("messages", 0),
+                "inboxes": len(reg.inboxes),
+                "api_keys": len(reg.api_keys),
+            },
+            "permissions": [{"name": n, "group": g, "description": d, "opt_in": o} for n, g, d, o in PERMISSION_SPECS],
+            "permission_groups": PERMISSION_GROUPS,
+        }
+
+    # ---- inboxes ----------------------------------------------------------
+    def list_inboxes(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, Any]:
+        self._require(auth, "inbox_read")
+        limit = _limit(query)
+        offset = _page_token(query)
+        search = _first(query, "search") or None
+        if auth.is_admin:
+            items, more = self.store.inboxes.list(limit=limit, offset=offset, search=search)
+        else:
+            key = auth.key
+            assert key is not None
+            if key.scope.get("kind") == "inbox":
+                inbox = self.store.inboxes.get(str(key.scope.get("inbox_id") or ""))
+                items, more = [inbox], False
+            else:
+                items, more = self.store.inboxes.list(limit=limit, offset=offset, search=search)
+        payload: dict[str, Any] = {"count": len(items), "inboxes": [self._inbox_view(i) for i in items]}
+        if more:
+            payload["next_page_token"] = _make_page_token(offset + limit)
+        return 200, payload
+
+    def search_inboxes(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, Any]:
+        self._require(auth, "inbox_read")
+        q = _first(query, "q").strip()
+        limit = _limit(query)
+        offset = _page_token(query)
+        items, more = self.store.inboxes.list(limit=limit, offset=offset, search=q or None)
+        if not auth.is_admin:
+            key = auth.key
+            assert key is not None
+            if key.scope.get("kind") == "inbox":
+                items = [i for i in items if i.inbox_id == key.scope.get("inbox_id")]
+                more = False
+        payload: dict[str, Any] = {"count": len(items), "inboxes": [self._inbox_view(i) for i in items]}
+        if more:
+            payload["next_page_token"] = _make_page_token(offset + limit)
+        return 200, payload
+
+    def create_inbox(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, Any]:
+        self._require(auth, "inbox_create")
+        rec, created = self.store.inboxes.create_inbox(
+            email=body.get("email"),
+            username=body.get("username"),
+            domain=body.get("domain"),
+            display_name=str(body.get("display_name") or ""),
+            signature=body.get("signature"),
+            metadata=body.get("metadata"),
+            client_id=body.get("client_id"),
+        )
+        if created:
+            self.store._persist()
+        return (201 if created else 200), self._inbox_view(rec)
+
+    def get_inbox(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "inbox_read")
+        return 200, self._inbox_view(inbox)
+
+    def update_inbox(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "inbox_update")
+        changes = {k: v for k, v in body.items() if k in ("email", "display_name", "signature", "metadata", "deactivate_at", "deactivated")}
+        unknown = set(body) - {"email", "display_name", "signature", "metadata", "deactivate_at", "deactivated"}
+        if unknown:
+            raise ApiError("invalid_parameter", f"Unknown field(s): {', '.join(sorted(unknown))}.")
+        rec = self.store.inboxes.update_inbox(inbox.inbox_id, changes)
+        self.store._persist()
+        return 200, self._inbox_view(rec)
+
+    def delete_inbox(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "inbox_delete")
+        self.store.inboxes.delete_inbox(inbox.inbox_id)
+        self.store._persist()
+        return 200, {"ok": True, "deleted": inbox.inbox_id}
+
+    def add_alias(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "inbox_update")
+        if "address" not in body:
+            raise ApiError("missing_parameter", "address is required.")
+        rec = self.store.inboxes.add_alias(inbox.inbox_id, body.get("address"))
+        self.store._persist()
+        return 200, self._inbox_view(rec)
+
+    def remove_alias(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, address: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "inbox_update")
+        rec = self.store.inboxes.remove_alias(inbox.inbox_id, address)
+        self.store._persist()
+        return 200, self._inbox_view(rec)
+
+    # ---- API keys ---------------------------------------------------------
+    def _key_view(self, key: ApiKeyRecord, *, token: str | None = None) -> dict[str, Any]:
+        out = key.to_dict(include_secret=token)
+        out["effective_permissions"] = sorted(self.store.inboxes.effective_permissions(key))
+        return out
+
+    def list_api_keys(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, Any]:
+        self._require(auth, "api_key_read")
+        limit = _limit(query)
+        offset = _page_token(query)
+        scope_inbox = _first(query, "inbox_id") or None
+        items, more = self.store.inboxes.list_api_keys(scope_inbox=scope_inbox, limit=limit, offset=offset)
+        if not auth.is_admin:
+            key = auth.key
+            assert key is not None
+            if key.scope.get("kind") == "inbox":
+                items = [k for k in items if k.scope.get("kind") == "inbox" and k.scope.get("inbox_id") == key.scope.get("inbox_id")]
+                more = False
+        payload: dict[str, Any] = {"count": len(items), "api_keys": [self._key_view(k) for k in items]}
+        if more:
+            payload["next_page_token"] = _make_page_token(offset + limit)
+        return 200, payload
+
+    def create_api_key(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, Any]:
+        self._require(auth, "api_key_create")
+        scope = body.get("scope")
+        if scope is None and body.get("inbox_id"):
+            scope = {"kind": "inbox", "inbox_id": body.get("inbox_id")}
+        rec, token = self.store.inboxes.create_api_key(
+            name=str(body.get("name") or ""),
+            scope=scope,
+            permissions=body.get("permissions"),
+            expires_at=body.get("expires_at"),
+            client_id=body.get("client_id"),
+            creator=None if auth.is_admin else auth.key,
+        )
+        if token is not None:
+            self.store._persist()
+        return (201 if token is not None else 200), self._key_view(rec, token=token)
+
+    def get_api_key(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], key_id: str) -> tuple[int, Any]:
+        self._require(auth, "api_key_read")
+        rec = self.store.inboxes.get_api_key(key_id)
+        if not auth.is_admin:
+            key = auth.key
+            assert key is not None
+            if key.scope.get("kind") == "inbox" and rec.scope != key.scope:
+                raise ApiError("forbidden", "This API key is scoped to a different inbox.")
+        return 200, self._key_view(rec)
+
+    def update_api_key(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], key_id: str) -> tuple[int, Any]:
+        self._require(auth, "api_key_update")
+        rec = self.store.inboxes.get_api_key(key_id)
+        if not auth.is_admin:
+            key = auth.key
+            assert key is not None
+            if key.scope.get("kind") == "inbox" and rec.scope != key.scope:
+                raise ApiError("forbidden", "This API key is scoped to a different inbox.")
+        changes = {k: v for k, v in body.items() if k in ("name", "permissions")}
+        unknown = set(body) - {"name", "permissions"}
+        if unknown:
+            raise ApiError("invalid_parameter", f"Unknown field(s): {', '.join(sorted(unknown))}.")
+        rec = self.store.inboxes.update_api_key(key_id, changes, creator=None if auth.is_admin else auth.key)
+        self.store._persist()
+        return 200, self._key_view(rec)
+
+    def revoke_api_key(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], key_id: str) -> tuple[int, Any]:
+        self._require(auth, "api_key_delete")
+        rec = self.store.inboxes.get_api_key(key_id)
+        if not auth.is_admin:
+            key = auth.key
+            assert key is not None
+            if key.scope.get("kind") == "inbox" and rec.scope != key.scope:
+                raise ApiError("forbidden", "This API key is scoped to a different inbox.")
+        rec = self.store.inboxes.revoke_api_key(key_id)
+        self.store._persist()
+        return 200, self._key_view(rec)
+
+    # ---- messages ---------------------------------------------------------
+    def list_messages(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "message_read")
+        limit = _limit(query)
+        offset = _page_token(query)
+        include = self._include_flags(query)
+        labels_filter = _labels(query.get("labels") or [], "labels") if query.get("labels") else None
+        before = parse_timestamp(_first(query, "before") or None, "before")
+        after = parse_timestamp(_first(query, "after") or None, "after")
+        pairs = self._iter_inbox_messages(inbox, labels_filter=labels_filter, before=before, after=after, text=_first(query, "q") or None)
+        visible = [
+            (t, m) for t, m in pairs
+            if not self._message_hidden(auth, message_labels(t, m), include)
+        ]
+        page = visible[offset : offset + limit]
+        payload: dict[str, Any] = {
+            "count": len(page),
+            "messages": [self._message_view(inbox, t, m) for t, m in page],
+        }
+        if offset + limit < len(visible):
+            payload["next_page_token"] = _make_page_token(offset + limit)
+        return 200, payload
+
+    def search_messages(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "message_read")
+        q = _first(query, "q").strip()
+        limit = _limit(query)
+        offset = _page_token(query)
+        include = self._include_flags(query)
+        pairs = self._iter_inbox_messages(inbox, text=q or None)
+        visible = [(t, m) for t, m in pairs if not self._message_hidden(auth, message_labels(t, m), include)]
+        page = visible[offset : offset + limit]
+        payload: dict[str, Any] = {"query": q, "count": len(page), "messages": [self._message_view(inbox, t, m) for t, m in page]}
+        if offset + limit < len(visible):
+            payload["next_page_token"] = _make_page_token(offset + limit)
+        return 200, payload
+
+    def get_message(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "message_read")
+        thread, message = self._find_visible_message(auth, inbox, message_id)
+        return 200, self._message_view(inbox, thread, message)
+
+    def update_message(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "message_update")
+        thread, message = self._find_visible_message(auth, inbox, message_id)
+        if "add_labels" not in body and "remove_labels" not in body:
+            raise ApiError("missing_parameter", "add_labels or remove_labels is required.")
+        add = _labels(body.get("add_labels"), "add_labels")
+        remove = _labels(body.get("remove_labels"), "remove_labels")
+        self._check_label_permissions(auth, add + remove)
+        code, payload = self.store.update_message_labels(thread["id"], message_id, add=add, remove=remove)
+        if code != 200:
+            raise ApiError("not_found", payload.get("error", "message not found"))
+        thread, message = self._find_visible_message(auth, inbox, message_id)
+        return 200, self._message_view(inbox, thread, message)
+
+    def delete_message(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "message_delete")
+        thread, message = self._find_visible_message(auth, inbox, message_id)
+        code, payload = self.store.update_message_labels(thread["id"], message_id, add=["trash"])
+        if code != 200:
+            raise ApiError("not_found", payload.get("error", "message not found"))
+        return 200, {"ok": True, "message_id": message_id, "labels": ["trash"]}
+
+    def get_raw_message(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "message_read")
+        thread, message = self._find_visible_message(auth, inbox, message_id)
+        return 200, RawResponse(_rfc822(thread, message), "message/rfc822")
+
+    def get_attachment(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str, attachment_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "message_read")
+        thread, message = self._find_visible_message(auth, inbox, message_id)
+        hashes = {str(m.get("hash") or "") for m in (message.get("attachments") or []) if isinstance(m, dict)}
+        if attachment_id not in hashes:
+            raise ApiError("not_found", f"Attachment {attachment_id!r} was not found.")
+        rec = self.store.attachments.get(attachment_id)
+        if rec is None:
+            raise ApiError("not_found", f"Attachment {attachment_id!r} was not found.")
+        filename = str(rec.get("filename") or "attachment.bin").replace('"', "")
+        return 200, RawResponse(
+            bytes(rec["data"]),
+            str(rec.get("mime") or "application/octet-stream"),
+            {"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    def _store_attachments(self, raw: Any) -> list[str]:
+        if raw is None:
+            return []
+        if not isinstance(raw, list):
+            raise ApiError("invalid_parameter", "attachments must be a list.")
+        hashes: list[str] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                raise ApiError("invalid_parameter", "Each attachment must be an object.")
+            filename = str(item.get("filename") or "attachment.bin")
+            content_type = str(item.get("content_type") or item.get("mime") or "application/octet-stream")
+            if item.get("url"):
+                raise ApiError(
+                    "invalid_parameter",
+                    "URL attachments are not fetched by this server.",
+                    fix="Send the file as base64 content instead.",
+                )
+            content = item.get("content")
+            if not isinstance(content, str) or not content:
+                raise ApiError("missing_parameter", "Each attachment needs base64 content.")
+            try:
+                data = base64.b64decode(content, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise ApiError("invalid_parameter", f"Attachment {filename!r} is not valid base64.") from exc
+            if len(data) > MAX_ATTACHMENT_BYTES:
+                raise ApiError("payload_too_large", f"Attachment {filename!r} exceeds {MAX_ATTACHMENT_BYTES} bytes.")
+            code, meta = self.store.attachments.put(filename, content_type, data)
+            if code != 200:
+                raise ApiError("invalid_request", meta.get("error", "attachment rejected"))
+            hashes.append(meta["hash"])
+        return hashes
+
+    def send_message(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "message_send")
+        if inbox.is_deactivated():
+            raise ApiError("inbox_deactivated", f"Inbox {inbox.inbox_id} is deactivated.")
+        to = _recipients(body.get("to"), "to", required=True)
+        cc = _recipients(body.get("cc"), "cc")
+        bcc = _recipients(body.get("bcc"), "bcc")
+        subject = str(body.get("subject") or "").strip() or "(no subject)"
+        text = body.get("text")
+        html = body.get("html")
+        if text is None and html is None:
+            raise ApiError("missing_parameter", "text or html is required.")
+        if text is None:
+            text = html_to_text(str(html))
+        text = str(text)
+        html_text = str(html) if html is not None else None
+        text, html_text = _apply_signature(inbox, text, html_text)
+        labels = _labels(body.get("labels"))
+        self._check_label_permissions(auth, labels)
+        attachments = self._store_attachments(body.get("attachments"))
+        headers = body.get("headers")
+        if headers is not None and not isinstance(headers, dict):
+            raise ApiError("invalid_parameter", "headers must be an object of strings.")
+        if isinstance(headers, dict) and len(headers) > MAX_HEADERS:
+            raise ApiError("invalid_parameter", f"headers holds at most {MAX_HEADERS} entries.")
+        code, payload = self.store.compose(
+            inbox.email,
+            ", ".join(to),
+            subject,
+            text,
+            attachments=attachments,
+            cc=", ".join(cc) or None,
+            bcc=", ".join(bcc) or None,
+            html=html_text,
+            labels=labels,
+            headers={str(k): str(v) for k, v in (headers or {}).items()} or None,
+            from_name=inbox.display_name or None,
+        )
+        if code != 200:
+            raise ApiError("invalid_request", str(payload.get("error") or "send failed"))
+        thread = self.store.thread(payload["thread"]["id"])
+        assert thread is not None
+        message = payload.get("message") or thread["messages"][-1]
+        return 200, {"message": self._message_view(inbox, thread, message), "thread_id": thread["id"], "message_id": message["id"]}
+
+    def reply_message(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "message_reply")
+        if inbox.is_deactivated():
+            raise ApiError("inbox_deactivated", f"Inbox {inbox.inbox_id} is deactivated.")
+        thread, original = self._find_visible_message(auth, inbox, message_id)
+        reply_all = bool(body.get("reply_all"))
+        own = {a.lower() for a in inbox.addresses()}
+        to: list[str] = []
+        sender_keys = address_keys(original.get("from") or thread.get("from"))
+        from_is_own = bool(sender_keys) and all(addr in own for addr in sender_keys)
+        if from_is_own:
+            # Replying to a message this inbox sent goes back to its recipients.
+            for addr in address_keys(original.get("to") or thread.get("to")):
+                if addr not in own and addr not in to:
+                    to.append(addr)
+        else:
+            for addr in sender_keys:
+                if addr not in own and addr not in to:
+                    to.append(addr)
+        cc: list[str] = []
+        if reply_all:
+            for addr in address_keys(original.get("to") or thread.get("to")) + address_keys(original.get("cc") or thread.get("cc")):
+                if addr not in own and addr not in to and addr not in cc:
+                    cc.append(addr)
+        extra_to = _recipients(body.get("to"), "to")
+        for addr in extra_to:
+            if addr not in to:
+                to.append(addr)
+        if not to:
+            raise ApiError("invalid_parameter", "No recipient to reply to.")
+        subject = str(thread.get("subject") or "")
+        if not subject.lower().startswith("re:"):
+            subject = f"Re: {subject}"
+        text = body.get("text")
+        html = body.get("html")
+        if text is None and html is None:
+            raise ApiError("missing_parameter", "text or html is required.")
+        if text is None:
+            text = html_to_text(str(html))
+        text = str(text)
+        html_text = str(html) if html is not None else None
+        text, html_text = _apply_signature(inbox, text, html_text)
+        labels = _labels(body.get("labels"))
+        self._check_label_permissions(auth, labels)
+        attachments = self._store_attachments(body.get("attachments"))
+        code, payload = self.store.compose(
+            inbox.email,
+            ", ".join(to),
+            subject,
+            text,
+            reply_to_thread=thread["id"],
+            attachments=attachments,
+            cc=", ".join(cc) or None,
+            html=html_text,
+            labels=labels,
+            in_reply_to=message_id,
+            from_name=inbox.display_name or None,
+        )
+        if code != 200:
+            raise ApiError("invalid_request", str(payload.get("error") or "reply failed"))
+        full = self.store.thread(thread["id"])
+        assert full is not None
+        message = payload.get("message") or full["messages"][-1]
+        return 200, {"message": self._message_view(inbox, full, message), "thread_id": full["id"], "message_id": message["id"]}
+
+    def forward_message(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "message_reply")
+        if inbox.is_deactivated():
+            raise ApiError("inbox_deactivated", f"Inbox {inbox.inbox_id} is deactivated.")
+        thread, original = self._find_visible_message(auth, inbox, message_id)
+        to = _recipients(body.get("to"), "to", required=True)
+        subject = str(thread.get("subject") or "")
+        if not subject.lower().startswith("fwd:"):
+            subject = f"Fwd: {subject}"
+        original_text = str(original.get("human_markdown") or original.get("text") or "")
+        note = str(body.get("text") or "").strip()
+        forwarded = (
+            (note + "\n\n" if note else "")
+            + "---------- Forwarded message ----------\n"
+            + f"From: {original.get('from') or thread.get('from') or ''}\n"
+            + f"Subject: {thread.get('subject') or ''}\n\n"
+            + original_text
+        )
+        text, html_text = _apply_signature(inbox, forwarded, None)
+        labels = _labels(body.get("labels"))
+        self._check_label_permissions(auth, labels)
+        hashes = [str(m.get("hash")) for m in (original.get("attachments") or []) if isinstance(m, dict) and m.get("hash")]
+        code, payload = self.store.compose(
+            inbox.email,
+            ", ".join(to),
+            subject,
+            text,
+            attachments=hashes,
+            folder="sent",
+            labels=labels,
+            from_name=inbox.display_name or None,
+        )
+        if code != 200:
+            raise ApiError("invalid_request", str(payload.get("error") or "forward failed"))
+        full = self.store.thread(payload["thread"]["id"])
+        assert full is not None
+        message = payload.get("message") or full["messages"][-1]
+        return 200, {"message": self._message_view(inbox, full, message), "thread_id": full["id"], "message_id": message["id"]}
+
+    # ---- threads ----------------------------------------------------------
+    def list_threads(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "message_read")
+        limit = _limit(query)
+        offset = _page_token(query)
+        include = self._include_flags(query)
+        labels_filter = _labels(query.get("labels") or [], "labels") if query.get("labels") else None
+        threads = self._iter_inbox_threads(inbox)
+        visible: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+        for thread in threads:
+            messages = self._visible_thread_messages(auth, inbox, thread, include)
+            if not messages:
+                continue
+            labels = self._labels_for_messages(thread, messages)
+            if labels_filter and not set(labels_filter).issubset(set(labels)):
+                continue
+            visible.append((thread, messages))
+        page = visible[offset : offset + limit]
+        payload: dict[str, Any] = {"count": len(page), "threads": [self._thread_view(inbox, t, msgs) for t, msgs in page]}
+        if offset + limit < len(visible):
+            payload["next_page_token"] = _make_page_token(offset + limit)
+        return 200, payload
+
+    def search_threads(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "message_read")
+        q = _first(query, "q").strip()
+        limit = _limit(query)
+        offset = _page_token(query)
+        include = self._include_flags(query)
+        threads = self._iter_inbox_threads(inbox)
+        needle = q.lower()
+        matched: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+        for thread in threads:
+            messages = self._visible_thread_messages(auth, inbox, thread, include)
+            if not messages:
+                continue
+            if needle:
+                hay = " ".join(
+                    [str(thread.get("subject") or "")]
+                    + [
+                        " ".join(
+                            [
+                                str(m.get("from") or ""),
+                                str(m.get("to") or ""),
+                                str(m.get("human_markdown") or ""),
+                            ]
+                        )
+                        for m in messages
+                    ]
+                ).lower()
+                if needle not in hay:
+                    continue
+            matched.append((thread, messages))
+        page = matched[offset : offset + limit]
+        payload: dict[str, Any] = {"query": q, "count": len(page), "threads": [self._thread_view(inbox, t, msgs) for t, msgs in page]}
+        if offset + limit < len(matched):
+            payload["next_page_token"] = _make_page_token(offset + limit)
+        return 200, payload
+
+    def get_thread(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, thread_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "message_read")
+        thread = self._find_thread(inbox, thread_id)
+        include = self._include_flags(query)
+        messages = self._visible_thread_messages(auth, inbox, thread, include)
+        if (thread.get("messages") or []) and not messages:
+            raise ApiError("not_found", f"Thread {thread_id!r} was not found.")
+        return 200, self._thread_view(inbox, thread, messages, include_messages=True)
+
+    @staticmethod
+    def _message_by_id(thread: dict[str, Any], message_id: str) -> dict[str, Any]:
+        for message in thread.get("messages") or []:
+            if message.get("id") == message_id:
+                return message
+        return {}
+
+    def _require_thread_visible(
+        self, auth: AuthContext, inbox: InboxRecord, thread: dict[str, Any], include: dict[str, bool]
+    ) -> list[dict[str, Any]]:
+        """All messages of a thread must be visible before a thread-wide mutation."""
+        all_messages = list(thread.get("messages") or [])
+        messages = self._visible_thread_messages(auth, inbox, thread, include)
+        if all_messages and len(messages) != len(all_messages):
+            raise ApiError(
+                "forbidden",
+                "This thread contains messages this key cannot access.",
+                fix="Use a key that can see every message in the thread, or update messages individually.",
+            )
+        return messages
+
+    def update_thread(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, thread_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "message_update")
+        thread = self._find_thread(inbox, thread_id)
+        if "add_labels" not in body and "remove_labels" not in body:
+            raise ApiError("missing_parameter", "add_labels or remove_labels is required.")
+        add = _labels(body.get("add_labels"), "add_labels")
+        remove = _labels(body.get("remove_labels"), "remove_labels")
+        self._check_label_permissions(auth, add + remove)
+        include = self._include_flags(query)
+        self._require_thread_visible(auth, inbox, thread, include)
+        code, payload = self.store.update_thread_labels(thread["id"], add=add, remove=remove)
+        if code != 200:
+            raise ApiError("not_found", payload.get("error", "thread not found"))
+        thread = self._find_thread(inbox, thread_id)
+        messages = self._visible_thread_messages(auth, inbox, thread, include)
+        return 200, self._thread_view(inbox, thread, messages, include_messages=True)
+
+    def delete_thread(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, thread_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "message_delete")
+        thread = self._find_thread(inbox, thread_id)
+        self._require_thread_visible(auth, inbox, thread, self._include_flags(query))
+        code, payload = self.store.update_thread_labels(thread["id"], add=["trash"])
+        if code != 200:
+            raise ApiError("not_found", payload.get("error", "thread not found"))
+        return 200, {"ok": True, "thread_id": thread_id, "labels": ["trash"]}
+
+    # ---- organization-wide threads ---------------------------------------
+    def list_all_threads(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, Any]:
+        self._require(auth, "message_read")
+        limit = _limit(query)
+        offset = _page_token(query)
+        include = self._include_flags(query)
+        with self.store._lock:
+            threads = sorted(self.store.threads, key=lambda t: (int(t.get("created_at") or 0), str(t.get("id") or "")), reverse=True)
+        visible: list[tuple[dict[str, Any], InboxRecord, list[dict[str, Any]]]] = []
+        for thread in threads:
+            if not auth.is_admin:
+                key = auth.key
+                assert key is not None
+                if key.scope.get("kind") == "inbox":
+                    inbox = self.store.inboxes.get(str(key.scope.get("inbox_id") or ""))
+                    if not self._thread_in_inbox(thread, inbox):
+                        continue
+                else:
+                    inbox = self.store.inboxes.ensure_default()
+            else:
+                inbox = self._inbox_for_thread(thread)
+            messages = self._org_visible_thread_messages(auth, thread, include)
+            if not messages:
+                continue
+            visible.append((thread, inbox, messages))
+        page = visible[offset : offset + limit]
+        payload: dict[str, Any] = {
+            "count": len(page),
+            "threads": [self._thread_view(inbox, t, msgs) for t, inbox, msgs in page],
+        }
+        if offset + limit < len(visible):
+            payload["next_page_token"] = _make_page_token(offset + limit)
+        return 200, payload
+
+    def _inbox_for_thread(self, thread: dict[str, Any]) -> InboxRecord:
+        for inbox in self.store.inboxes.inboxes.values():
+            if self._thread_in_inbox(thread, inbox):
+                return inbox
+        return self.store.inboxes.ensure_default()
+
+    def search_all_threads(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, Any]:
+        self._require(auth, "message_read")
+        q = _first(query, "q").strip().lower()
+        limit = _limit(query)
+        offset = _page_token(query)
+        include = self._include_flags(query)
+        with self.store._lock:
+            threads = sorted(self.store.threads, key=lambda t: (int(t.get("created_at") or 0), str(t.get("id") or "")), reverse=True)
+        matched: list[tuple[dict[str, Any], InboxRecord, list[dict[str, Any]]]] = []
+        for thread in threads:
+            inbox = self._inbox_for_thread(thread)
+            if not auth.is_admin:
+                key = auth.key
+                assert key is not None
+                if key.scope.get("kind") == "inbox":
+                    inbox = self.store.inboxes.get(str(key.scope.get("inbox_id") or ""))
+                    if not self._thread_in_inbox(thread, inbox):
+                        continue
+            messages = self._org_visible_thread_messages(auth, thread, include)
+            if not messages:
+                continue
+            if q:
+                hay = " ".join(
+                    [str(thread.get("subject") or "")]
+                    + [
+                        " ".join(
+                            [
+                                str(m.get("from") or ""),
+                                str(m.get("to") or ""),
+                                str(m.get("human_markdown") or ""),
+                            ]
+                        )
+                        for m in messages
+                    ]
+                ).lower()
+                if q not in hay:
+                    continue
+            matched.append((thread, inbox, messages))
+        page = matched[offset : offset + limit]
+        payload: dict[str, Any] = {
+            "query": q,
+            "count": len(page),
+            "threads": [self._thread_view(inbox, t, msgs) for t, inbox, msgs in page],
+        }
+        if offset + limit < len(matched):
+            payload["next_page_token"] = _make_page_token(offset + limit)
+        return 200, payload
+
+    def get_any_thread(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], thread_id: str) -> tuple[int, Any]:
+        self._require(auth, "message_read")
+        thread = self.store.thread(thread_id)
+        if thread is None:
+            raise ApiError("not_found", f"Thread {thread_id!r} was not found.")
+        inbox = self._inbox_for_thread(thread)
+        if not auth.is_admin:
+            key = auth.key
+            assert key is not None
+            if key.scope.get("kind") == "inbox":
+                inbox = self.store.inboxes.get(str(key.scope.get("inbox_id") or ""))
+                if not self._thread_in_inbox(thread, inbox):
+                    raise ApiError("not_found", f"Thread {thread_id!r} was not found.")
+        include = self._include_flags(query)
+        messages = self._org_visible_thread_messages(auth, thread, include)
+        if (thread.get("messages") or []) and not messages:
+            raise ApiError("not_found", f"Thread {thread_id!r} was not found.")
+        return 200, self._thread_view(inbox, thread, messages, include_messages=True)
+
+
+def _match(pattern: str, segments: list[str]) -> dict[str, str] | None:
+    parts = [p for p in pattern.strip("/").split("/") if p]
+    if len(parts) != len(segments):
+        return None
+    params: dict[str, str] = {}
+    for part, segment in zip(parts, segments):
+        if part.startswith("{") and part.endswith("}"):
+            if not segment:
+                return None
+            params[part[1:-1]] = segment
+        elif part != segment:
+            return None
+    return params
+
+
+#: Route table. Static segments must come before ``{param}`` patterns of the
+#: same depth (``inboxes/search`` before ``inboxes/{inbox_id}``).
+ROUTES: tuple[tuple[str, str, str], ...] = (
+    ("GET", "organizations", "get_organization"),
+    ("GET", "inboxes", "list_inboxes"),
+    ("POST", "inboxes", "create_inbox"),
+    ("GET", "inboxes/search", "search_inboxes"),
+    ("GET", "inboxes/{inbox_id}", "get_inbox"),
+    ("PATCH", "inboxes/{inbox_id}", "update_inbox"),
+    ("DELETE", "inboxes/{inbox_id}", "delete_inbox"),
+    ("POST", "inboxes/{inbox_id}/aliases", "add_alias"),
+    ("DELETE", "inboxes/{inbox_id}/aliases/{address}", "remove_alias"),
+    ("GET", "api-keys", "list_api_keys"),
+    ("POST", "api-keys", "create_api_key"),
+    ("GET", "api-keys/{key_id}", "get_api_key"),
+    ("PATCH", "api-keys/{key_id}", "update_api_key"),
+    ("DELETE", "api-keys/{key_id}", "revoke_api_key"),
+    ("GET", "inboxes/{inbox_id}/messages", "list_messages"),
+    ("GET", "inboxes/{inbox_id}/messages/search", "search_messages"),
+    ("POST", "inboxes/{inbox_id}/messages/send", "send_message"),
+    ("GET", "inboxes/{inbox_id}/messages/{message_id}", "get_message"),
+    ("PATCH", "inboxes/{inbox_id}/messages/{message_id}", "update_message"),
+    ("DELETE", "inboxes/{inbox_id}/messages/{message_id}", "delete_message"),
+    ("POST", "inboxes/{inbox_id}/messages/{message_id}/reply", "reply_message"),
+    ("POST", "inboxes/{inbox_id}/messages/{message_id}/forward", "forward_message"),
+    ("GET", "inboxes/{inbox_id}/messages/{message_id}/raw", "get_raw_message"),
+    ("GET", "inboxes/{inbox_id}/messages/{message_id}/attachments/{attachment_id}", "get_attachment"),
+    ("GET", "inboxes/{inbox_id}/threads", "list_threads"),
+    ("GET", "inboxes/{inbox_id}/threads/search", "search_threads"),
+    ("GET", "inboxes/{inbox_id}/threads/{thread_id}", "get_thread"),
+    ("PATCH", "inboxes/{inbox_id}/threads/{thread_id}", "update_thread"),
+    ("DELETE", "inboxes/{inbox_id}/threads/{thread_id}", "delete_thread"),
+    ("GET", "threads", "list_all_threads"),
+    ("GET", "threads/search", "search_all_threads"),
+    ("GET", "threads/{thread_id}", "get_any_thread"),
+)

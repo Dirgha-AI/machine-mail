@@ -29,6 +29,8 @@ from .auth import (
     role_satisfies,
     verify_signed_request,
 )
+from .api_v1 import ApiV1, AuthContext, RawResponse
+from .errors import ApiError
 from .pwa import icon_png, manifest, service_worker
 from .store import InboxStore
 from .taxonomy import taxonomy
@@ -590,9 +592,41 @@ class _Handler(BaseHTTPRequestHandler):
                 }
         self._json(405, {"error": "method not allowed"})
 
-    do_PUT = _handle_unsupported_mutation  # noqa: N815
-    do_PATCH = _handle_unsupported_mutation  # noqa: N815
-    do_DELETE = _handle_unsupported_mutation  # noqa: N815
+    def do_PATCH(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        if path.startswith("/api/v1/"):
+            if not self.server.limiter.allow(str(self.client_address[0])):  # type: ignore[attr-defined]
+                self._json(429, ApiError("rate_limit_exceeded").to_dict(), {"Retry-After": "1"})
+                return
+            raw_v1 = self._read_v1_body()
+            if raw_v1 is not None:
+                self._handle_v1("PATCH", raw_v1)
+            return
+        self._handle_unsupported_mutation()
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        if path.startswith("/api/v1/"):
+            if not self.server.limiter.allow(str(self.client_address[0])):  # type: ignore[attr-defined]
+                self._json(429, ApiError("rate_limit_exceeded").to_dict(), {"Retry-After": "1"})
+                return
+            raw_v1 = self._read_v1_body()
+            if raw_v1 is not None:
+                self._handle_v1("DELETE", raw_v1)
+            return
+        self._handle_unsupported_mutation()
+
+    def do_PUT(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        if path.startswith("/api/v1/"):
+            if not self.server.limiter.allow(str(self.client_address[0])):  # type: ignore[attr-defined]
+                self._json(429, ApiError("rate_limit_exceeded").to_dict(), {"Retry-After": "1"})
+                return
+            raw_v1 = self._read_v1_body()
+            if raw_v1 is not None:
+                self._handle_v1("PUT", raw_v1)
+            return
+        self._handle_unsupported_mutation()
 
     def _session_cookie_header(self, value: str, max_age: int) -> str:
         parts = [
@@ -701,9 +735,114 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
 
+    # -- v1 API -------------------------------------------------------------
+    def _v1_auth(self, method: str, raw_bytes: bytes) -> AuthContext:
+        """Resolve the caller for /api/v1/: bearer API key or local admin."""
+        store: InboxStore = self.server.store  # type: ignore[attr-defined]
+        auth_header = self.headers.get("Authorization", "")
+        scheme, _, token = auth_header.partition(" ")
+        if scheme.lower() == "bearer":
+            rec = store.inboxes.verify_token(token.strip())
+            if rec is None:
+                raise ApiError("invalid_api_key")
+            return AuthContext(kind="api_key", key=rec, actor=f"api_key:{rec.api_key_id}")
+        console = self._console()
+        if console is not None:
+            session = self._session()
+            if session is not None:
+                if str(session.get("role", "admin")) != "admin":
+                    raise ApiError(
+                        "forbidden",
+                        "This console session is not an administrator.",
+                        fix="Sign in as an admin or use an API key.",
+                    )
+                if method != "GET" and not console.verify_csrf(
+                    session, self.headers.get("X-CSRF-Token", "")
+                ):
+                    raise ApiError(
+                        "forbidden",
+                        "CSRF token required.",
+                        fix="Send the X-CSRF-Token header from the console page.",
+                    )
+                return AuthContext(kind="admin", actor=f"console:{session.get('sub', 'user')}")
+        proxy_id = self._proxy_identity()
+        if proxy_id is not None:
+            if proxy_id[1] != "admin":
+                raise ApiError(
+                    "forbidden",
+                    "This proxy identity is not an administrator.",
+                    fix="Use an admin identity or an API key.",
+                )
+            return AuthContext(kind="admin", actor=f"proxy:{proxy_id[0]}")
+        policy = getattr(self.server, "auth", None)
+        if policy is not None and policy.enabled:
+            try:
+                pubkey = verify_signed_request(auth_header, method, self.path, raw_bytes)
+            except AuthError as exc:
+                raise ApiError("unauthorized") from exc
+            role = policy.role_for(pubkey)
+            if role is None:
+                raise ApiError("invalid_api_key", "The signed key is not recognized.")
+            if role != "admin":
+                raise ApiError(
+                    "forbidden",
+                    "This signed key is not an administrator.",
+                    fix="Use an admin key or an API key.",
+                )
+            return AuthContext(kind="admin", actor=f"signed:{pubkey[:16]}")
+        if console is not None:
+            raise ApiError("unauthorized")
+        return AuthContext(kind="admin", actor="local")
+
+    def _handle_v1(self, method: str, raw_bytes: bytes = b"") -> None:
+        store: InboxStore = self.server.store  # type: ignore[attr-defined]
+        path = urlparse(self.path).path
+        query = parse_qs(urlparse(self.path).query)
+        try:
+            auth = self._v1_auth(method, raw_bytes)
+            body: Any = {}
+            if raw_bytes:
+                try:
+                    body = json.loads(raw_bytes.decode("utf-8"))
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    raise ApiError("invalid_json") from exc
+                if not isinstance(body, dict):
+                    raise ApiError("invalid_json", "The request body must be a JSON object.")
+            status, payload, headers = ApiV1(store).handle(method, path, query, body, auth)
+        except ApiError as exc:
+            status, payload, headers = exc.status, exc.to_dict(), {}
+            allow = exc.extra.get("allow")
+            if isinstance(allow, list) and allow:
+                headers = {"Allow": ", ".join(str(m) for m in allow)}
+        if isinstance(payload, RawResponse):
+            self._bytes(status, payload.body, payload.content_type, payload.headers or {})
+        else:
+            self._json(status, payload, headers or None)
+
+    def _read_v1_body(self) -> bytes | None:
+        """Read a v1 request body up to the attachment limit; None after a 413."""
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError:
+            self._json(400, ApiError("invalid_request", "invalid Content-Length").to_dict())
+            return None
+        if length < 0:
+            self._json(400, ApiError("invalid_request", "invalid Content-Length").to_dict())
+            return None
+        if length > MAX_ATTACH_BODY:
+            self._json(413, ApiError("payload_too_large").to_dict())
+            return None
+        return self.rfile.read(length) if length else b""
+
     def do_GET(self) -> None:  # noqa: N802
         store: InboxStore = self.server.store  # type: ignore[attr-defined]
         path = urlparse(self.path).path
+        if path.startswith("/api/v1/"):
+            if not self.server.limiter.allow(str(self.client_address[0])):  # type: ignore[attr-defined]
+                self._json(429, ApiError("rate_limit_exceeded").to_dict(), {"Retry-After": "1"})
+                return
+            self._handle_v1("GET")
+            return
         # Health and Prometheus metrics stay reachable under connection floods.
         if path not in ("/healthz", "/metrics") and not self.server.limiter.allow(str(self.client_address[0])):  # type: ignore[attr-defined]
             self._json(429, {"error": "rate limited"})
@@ -926,6 +1065,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(429, {"error": "rate limited"})
             return
         path = urlparse(self.path).path
+        if path.startswith("/api/v1/"):
+            raw_v1 = self._read_v1_body()
+            if raw_v1 is not None:
+                self._handle_v1("POST", raw_v1)
+            return
         if path == "/api/attach":
             limit = MAX_ATTACH_BODY
         elif path == "/jmap":

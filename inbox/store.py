@@ -19,6 +19,7 @@ from .attachments import AttachmentStore
 from .avatars import AvatarRegistry
 from .demo import ORG, QUARANTINED, VERIFIED_MACHINE, build_demo_threads
 from .fts import FtsIndex, clamp_limit, fts5_available, scan_search
+from .inboxes import InboxRegistry
 from .migrations import SCHEMA_VERSION, migrate_snapshot
 from .paid import AbundanceRail, Bid, LocalLedgerRail, PaidInboxEngine, default_rails
 from .persistence import SqlitePersistence
@@ -28,6 +29,39 @@ from .triage import postage_is_locked, triage_message
 from .verification import VerificationCenter
 
 ALLOWED_ACTIONS = {"approve", "reject", "refund", "slash"}
+
+#: Top-level snapshot keys this build writes and restores. Any other key found
+#: in a snapshot is carried through unchanged (see ``_extra_snapshot``).
+_KNOWN_SNAPSHOT_KEYS = frozenset(
+    {
+        "schema_version", "schema_history", "org", "threads", "events", "outbox",
+        "next_uid", "paid", "avatars", "verification", "inboxes",
+    }
+)
+
+
+def thread_labels(thread: dict[str, Any]) -> list[str]:
+    """Every label on a thread: explicit labels plus the trash flag."""
+    out: list[str] = []
+    for raw in list(thread.get("labels") or []) + ([thread.get("label")] if thread.get("label") else []):
+        label = str(raw or "").strip().lower()
+        if label and label not in out:
+            out.append(label)
+    if thread.get("deleted") and "trash" not in out:
+        out.append("trash")
+    return out
+
+
+def message_labels(thread: dict[str, Any], message: dict[str, Any]) -> list[str]:
+    """Every label on a message: its own labels when set, else the thread's."""
+    if "labels" in message and isinstance(message.get("labels"), list):
+        out: list[str] = []
+        for raw in message["labels"]:
+            label = str(raw or "").strip().lower()
+            if label and label not in out:
+                out.append(label)
+        return out
+    return thread_labels(thread)
 
 
 def _message_timestamp(thread: dict[str, Any], message: dict[str, Any]) -> int:
@@ -200,6 +234,12 @@ class InboxStore:
         self.paid = PaidInboxEngine(default_rails())
         # Default policy: the operator's inbox accepts paid priority messages.
         self.paid.set_policy("laptop@dirgha.mail", base_price_sats=100, auction=True, slots=3)
+        # Inbox resources, scoped API keys and settings for the v1 API. The
+        # default owner is registered lazily so a fresh store is usable at once.
+        self.inboxes = InboxRegistry(org, default_owner=default_owner(org))
+        # Top-level snapshot keys this build does not know (a newer build's
+        # state) are carried through a save instead of being dropped.
+        self._extra_snapshot: dict[str, Any] = {}
         snapshot = self.persistence.load_snapshot() if self.persistence else None
         # Snapshots written by an older build are migrated forward in memory
         # (and written back once, below) before any state is restored, so the
@@ -231,6 +271,7 @@ class InboxStore:
                 self._fts.sync(self.threads)
             except sqlite3.Error:
                 self._fts = None
+        self.inboxes.ensure_default()
         if not snapshot or upgraded or migrated:
             # A legacy snapshot upgraded to durable UIDs (or to the current
             # schema) is written back at once, so the migration happens once.
@@ -244,8 +285,9 @@ class InboxStore:
         abundance = ab.snapshot_state() if isinstance(ab, AbundanceRail) else {}
         return {
             # Schema of *this document* (see inbox.migrations). Bumped 1 -> 2 when
-            # next_uid/outbox/events became guaranteed fields; an older build
-            # refuses a newer value instead of mis-reading it.
+            # next_uid/outbox/events became guaranteed fields and 2 -> 3 when the
+            # v1 API state (inboxes, API keys, settings) became a guaranteed field;
+            # an older build refuses a newer value instead of mis-reading it.
             "schema_version": SCHEMA_VERSION,
             "schema_history": list(self._schema_history),
             "org": self.org,
@@ -267,12 +309,17 @@ class InboxStore:
                 "budgets": {a.id: {"budget_sats": a.budget_sats, "spent_sats": a.spent_sats} for a in self.avatars.all()},
             },
             "verification": self.verification.to_dict(),
+            "inboxes": self.inboxes.to_dict(),
+            **{k: v for k, v in self._extra_snapshot.items() if k not in _KNOWN_SNAPSHOT_KEYS},
         }
 
     def _restore(self, snap: dict[str, Any]) -> None:
         history = snap.get("schema_history")
         self._schema_history = list(history) if isinstance(history, list) else []
         self.org = snap.get("org", self.org)
+        self._extra_snapshot = {
+            k: v for k, v in snap.items() if k not in _KNOWN_SNAPSHOT_KEYS
+        }
         self.threads = snap.get("threads") or []
         self.events = snap.get("events") or []
         self.outbox = list(snap.get("outbox") or [])
@@ -309,6 +356,9 @@ class InboxStore:
                 av.budget_sats = int(b.get("budget_sats", 0))
                 av.spent_sats = int(b.get("spent_sats", 0))
         self.verification = VerificationCenter.from_dict(snap.get("verification"))
+        self.inboxes = InboxRegistry.from_dict(
+            self.org, snap.get("inboxes"), default_owner=default_owner(self.org)
+        )
 
     def _persist(self) -> None:
         if self.persistence is not None:
@@ -849,7 +899,11 @@ class InboxStore:
             pass
 
     def compose(self, from_addr: str, to_addr: str, subject: str, body: str, reply_to_thread: str | None = None,
-                attachments: list[str] | None = None, folder: str | None = None) -> tuple[int, dict[str, Any]]:
+                attachments: list[str] | None = None, folder: str | None = None, *,
+                cc: str | None = None, bcc: str | None = None, html: str | None = None,
+                labels: list[str] | None = None, headers: dict[str, str] | None = None,
+                in_reply_to: str | None = None, references: list[str] | None = None,
+                from_name: str | None = None) -> tuple[int, dict[str, Any]]:
         """Compose a new thread or reply.
 
         ``folder`` (optional) pins the new thread's folder ("inbox"/"sent"/
@@ -857,6 +911,10 @@ class InboxStore:
         external recipients in Sent. The reply path is unaffected by ``folder``.
         Every new message gets a durable ``uid`` from the store allocator and an
         empty per-message ``flags`` dict (so it arrives UNSEEN).
+
+        The keyword-only fields carry the richer v1 API surface (cc/bcc, HTML
+        body, labels, custom headers, threading headers and a display name)
+        without changing the behaviour of the legacy callers that omit them.
         """
         subject = (subject or "").strip()
         to_addr = (to_addr or "").strip()
@@ -867,6 +925,12 @@ class InboxStore:
             explicit_folder = str(folder).strip().lower()
             if explicit_folder not in ("inbox", "sent", "drafts"):
                 return 400, {"error": "folder must be inbox, sent or drafts"}
+        clean_labels = []
+        for raw in labels or []:
+            label = str(raw or "").strip().lower()
+            if label and label not in clean_labels:
+                clean_labels.append(label)
+        clean_headers = {str(k): str(v) for k, v in (headers or {}).items() if str(k).strip()}
         with self._lock:
             code, metas = self._attachment_metas(attachments)
             if code != 200:
@@ -876,17 +940,41 @@ class InboxStore:
                 if thread is None:
                     return 404, {"error": "thread to reply to not found"}
                 n = len(thread["messages"]) + 1
+                parent_id = in_reply_to or thread["messages"][-1]["id"]
                 msg = {
                     "id": f"{thread['id']}-r{n}", "from": from_addr or f"laptop@{self.org}",
                     "to": to_addr,
+                    "subject": subject,
                     "from_did": "did:key:zQ3shOperator", "trust": VERIFIED_MACHINE, "trust_score": 900,
                     "intent": "mail.reply.v1", "human_markdown": body or "",
-                    "typed_intent": {"command": "mail.reply.v1", "args": {"to": to_addr, "in_reply_to": thread["messages"][-1]["id"]}},
+                    "typed_intent": {"command": "mail.reply.v1", "args": {"to": to_addr, "in_reply_to": parent_id}},
                     "postage": None, "capability": "mail.reply.v1", "created_at": int(__import__("time").time()),
                     "attachments": metas,
                     "uid": self._new_uid_locked(),
                     "flags": {},
                 }
+                if cc:
+                    msg["cc"] = cc
+                if bcc:
+                    msg["bcc"] = bcc
+                if html is not None:
+                    msg["html"] = html
+                if clean_labels:
+                    msg["labels"] = list(clean_labels)
+                    merged = list(thread.get("labels") or [])
+                    for label in clean_labels:
+                        if label not in merged:
+                            merged.append(label)
+                    thread["labels"] = merged
+                if clean_headers:
+                    msg["headers"] = dict(clean_headers)
+                msg["in_reply_to"] = parent_id
+                refs = list(references or [])
+                if parent_id not in refs:
+                    refs.append(parent_id)
+                msg["references"] = refs
+                if from_name:
+                    msg["from_name"] = from_name
                 thread["messages"].append(msg)
                 thread["replied"] = True
                 self._event(thread["id"], "reply", f"reply to {to_addr}")
@@ -894,7 +982,7 @@ class InboxStore:
                 # A reply is new mail too: fire the outbound webhook (no-op unless
                 # INBOX_NEW_MAIL_WEBHOOK is configured; never blocks this call).
                 self._emit_new_mail("new_reply", thread, msg)
-                return 200, {"ok": True, "thread": self._thread_summary(thread), "replied": True}
+                return 200, {"ok": True, "thread": self._thread_summary(thread), "replied": True, "message": msg}
             sender = from_addr or f"laptop@{self.org}"
             local_recipient = to_addr.lower().endswith("@" + self.org.lower())
             target_folder = explicit_folder if explicit_folder is not None else (
@@ -938,6 +1026,22 @@ class InboxStore:
                 "uid": self._new_uid_locked(),
                 "flags": {},
             }
+            if cc:
+                msg["cc"] = cc
+            if bcc:
+                msg["bcc"] = bcc
+            if html is not None:
+                msg["html"] = html
+            if clean_labels:
+                msg["labels"] = list(clean_labels)
+            if clean_headers:
+                msg["headers"] = dict(clean_headers)
+            if in_reply_to:
+                msg["in_reply_to"] = in_reply_to
+            if references:
+                msg["references"] = list(references)
+            if from_name:
+                msg["from_name"] = from_name
             thread = {
                 "id": tid, "subject": subject, "from": msg["from"], "to": to_addr,
                 "from_did": msg["from_did"],
@@ -945,6 +1049,10 @@ class InboxStore:
                 "folder": target_folder,
                 "messages": [msg],
             }
+            if cc:
+                thread["cc"] = cc
+            if clean_labels:
+                thread["labels"] = list(clean_labels)
             self.threads.insert(0, thread)
             self._event(tid, "compose", f"new message to {to_addr}")
             self._persist()
@@ -952,7 +1060,7 @@ class InboxStore:
             # Sent (external recipient) or Drafts must not wake a consumer.
             if target_folder == "inbox":
                 self._emit_new_mail("new_mail", thread, msg)
-            return 200, {"ok": True, "thread": self._thread_summary(thread)}
+            return 200, {"ok": True, "thread": self._thread_summary(thread), "message": msg}
 
     def set_star(self, thread_id: str, starred: bool) -> tuple[int, dict[str, Any]]:
         with self._lock:
@@ -1018,6 +1126,103 @@ class InboxStore:
             thread["labels"] = [label] if label else []
             self._persist()
             return 200, {"ok": True, "labels": list(thread["labels"])}
+
+    @staticmethod
+    def _clean_label_list(values: Any) -> list[str]:
+        out: list[str] = []
+        for raw in values or []:
+            label = str(raw or "").strip().lower()
+            if not label or len(label) > 64:
+                continue
+            if not label.replace("-", "").replace("_", "").isalnum():
+                continue
+            if label not in out:
+                out.append(label)
+        return out
+
+    def _sync_thread_labels_locked(self, thread: dict[str, Any]) -> None:
+        """Thread labels are the union of its messages' labels (plus trash)."""
+        union: list[str] = []
+        for message in thread.get("messages") or []:
+            for label in message.get("labels") or []:
+                if label not in union:
+                    union.append(label)
+        if thread.get("deleted") and "trash" not in union:
+            union.append("trash")
+        elif not thread.get("deleted") and "trash" in union:
+            union.remove("trash")
+        thread["labels"] = union
+        user = [l for l in union if l not in ("trash", "spam", "blocked", "unauthenticated", "agent-armor-held")]
+        if user:
+            thread["label"] = user[0]
+        else:
+            thread.pop("label", None)
+
+    def update_thread_labels(self, thread_id: str, *, add: Any = None, remove: Any = None) -> tuple[int, dict[str, Any]]:
+        """Add and/or remove labels on a thread and every message in it."""
+        add_list = self._clean_label_list(add)
+        remove_list = self._clean_label_list(remove)
+        with self._lock:
+            thread = next((t for t in self.threads if t["id"] == thread_id), None)
+            if thread is None:
+                return 404, {"error": "thread not found"}
+            if "trash" in add_list:
+                thread["deleted"] = True
+            if "trash" in remove_list:
+                thread["deleted"] = False
+            for message in thread.get("messages") or []:
+                current = list(message.get("labels") or thread.get("labels") or [])
+                for label in add_list:
+                    if label not in current:
+                        current.append(label)
+                for label in remove_list:
+                    if label in current:
+                        current.remove(label)
+                message["labels"] = current
+            self._sync_thread_labels_locked(thread)
+            self._event(thread_id, "labels", f"labels: {', '.join(thread_labels(thread)) or '-'}")
+            self._persist()
+            return 200, {"ok": True, "labels": thread_labels(thread)}
+
+    def update_message_labels(self, thread_id: str, message_id: str, *, add: Any = None, remove: Any = None) -> tuple[int, dict[str, Any]]:
+        """Add and/or remove labels on one message; the thread label is the union."""
+        add_list = self._clean_label_list(add)
+        remove_list = self._clean_label_list(remove)
+        with self._lock:
+            thread = next((t for t in self.threads if t["id"] == thread_id), None)
+            if thread is None:
+                return 404, {"error": "thread not found"}
+            message = next((m for m in thread.get("messages") or [] if m.get("id") == message_id), None)
+            if message is None:
+                return 404, {"error": "message not found"}
+            current = list(message.get("labels") or thread.get("labels") or [])
+            for label in add_list:
+                if label == "trash":
+                    thread["deleted"] = True
+                if label not in current:
+                    current.append(label)
+            for label in remove_list:
+                if label == "trash":
+                    thread["deleted"] = False
+                if label in current:
+                    current.remove(label)
+            message["labels"] = current
+            self._sync_thread_labels_locked(thread)
+            self._event(thread_id, "labels", f"message {message_id} labels: {', '.join(current) or '-'}")
+            self._persist()
+            return 200, {"ok": True, "labels": list(current), "thread_labels": thread_labels(thread)}
+
+    def find_message(self, message_id: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """Return ``(thread, message)`` for a message id, or None."""
+        target = str(message_id or "")
+        if not target:
+            return None
+        with self._lock:
+            for thread in self.threads:
+                for message in thread.get("messages") or []:
+                    if message.get("id") == target:
+                        return thread, message
+        return None
 
     # ---- sender key verification & quarantine ----------------------------
     def verification_state(self) -> dict[str, Any]:
