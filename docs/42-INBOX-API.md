@@ -256,7 +256,9 @@ Inbound mail is scanned on delivery (`inbox/spam.py`):
   and the MX, SMTP and IMAP APPEND listeners and the v1 API attachment upload
   (send, reply, forward, drafts, scheduled sends) screen attachment metadata
   before any bytes are persisted, so a rejected attachment leaves nothing
-  behind. The SMTP and MX listeners answer `550 5.7.1`. A store rejection keeps
+  behind; the v1 API validates and screens the whole attachment batch before
+  storing any of it, so a mixed batch with one malicious file stores nothing.
+  The SMTP and MX listeners answer `550 5.7.1`. A store rejection keeps
   the store's HTTP status: `400` for `virus_detected`, `403` for list and
   deactivation refusals.
 * **Spam:** a heuristic score (lure phrases, ALL-CAPS subject, exclamation

@@ -930,7 +930,7 @@ class ApiV1:
             return []
         if not isinstance(raw, list):
             raise ApiError("invalid_parameter", "attachments must be a list.")
-        hashes: list[str] = []
+        decoded: list[tuple[str, str, bytes]] = []
         for item in raw:
             if not isinstance(item, dict):
                 raise ApiError("invalid_parameter", "Each attachment must be an object.")
@@ -959,6 +959,11 @@ class ApiV1:
                     status=400,
                     extra={"reason": "virus_detected"},
                 )
+            decoded.append((filename, content_type, data))
+        # Store only after the whole batch passed validation and malware screening,
+        # so a rejected request never leaves a partial attachment behind.
+        hashes: list[str] = []
+        for filename, content_type, data in decoded:
             code, meta = self.store.attachments.put(filename, content_type, data)
             if code != 200:
                 raise ApiError("invalid_request", meta.get("error", "attachment rejected"))
