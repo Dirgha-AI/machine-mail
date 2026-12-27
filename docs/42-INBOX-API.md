@@ -197,6 +197,75 @@ Thread fields: `thread_id`, `inbox_id`, `subject`, `from`, `to`, `cc`,
 `archived`, `deleted`, `priority`, `quarantined`, `replied`, `snippet`, and
 `messages` on a single-thread read.
 
+Thread summaries are built only from the messages the caller may see: the
+snippet, labels, message count and recipients never include a message that is
+outside the inbox or hidden by label visibility, and thread search matches only
+visible messages. A thread-wide `PATCH`/`DELETE` requires every message in the
+thread to be visible to the caller (otherwise `403 forbidden`); label changes
+that touch a restricted system label need the matching label permission.
+
+## Allow and block lists
+
+| Method | Path | Permission |
+|---|---|---|
+| `GET` | `/lists/{direction}/{type}` | `list_read` |
+| `POST` | `/lists/{direction}/{type}` | `list_create` |
+| `GET` | `/lists/{direction}/{type}/{entry}` | `list_read` |
+| `DELETE` | `/lists/{direction}/{type}/{entry}` | `list_delete` |
+| `GET` | `/inboxes/{inbox_id}/lists/{direction}/{type}` | `list_read` |
+| `POST` | `/inboxes/{inbox_id}/lists/{direction}/{type}` | `list_create` |
+| `GET` | `/inboxes/{inbox_id}/lists/{direction}/{type}/{entry}` | `list_read` |
+| `DELETE` | `/inboxes/{inbox_id}/lists/{direction}/{type}/{entry}` | `list_delete` |
+
+`direction` is `send`, `receive` or `reply`; `type` is `allow` or `block`.
+An entry is a full address (`spam@example.com`) or a domain (`example.com`,
+which also matches subdomains). `POST` takes `{"entry": "...", "reason": "..."}`
+(`reason` optional, ≤ 500 characters); a duplicate entry is `409 conflict`.
+The top-level `/lists/...` routes manage organization lists; the
+`/inboxes/{inbox_id}/lists/...` routes manage lists scoped to one inbox.
+
+Semantics:
+
+* A **block** match blocks the message. A **block** wins over an **allow** at
+  the same scope.
+* An **allow** list takes effect as soon as it has an entry: any address that
+  does not match an allow entry is blocked for that direction.
+* The narrower scope wins: when an inbox-level list decides a message (a block
+  match, an allow match, or an allow list that does not match), organization
+  lists are not consulted.
+* `receive` lists apply to first-contact inbound mail; `reply` lists apply only
+  to inbound mail that is a reply (it carries `In-Reply-To`/`References`). The
+  branches are separate, so an empty reply list allows every reply.
+* Blocked inbound mail is still stored, labelled `blocked`, and fires
+  `message.received.blocked` instead of `message.received`.
+* Outbound mail to a blocked recipient (or outside a non-empty `send` allow
+  list) is refused before send with `403 message_rejected`.
+
+## Spam and authentication labels
+
+Inbound mail is scanned on delivery (`inbox/spam.py`):
+
+* **Malware:** attachments with dangerous extensions (`.exe`, `.scr`, `.docm`,
+  double extensions, executable MIME types) are rejected with
+  `400 message_rejected` (`reason: virus_detected`); the message is not stored.
+  The SMTP and MX listeners answer `550 5.7.1`.
+* **Spam:** a heuristic score (lure phrases, ALL-CAPS subject, exclamation
+  marks, suspicious TLDs, many links, Reply-To mismatch, authority display
+  names, hidden HTML text, dangerous attachments) at or above the threshold
+  labels the message `spam` and fires `message.received.spam`.
+* **Unauthenticated:** when inbound verification runs and the sender fails
+  authentication without a DMARC reject policy, the thread and message are
+  labelled `unauthenticated` and `message.received.unauthenticated` fires.
+
+The system labels `spam`, `blocked`, `unauthenticated` and `trash` are hidden
+by default. A key sees such a message only when it holds the matching label
+permission (`label_spam_read`, `label_blocked_read`,
+`label_unauthenticated_read`, `label_trash_read`) **and** the request passes
+the matching include flag (`include_spam`, `include_blocked`,
+`include_unauthenticated`, `include_trash`). Adding or removing a restricted
+label through `PATCH` or `labels` on send/reply/forward requires the matching
+label permission.
+
 ## Organization
 
 `GET /organizations` (`org_read`) returns the organization id, inbox count,
@@ -231,13 +300,14 @@ Every v1 error is one JSON object:
 ## Persistence and migration
 
 Inbox resources, API keys and settings live in the store snapshot under the
-`inboxes` key (schema version 3). A version-2 database migrates forward on
-open (`inbox/migrations.py`, `migrate_2_to_3`); an older build refuses a
-version-3 snapshot instead of dropping the new state. Top-level snapshot keys
-this build does not know are carried through a save unchanged.
+`inboxes` key (schema version 3); allow/block lists live under `lists`. A
+version-2 database migrates forward on open (`inbox/migrations.py`,
+`migrate_2_to_3`); an older build refuses a version-3 snapshot instead of
+dropping the new state. Top-level snapshot keys this build does not know are
+carried through a save unchanged.
 
 ## Verification
 
 ```bash
-python3 -m unittest tests.test_inbox_api_v1 tests.test_migrations
+python3 -m unittest tests.test_inbox_api_v1 tests.test_inbox_lists tests.test_migrations
 ```

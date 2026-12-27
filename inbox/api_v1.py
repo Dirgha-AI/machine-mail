@@ -762,6 +762,55 @@ class ApiV1:
         self.store._persist()
         return 200, self._key_view(rec)
 
+    # ---- allow / block lists ---------------------------------------------
+    def _list_entries(self, direction: str, type: str, *, scope: str, inbox_id: str | None = None) -> tuple[int, Any]:
+        entries = self.store.lists.list(direction, type, scope=scope, inbox_id=inbox_id)
+        return 200, {"count": len(entries), "entries": [e.to_dict() for e in entries]}
+
+    def _add_list_entry(self, direction: str, type: str, body: dict[str, Any], *, scope: str, inbox_id: str | None = None) -> tuple[int, Any]:
+        if "entry" not in body:
+            raise ApiError("missing_parameter", "entry is required.")
+        reason = body.get("reason") or ""
+        rec = self.store.lists.add(direction, type, body.get("entry"), reason=str(reason), scope=scope, inbox_id=inbox_id)
+        self.store._persist()
+        return 201, rec.to_dict()
+
+    def list_org_entries(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], direction: str, type: str) -> tuple[int, Any]:
+        self._require(auth, "list_read")
+        return self._list_entries(direction, type, scope="org")
+
+    def add_org_entry(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], direction: str, type: str) -> tuple[int, Any]:
+        self._require(auth, "list_create")
+        return self._add_list_entry(direction, type, body, scope="org")
+
+    def get_org_entry(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], direction: str, type: str, entry: str) -> tuple[int, Any]:
+        self._require(auth, "list_read")
+        return 200, self.store.lists.get(direction, type, entry, scope="org").to_dict()
+
+    def remove_org_entry(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], direction: str, type: str, entry: str) -> tuple[int, Any]:
+        self._require(auth, "list_delete")
+        rec = self.store.lists.remove(direction, type, entry, scope="org")
+        self.store._persist()
+        return 200, {"ok": True, "removed": rec.to_dict()}
+
+    def list_inbox_entries(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, direction: str, type: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "list_read")
+        return self._list_entries(direction, type, scope="inbox", inbox_id=inbox.inbox_id)
+
+    def add_inbox_entry(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, direction: str, type: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "list_create")
+        return self._add_list_entry(direction, type, body, scope="inbox", inbox_id=inbox.inbox_id)
+
+    def get_inbox_entry(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, direction: str, type: str, entry: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "list_read")
+        return 200, self.store.lists.get(direction, type, entry, scope="inbox", inbox_id=inbox.inbox_id).to_dict()
+
+    def remove_inbox_entry(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, direction: str, type: str, entry: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "list_delete")
+        rec = self.store.lists.remove(direction, type, entry, scope="inbox", inbox_id=inbox.inbox_id)
+        self.store._persist()
+        return 200, {"ok": True, "removed": rec.to_dict()}
+
     # ---- messages ---------------------------------------------------------
     def list_messages(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str) -> tuple[int, Any]:
         inbox = self._inbox(auth, inbox_id, "message_read")
@@ -1283,6 +1332,14 @@ ROUTES: tuple[tuple[str, str, str], ...] = (
     ("GET", "api-keys/{key_id}", "get_api_key"),
     ("PATCH", "api-keys/{key_id}", "update_api_key"),
     ("DELETE", "api-keys/{key_id}", "revoke_api_key"),
+    ("GET", "lists/{direction}/{type}", "list_org_entries"),
+    ("POST", "lists/{direction}/{type}", "add_org_entry"),
+    ("GET", "lists/{direction}/{type}/{entry}", "get_org_entry"),
+    ("DELETE", "lists/{direction}/{type}/{entry}", "remove_org_entry"),
+    ("GET", "inboxes/{inbox_id}/lists/{direction}/{type}", "list_inbox_entries"),
+    ("POST", "inboxes/{inbox_id}/lists/{direction}/{type}", "add_inbox_entry"),
+    ("GET", "inboxes/{inbox_id}/lists/{direction}/{type}/{entry}", "get_inbox_entry"),
+    ("DELETE", "inboxes/{inbox_id}/lists/{direction}/{type}/{entry}", "remove_inbox_entry"),
     ("GET", "inboxes/{inbox_id}/messages", "list_messages"),
     ("GET", "inboxes/{inbox_id}/messages/search", "search_messages"),
     ("POST", "inboxes/{inbox_id}/messages/send", "send_message"),
