@@ -31,7 +31,7 @@ class TestEd25519(unittest.TestCase):
         signature = ed25519_sign(seed, message)
         self.assertTrue(ed25519_verify(public, message, signature))
         self.assertFalse(ed25519_verify(public, message + b"x", signature))
-        self.assertFalse(ed25519_verify(public, message, signature[:-2] + "00"))
+        self.assertFalse(ed25519_verify(public, message, signature[:-2] + format(int(signature[-2:], 16) ^ 1, "02x")))
         other_seed, other_public = ed25519_keypair()
         self.assertFalse(ed25519_verify(other_public, message, signature))
         # Signing is deterministic per RFC 8032.
