@@ -365,13 +365,25 @@ the inboxes it watches. `POST /webhooks` body:
 
 `event_types` accepts exact names, `*` (everything) or a prefix wildcard such
 as `message.*` or `message.received.*`. `inbox_ids` empty means every inbox.
-`headers` holds at most 10 custom single-line headers (managed headers such as
-`Host` and `Content-Type` are refused). The response carries `secret` (a
-`whsec_...` signing key) once; every later response omits it. `client_id`
-makes creation idempotent: the same request returns the original subscription
-with `200` and no secret, a different request under the same `client_id` is
+`headers` holds at most 10 custom single-line headers; managed headers (`Host`,
+`Content-Length`, `Content-Type` and every `X-Machine-Mail-*` header) are
+refused case-insensitively, and custom headers never replace the generated
+signature headers. The response carries `secret` (a `whsec_...` signing key)
+once; every later response omits it. `client_id` makes creation idempotent:
+the same request (including `enabled`) returns the original subscription with
+`200` and no secret, a different request under the same `client_id` is
 `409 conflict`. An inbox-scoped key can only create webhooks scoped to its own
-inbox.
+inbox. `PATCH` validates every field before applying any of them and rejects
+unknown fields.
+
+Subscribing to an event type requires the read permissions that event exposes:
+`message.*` needs `message_read` (and the matching `label_*_read` for the
+`.spam`, `.blocked` and `.unauthenticated` variants), `message.received.held`
+and `security.*` need `security_read`, `inbox.*` needs `inbox_read`,
+`api_key.*` needs `api_key_read`, `guard.*` needs `guard_read` and
+`webhook.test` needs none. A key without those permissions gets
+`missing_permission` when it subscribes to a matching pattern, and `GET /events`
+only returns event types the key may read.
 
 Event types: `message.received`, `message.received.spam`,
 `message.received.blocked`, `message.received.unauthenticated`,
@@ -401,12 +413,23 @@ retries with backoff (`INBOX_WEBHOOK_MAX_ATTEMPTS`, default 3; timeout
 `PATCH {"enabled": true}` re-enables it and resets the failure count. Each
 subscription keeps its last 50 deliveries (`GET .../deliveries`), and
 `POST .../test` sends a synchronous `webhook.test` event and returns the
-delivery record.
+delivery record. Deliveries run on a bounded worker pool (4 workers, 100
+pending); beyond that a delivery fails immediately with `delivery queue full`.
+
+Destinations are checked on every attempt: the host is resolved and loopback,
+private, link-local, multicast, reserved and unspecified addresses are refused
+(`destination not allowed`), and redirects are not followed. For local
+development against a loopback receiver set `INBOX_WEBHOOK_ALLOW_PRIVATE=1`
+in the server environment.
 
 Every event is also appended to a bounded polling log: `GET /events` lists
 events newest first with `limit`, `type` (exact or wildcard), `inbox_id`,
 `before` and `after` filters. An inbox-scoped key only sees its own inbox's
-events.
+events, and any key only sees event types it holds the read permissions for.
+Mail events are scoped by direction: inbound mail is attributed to every local
+recipient inbox (To, Cc and Bcc), while sent mail, replies and label changes
+are attributed to the sending inbox. Events are persisted with the mail state
+they describe.
 
 ## Organization
 

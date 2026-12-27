@@ -15,7 +15,10 @@ from inbox.store import InboxStore
 from inbox.webhooks import (
     EVENT_TYPES,
     WebhookStore,
+    check_destination,
     event_matches,
+    event_permissions,
+    pattern_permissions,
     verify_delivery,
 )
 
@@ -36,15 +39,18 @@ def _wait_for(predicate, timeout: float = 5.0) -> bool:
 
 
 class _Receiver:
-    def __init__(self, status: int = 200) -> None:
+    def __init__(self, status: int = 200, delay: float = 0.0) -> None:
         self.requests: list[dict] = []
         self.status = status
+        self.delay = delay
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:  # noqa: N802
                 length = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(length)
+                if outer.delay:
+                    time.sleep(outer.delay)
                 outer.requests.append(
                     {"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body}
                 )
@@ -155,6 +161,87 @@ class TestWebhookStore(unittest.TestCase):
         self.assertEqual([e["data"]["n"] for e in self.store.list_events(after=100)], [3, 2])
         self.assertEqual(len(self.store.list_events(limit=1)), 1)
 
+    def test_managed_headers_rejected(self) -> None:
+        for name in (
+            "Host", "content-length", "Content-Type", "X-Machine-Mail-Signature",
+            "x-machine-mail-timestamp", "X-Machine-Mail-Event", "X-Machine-Mail-Id",
+        ):
+            with self.assertRaises(ApiError, msg=name) as ctx:
+                self.store.create(url="https://example.com/hook", headers={name: "attacker"})
+            self.assertEqual(ctx.exception.code, "invalid_parameter", name)
+        rec, _ = self.store.create(url="https://example.com/hook", headers={"X-Custom": "ok"})
+        with self.assertRaises(ApiError) as ctx:
+            self.store.update(rec.webhook_id, {"headers": {"X-Machine-Mail-Signature": "attacker"}})
+        self.assertEqual(ctx.exception.code, "invalid_parameter")
+        self.assertEqual(rec.headers, {"X-Custom": "ok"})
+
+    def test_update_is_atomic(self) -> None:
+        rec, _ = self.store.create(url="https://example.com/hook", event_types=["message.received"])
+        with self.assertRaises(ApiError) as ctx:
+            self.store.update(rec.webhook_id, {"url": "https://example.com/v2", "enabled": "yes"})
+        self.assertEqual(ctx.exception.code, "invalid_parameter")
+        self.assertEqual(rec.url, "https://example.com/hook")
+        self.assertTrue(rec.enabled)
+        with self.assertRaises(ApiError) as ctx:
+            self.store.update(rec.webhook_id, {"url": "https://example.com/v2", "event_types": ["bogus"]})
+        self.assertEqual(ctx.exception.code, "invalid_parameter")
+        self.assertEqual(rec.url, "https://example.com/hook")
+
+    def test_enabled_is_part_of_idempotency(self) -> None:
+        first, _ = self.store.create(url="https://example.com/hook", client_id="hook-enabled", enabled=True)
+        again, secret = self.store.create(url="https://example.com/hook", client_id="hook-enabled", enabled=True)
+        self.assertIsNone(secret)
+        self.assertEqual(again.webhook_id, first.webhook_id)
+        with self.assertRaises(ApiError) as ctx:
+            self.store.create(url="https://example.com/hook", client_id="hook-enabled", enabled=False)
+        self.assertEqual(ctx.exception.status, 409)
+
+    def test_scalar_inbox_ids_rejected(self) -> None:
+        with self.assertRaises(ApiError) as ctx:
+            self.store.create(url="https://example.com/hook", inbox_ids=123)
+        self.assertEqual(ctx.exception.code, "invalid_parameter")
+        with self.assertRaises(ApiError) as ctx:
+            self.store.create(url="https://example.com/hook", inbox_ids=[123])
+        self.assertEqual(ctx.exception.code, "invalid_parameter")
+
+    def test_event_permissions(self) -> None:
+        self.assertEqual(event_permissions("message.received"), frozenset({"message_read"}))
+        self.assertEqual(event_permissions("message.received.held"), frozenset({"security_read"}))
+        self.assertEqual(event_permissions("message.received.spam"), frozenset({"message_read", "label_spam_read"}))
+        self.assertEqual(event_permissions("guard.held"), frozenset({"guard_read"}))
+        self.assertEqual(event_permissions("webhook.test"), frozenset())
+        self.assertEqual(pattern_permissions("security.*"), frozenset({"security_read"}))
+        self.assertEqual(pattern_permissions("inbox.*"), frozenset({"inbox_read"}))
+        self.assertEqual(pattern_permissions("webhook.test"), frozenset())
+        message_patterns = pattern_permissions("message.*")
+        self.assertIn("message_read", message_patterns)
+        self.assertIn("security_read", message_patterns)
+        self.assertIn("label_spam_read", message_patterns)
+        self.assertNotIn("inbox_read", message_patterns)
+        everything = pattern_permissions("*")
+        for perm in ("message_read", "security_read", "inbox_read", "api_key_read", "label_spam_read"):
+            self.assertIn(perm, everything)
+
+    def test_destination_policy(self) -> None:
+        old = os.environ.pop("INBOX_WEBHOOK_ALLOW_PRIVATE", None)
+        try:
+            for url in (
+                "http://127.0.0.1:8080/hook",
+                "http://169.254.169.254/latest/meta-data/",
+                "http://10.0.0.5/hook",
+                "http://192.168.1.10/hook",
+                "http://[::1]/hook",
+                "http://0.0.0.0/hook",
+            ):
+                self.assertIsNotNone(check_destination(url), url)
+            os.environ["INBOX_WEBHOOK_ALLOW_PRIVATE"] = "1"
+            self.assertIsNone(check_destination("http://127.0.0.1:8080/hook"))
+        finally:
+            if old is None:
+                os.environ.pop("INBOX_WEBHOOK_ALLOW_PRIVATE", None)
+            else:
+                os.environ["INBOX_WEBHOOK_ALLOW_PRIVATE"] = old
+
     def test_roundtrip(self) -> None:
         rec, secret = self.store.create(url="https://example.com/hook", event_types=["message.received"], headers={"X-A": "1"})
         self.store.record_event("message.received", {"x": 1}, inbox_id="a@dirgha.mail")
@@ -168,11 +255,17 @@ class TestWebhookStore(unittest.TestCase):
 
 class TestDelivery(unittest.TestCase):
     def setUp(self) -> None:
+        self._old_allow = os.environ.get("INBOX_WEBHOOK_ALLOW_PRIVATE")
+        os.environ["INBOX_WEBHOOK_ALLOW_PRIVATE"] = "1"
         self.receiver = _Receiver()
         self.store = WebhookStore()
 
     def tearDown(self) -> None:
         self.receiver.close()
+        if self._old_allow is None:
+            os.environ.pop("INBOX_WEBHOOK_ALLOW_PRIVATE", None)
+        else:
+            os.environ["INBOX_WEBHOOK_ALLOW_PRIVATE"] = self._old_allow
 
     def _dispatch(self, event_type: str, data: dict, **kwargs):
         return self.store.dispatch(
@@ -235,6 +328,40 @@ class TestDelivery(unittest.TestCase):
         self.assertFalse(rec.enabled)
         self.assertIsNotNone(rec.disabled_at)
 
+    def test_private_destination_blocked_without_opt_in(self) -> None:
+        old = os.environ.pop("INBOX_WEBHOOK_ALLOW_PRIVATE", None)
+        try:
+            rec, _ = self.store.create(url=self.receiver.url, event_types=["message.received"])
+            self._dispatch("message.received", {"thread_id": "t1"}, inbox_id="a@dirgha.mail")
+            self.assertTrue(_wait_for(lambda: rec.deliveries and rec.deliveries[0]["status"] == "failed"))
+            self.assertIn("destination not allowed", rec.deliveries[0]["error"])
+            self.assertEqual(self.receiver.requests, [])
+            delivery = self.store.send_test(rec.webhook_id, timeout=1.0)
+            self.assertEqual(delivery["status"], "failed")
+            self.assertIn("destination not allowed", delivery["error"])
+            self.assertEqual(self.receiver.requests, [])
+        finally:
+            if old is not None:
+                os.environ["INBOX_WEBHOOK_ALLOW_PRIVATE"] = old
+
+    def test_queue_saturation_fails_fast(self) -> None:
+        slow = _Receiver(delay=0.5)
+        try:
+            rec, _ = self.store.create(url=slow.url, event_types=["message.received"])
+            from unittest import mock
+
+            with mock.patch("inbox.webhooks.MAX_PENDING", 1):
+                first = self._dispatch("message.received", {"n": 1}, inbox_id="a@dirgha.mail")
+                second = self._dispatch("message.received", {"n": 2}, inbox_id="a@dirgha.mail")
+            self.assertEqual(len(first), 1)
+            self.assertEqual(len(second), 1)
+            self.assertTrue(_wait_for(lambda: rec.deliveries[0]["status"] == "success"))
+            self.assertEqual(rec.deliveries[1]["status"], "failed")
+            self.assertEqual(rec.deliveries[1]["error"], "delivery queue full")
+            self.assertEqual(len(slow.requests), 1)
+        finally:
+            slow.close()
+
     def test_send_test(self) -> None:
         rec, _ = self.store.create(url=self.receiver.url, event_types=["message.received"])
         delivery = self.store.send_test(rec.webhook_id, timeout=2.0)
@@ -279,7 +406,63 @@ class TestStoreEvents(unittest.TestCase):
         self.store.set_deleted(tid, True)
         self.assertIn("message.deleted", self._types())
 
+    def test_reply_and_multi_recipient_ownership(self) -> None:
+        self.store.inboxes.create_inbox(email="other@dirgha.mail")
+        self.store.compose("friend@example.com", "agent@dirgha.mail, other@dirgha.mail", "Hello", "body", folder="inbox")
+        received = [e for e in self.store.webhooks.events if e["type"] == "message.received"]
+        self.assertEqual(sorted(e["inbox_id"] for e in received), ["agent@dirgha.mail", "other@dirgha.mail"])
+        code, sent = self.store.compose("agent@dirgha.mail", "customer@example.com", "Hi", "body")
+        self.assertEqual(code, 200)
+        sent_events = [e for e in self.store.webhooks.events if e["type"] == "message.sent"]
+        self.assertEqual(sent_events[-1]["inbox_id"], "agent@dirgha.mail")
+        tid = sent["thread"]["id"]
+        self.store.compose("agent@dirgha.mail", "customer@example.com", "Re: Hi", "reply", reply_to_thread=tid)
+        replied = [e for e in self.store.webhooks.events if e["type"] == "message.replied"]
+        self.assertEqual(replied[-1]["inbox_id"], "agent@dirgha.mail")
+        self.store.update_thread_labels(tid, add=["support"])
+        labeled = [e for e in self.store.webhooks.events if e["type"] == "message.labeled"]
+        self.assertEqual(labeled[-1]["inbox_id"], "agent@dirgha.mail")
+
+    def test_draft_emits_no_sent_event(self) -> None:
+        code, _ = self.store.compose("agent@dirgha.mail", "customer@example.com", "Draft", "body", folder="drafts")
+        self.assertEqual(code, 200)
+        self.assertNotIn("message.sent", self._types())
+        self.assertNotIn("message.received", self._types())
+
+    def test_label_delete_transition_emits_once(self) -> None:
+        _, sent = self.store.compose("agent@dirgha.mail", "customer@example.com", "Hi", "body")
+        tid = sent["thread"]["id"]
+        mid = sent["message"]["id"]
+        self.store.update_thread_labels(tid, add=["trash"])
+        self.assertEqual(self._types().count("message.deleted"), 1)
+        self.store.update_thread_labels(tid, add=["trash"])
+        self.assertEqual(self._types().count("message.deleted"), 1)
+        self.store.update_thread_labels(tid, remove=["trash"])
+        self.store.update_message_labels(tid, mid, add=["trash"])
+        self.assertEqual(self._types().count("message.deleted"), 2)
+
+    def test_events_persist_after_reopen(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, "inbox.db")
+            store = InboxStore(db_path=db)
+            store.inboxes.create_inbox(email="agent@dirgha.mail")
+            store.compose("friend@example.com", "agent@dirgha.mail", "Hello", "body", folder="inbox")
+            _, sent = store.compose("agent@dirgha.mail", "customer@example.com", "Hi", "body")
+            tid = sent["thread"]["id"]
+            store.compose("agent@dirgha.mail", "customer@example.com", "Re: Hi", "reply", reply_to_thread=tid)
+            store.update_thread_labels(tid, add=["trash"])
+            store.close()
+            reopened = InboxStore(db_path=db)
+            try:
+                types = [e["type"] for e in reopened.webhooks.events]
+                for expected in ("message.received", "message.sent", "message.replied", "message.labeled", "message.deleted"):
+                    self.assertIn(expected, types)
+            finally:
+                reopened.close()
+
     def test_end_to_end_delivery_from_store(self) -> None:
+        old = os.environ.get("INBOX_WEBHOOK_ALLOW_PRIVATE")
+        os.environ["INBOX_WEBHOOK_ALLOW_PRIVATE"] = "1"
         receiver = _Receiver()
         try:
             rec, _ = self.store.webhooks.create(url=receiver.url, event_types=["message.*"])
@@ -291,10 +474,16 @@ class TestStoreEvents(unittest.TestCase):
             self.assertTrue(_wait_for(lambda: rec.deliveries and rec.deliveries[0]["status"] == "success"))
         finally:
             receiver.close()
+            if old is None:
+                os.environ.pop("INBOX_WEBHOOK_ALLOW_PRIVATE", None)
+            else:
+                os.environ["INBOX_WEBHOOK_ALLOW_PRIVATE"] = old
 
 
 class TestWebhooksApiV1(unittest.TestCase):
     def setUp(self) -> None:
+        self._old_allow = os.environ.get("INBOX_WEBHOOK_ALLOW_PRIVATE")
+        os.environ["INBOX_WEBHOOK_ALLOW_PRIVATE"] = "1"
         self.store = InboxStore()
         self.store.inboxes.create_inbox(email="agent@dirgha.mail")
         self.store.inboxes.create_inbox(email="other@dirgha.mail")
@@ -303,6 +492,10 @@ class TestWebhooksApiV1(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.receiver.close()
+        if self._old_allow is None:
+            os.environ.pop("INBOX_WEBHOOK_ALLOW_PRIVATE", None)
+        else:
+            os.environ["INBOX_WEBHOOK_ALLOW_PRIVATE"] = self._old_allow
 
     def _call(self, method: str, path: str, body: dict | None = None, auth: AuthContext | None = None, query: dict | None = None):
         return self.api.handle(method, path, query or {}, body or {}, auth or _admin())
@@ -342,14 +535,23 @@ class TestWebhooksApiV1(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "missing_permission")
         _, admin_hook, _ = self._call("POST", "/api/v1/webhooks", {"url": self.receiver.url})
         inbox_key = self._key(
-            {"webhook_read": True, "webhook_create": True, "webhook_update": True, "webhook_delete": True},
+            {
+                "webhook_read": True, "webhook_create": True, "webhook_update": True, "webhook_delete": True,
+                "message_read": True,
+            },
             scope={"kind": "inbox", "inbox_id": "agent@dirgha.mail"},
         )
-        status, own, _ = self._call("POST", "/api/v1/webhooks", {"url": self.receiver.url}, auth=inbox_key)
+        status, own, _ = self._call(
+            "POST", "/api/v1/webhooks", {"url": self.receiver.url, "event_types": ["message.received"]}, auth=inbox_key
+        )
         self.assertEqual(status, 201)
         self.assertEqual(own["inbox_ids"], ["agent@dirgha.mail"])
         with self.assertRaises(ApiError) as ctx:
-            self._call("POST", "/api/v1/webhooks", {"url": self.receiver.url, "inbox_ids": ["other@dirgha.mail"]}, auth=inbox_key)
+            self._call(
+                "POST", "/api/v1/webhooks",
+                {"url": self.receiver.url, "event_types": ["message.received"], "inbox_ids": ["other@dirgha.mail"]},
+                auth=inbox_key,
+            )
         self.assertEqual(ctx.exception.code, "forbidden")
         _, listing, _ = self._call("GET", "/api/v1/webhooks", auth=inbox_key)
         self.assertEqual([w["webhook_id"] for w in listing["webhooks"]], [own["webhook_id"]])
@@ -377,13 +579,73 @@ class TestWebhooksApiV1(unittest.TestCase):
         self.assertGreaterEqual(events["count"], 1)
         self.assertEqual(events["events"][0]["type"], "message.received")
         self.assertEqual(events["events"][0]["inbox_id"], "agent@dirgha.mail")
-        inbox_key = self._key({"webhook_read": True}, scope={"kind": "inbox", "inbox_id": "other@dirgha.mail"})
+        inbox_key = self._key(
+            {"webhook_read": True, "message_read": True}, scope={"kind": "inbox", "inbox_id": "other@dirgha.mail"}
+        )
         _, scoped, _ = self._call("GET", "/api/v1/events", auth=inbox_key)
         self.assertTrue(all(e["inbox_id"] == "other@dirgha.mail" for e in scoped["events"]))
         reader = self._key({"message_read": True})
         with self.assertRaises(ApiError) as ctx:
             self._call("GET", "/api/v1/events", auth=reader)
         self.assertEqual(ctx.exception.code, "missing_permission")
+
+    def test_event_permission_enforcement(self) -> None:
+        creator = self._key({"webhook_read": True, "webhook_create": True})
+        with self.assertRaises(ApiError) as ctx:
+            self._call(
+                "POST", "/api/v1/webhooks", {"url": self.receiver.url, "event_types": ["message.received"]}, auth=creator
+            )
+        self.assertEqual(ctx.exception.code, "missing_permission")
+        with self.assertRaises(ApiError) as ctx:
+            self._call("POST", "/api/v1/webhooks", {"url": self.receiver.url}, auth=creator)
+        self.assertEqual(ctx.exception.code, "missing_permission")
+        status, created, _ = self._call(
+            "POST", "/api/v1/webhooks", {"url": self.receiver.url, "event_types": ["webhook.test"]}, auth=creator
+        )
+        self.assertEqual(status, 201)
+        with self.assertRaises(ApiError) as ctx:
+            self._call(
+                "PATCH", f"/api/v1/webhooks/{created['webhook_id']}", {"event_types": ["security.*"]}, auth=creator
+            )
+        self.assertEqual(ctx.exception.code, "missing_permission")
+        self.assertEqual(self.store.webhooks.get(created["webhook_id"]).event_types, ["webhook.test"])
+        self.store.compose("evil@example.com", "agent@dirgha.mail", "Hello", INJECTION, folder="inbox")
+        self.store.compose("friend@example.com", "agent@dirgha.mail", "Hello", "body", folder="inbox")
+        _, events, _ = self._call("GET", "/api/v1/events", auth=creator)
+        self.assertEqual([e["type"] for e in events["events"]], [])
+        reader = self._key({"webhook_read": True, "message_read": True})
+        _, visible, _ = self._call("GET", "/api/v1/events", auth=reader)
+        types = {e["type"] for e in visible["events"]}
+        self.assertIn("message.received", types)
+        self.assertNotIn("message.received.held", types)
+        self.assertNotIn("security.held", types)
+
+    def test_unknown_patch_field_and_invalid_values_rejected(self) -> None:
+        _, created, _ = self._call("POST", "/api/v1/webhooks", {"url": self.receiver.url, "event_types": ["message.received"]})
+        wid = created["webhook_id"]
+        with self.assertRaises(ApiError) as ctx:
+            self._call("PATCH", f"/api/v1/webhooks/{wid}", {"nope": 1})
+        self.assertEqual(ctx.exception.code, "invalid_parameter")
+        with self.assertRaises(ApiError) as ctx:
+            self._call("PATCH", f"/api/v1/webhooks/{wid}", {"url": "https://example.com/v2", "enabled": "yes"})
+        self.assertEqual(ctx.exception.code, "invalid_parameter")
+        self.assertEqual(self.store.webhooks.get(wid).url, self.receiver.url)
+        with self.assertRaises(ApiError) as ctx:
+            self._call("POST", "/api/v1/webhooks", {"url": self.receiver.url, "inbox_ids": 123})
+        self.assertEqual(ctx.exception.code, "invalid_parameter")
+        with self.assertRaises(ApiError) as ctx:
+            self._call("POST", "/api/v1/webhooks", {"url": self.receiver.url, "headers": {"X-Machine-Mail-Signature": "x"}})
+        self.assertEqual(ctx.exception.code, "invalid_parameter")
+
+    def test_v1_delete_emits_message_deleted(self) -> None:
+        self.store.compose("friend@example.com", "agent@dirgha.mail", "Hello", "body", folder="inbox")
+        thread = self.store.threads[0]
+        status, _, _ = self._call("DELETE", f"/api/v1/inboxes/agent@dirgha.mail/threads/{thread['id']}")
+        self.assertEqual(status, 200)
+        deleted = [e for e in self.store.webhooks.events if e["type"] == "message.deleted"]
+        self.assertEqual(len(deleted), 1)
+        self.assertEqual(deleted[0]["inbox_id"], "agent@dirgha.mail")
+        self.assertEqual(deleted[0]["data"]["thread_id"], thread["id"])
 
     def test_webhooks_survive_reopen(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

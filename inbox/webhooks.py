@@ -6,27 +6,34 @@ Every event is also appended to a bounded in-memory log so clients can poll
 ``GET /api/v1/events`` instead of receiving webhooks.
 
 Delivery is asynchronous: :meth:`WebhookStore.dispatch` records a pending
-delivery and starts a daemon thread, so a slow or broken receiver never blocks
-mail handling. Each request is signed with HMAC-SHA256 over
+delivery and hands it to a bounded worker pool, so a slow or broken receiver
+never blocks mail handling. Each request is signed with HMAC-SHA256 over
 ``"{timestamp}.{body}"`` (``X-Machine-Mail-Signature: sha256=<hex>``) and
 carries ``X-Machine-Mail-Id``, ``X-Machine-Mail-Timestamp`` and
-``X-Machine-Mail-Event``. Failed deliveries retry with backoff; a subscription
-that keeps failing is disabled after ``INBOX_WEBHOOK_DISABLE_AFTER`` failed
-deliveries (default 10).
+``X-Machine-Mail-Event``; custom headers can never replace these managed
+headers. Destinations are checked at delivery time: loopback, private,
+link-local, multicast and reserved addresses are refused unless
+``INBOX_WEBHOOK_ALLOW_PRIVATE=1`` is set, and redirects are not followed.
+Failed deliveries retry with backoff; a subscription that keeps failing is
+disabled after ``INBOX_WEBHOOK_DISABLE_AFTER`` failed deliveries (default 10).
 """
 from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
 import secrets
+import socket
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -56,6 +63,51 @@ EVENT_TYPES: tuple[str, ...] = (
     "webhook.test",
 )
 
+#: Permissions a caller must hold to read or subscribe to each event type.
+_EVENT_PERMISSIONS: dict[str, frozenset[str]] = {
+    "message.received.spam": frozenset({"message_read", "label_spam_read"}),
+    "message.received.blocked": frozenset({"message_read", "label_blocked_read"}),
+    "message.received.unauthenticated": frozenset({"message_read", "label_unauthenticated_read"}),
+    "message.received.held": frozenset({"security_read"}),
+    "security.held": frozenset({"security_read"}),
+    "security.monitored": frozenset({"security_read"}),
+    "security.released": frozenset({"security_read"}),
+    "security.feedback": frozenset({"security_read"}),
+    "inbox.created": frozenset({"inbox_read"}),
+    "inbox.updated": frozenset({"inbox_read"}),
+    "inbox.deleted": frozenset({"inbox_read"}),
+    "api_key.created": frozenset({"api_key_read"}),
+    "api_key.revoked": frozenset({"api_key_read"}),
+    "webhook.test": frozenset(),
+}
+
+
+def event_permissions(event_type: str) -> frozenset[str]:
+    """Permissions needed to read or subscribe to one event type."""
+    if event_type in _EVENT_PERMISSIONS:
+        return _EVENT_PERMISSIONS[event_type]
+    if event_type.startswith("message.") or event_type.startswith("scheduled."):
+        return frozenset({"message_read"})
+    if event_type.startswith("security."):
+        return frozenset({"security_read"})
+    if event_type.startswith("guard."):
+        return frozenset({"guard_read"})
+    if event_type.startswith("inbox."):
+        return frozenset({"inbox_read"})
+    if event_type.startswith("api_key."):
+        return frozenset({"api_key_read"})
+    return frozenset()
+
+
+def pattern_permissions(pattern: str) -> frozenset[str]:
+    """Permissions needed for every event type a subscription pattern matches."""
+    needed: set[str] = set()
+    for event_type in EVENT_TYPES:
+        if event_matches(pattern, event_type):
+            needed |= event_permissions(event_type)
+    return frozenset(needed)
+
+
 MAX_EVENTS = 1000
 MAX_DELIVERIES = 50
 MAX_HEADERS = 10
@@ -64,10 +116,13 @@ MAX_DESCRIPTION = 500
 DEFAULT_ATTEMPTS = 3
 DEFAULT_TIMEOUT = 5.0
 DEFAULT_DISABLE_AFTER = 10
+MAX_WORKERS = 4
+MAX_PENDING = 100
 BACKOFF = (0.2, 0.5, 1.0, 2.0)
 USER_AGENT = "machine-mail-webhook/2"
 
 _HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+_MANAGED_HEADERS = frozenset({"host", "content-length", "content-type"})
 
 
 def _now(now: int | float | None = None) -> int:
@@ -88,6 +143,10 @@ def _env_float(name: str, default: float) -> float:
     except ValueError:
         return default
     return value if value > 0 else default
+
+
+def _allow_private() -> bool:
+    return (os.environ.get("INBOX_WEBHOOK_ALLOW_PRIVATE") or "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def event_matches(pattern: str, event_type: str) -> bool:
@@ -147,10 +206,11 @@ def validate_headers(value: Any) -> dict[str, str]:
     for key, item in value.items():
         if not isinstance(key, str) or not _HEADER_NAME_RE.match(key):
             raise ApiError("invalid_parameter", f"header name is not valid: {key!r}.")
+        lowered = key.lower()
+        if lowered in _MANAGED_HEADERS or lowered.startswith("x-machine-mail-"):
+            raise ApiError("invalid_parameter", f"header {key!r} is managed by the server.")
         if not isinstance(item, str) or len(item) > 1024 or "\r" in item or "\n" in item:
             raise ApiError("invalid_parameter", f"header value for {key!r} must be a single-line string of at most 1024 characters.")
-        if key.lower() in ("host", "content-length", "content-type"):
-            raise ApiError("invalid_parameter", f"header {key!r} is managed by the server.")
         out[key] = item
     return out
 
@@ -170,6 +230,45 @@ def validate_inbox_ids(value: Any) -> list[str]:
         if item not in out:
             out.append(item)
     return out
+
+
+def check_destination(url: str) -> str | None:
+    """Return an error string when ``url`` points at a disallowed destination."""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        host = parsed.hostname or ""
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError as exc:
+        return f"invalid url: {exc}"
+    if not host:
+        return "url has no host"
+    if _allow_private():
+        return None
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        return f"cannot resolve {host}: {exc}"
+    for info in infos:
+        raw = info[4][0]
+        try:
+            ip = ipaddress.ip_address(str(raw).split("%", 1)[0])
+        except ValueError:
+            return f"unresolvable address {raw}"
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        ):
+            return f"destination {ip} is not allowed"
+    return None
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        raise urllib.error.HTTPError(req.full_url, code, "redirects are not followed", headers, fp)
 
 
 def sign_delivery(secret: str, timestamp: int | str, body: bytes) -> str:
@@ -270,14 +369,18 @@ class WebhookStore:
     """Snapshot-backed webhook subscriptions, deliveries and the event log."""
 
     def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._executor: ThreadPoolExecutor | None = None
+        self._pending = 0
         self.subscriptions: dict[str, WebhookRecord] = {}
         self.events: list[dict[str, Any]] = []
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "subscriptions": [w.to_dict(include_secret=True) for w in self.subscriptions.values()],
-            "events": list(self.events[-MAX_EVENTS:]),
-        }
+        with self._lock:
+            return {
+                "subscriptions": [w.to_dict(include_secret=True) for w in self.subscriptions.values()],
+                "events": list(self.events[-MAX_EVENTS:]),
+            }
 
     @classmethod
     def from_dict(cls, data: Any) -> "WebhookStore":
@@ -312,46 +415,50 @@ class WebhookStore:
         clean_headers = validate_headers(headers)
         if not isinstance(enabled, bool):
             raise ApiError("invalid_parameter", "enabled must be a boolean.")
-        if cid is not None:
-            for existing in self.subscriptions.values():
-                if existing.client_id == cid:
-                    same = (
-                        existing.url == clean_url
-                        and existing.event_types == types
-                        and existing.inbox_ids == inboxes
-                        and existing.description == description
-                        and existing.headers == clean_headers
-                    )
-                    if same:
-                        return existing, None
-                    raise ApiError("conflict", f"client_id {cid!r} was already used for a different webhook.")
-        ts = _now(now)
-        webhook_id = f"wh_{uuid.uuid4().hex[:20]}"
-        secret = f"whsec_{secrets.token_hex(24)}"
-        rec = WebhookRecord(
-            webhook_id=webhook_id,
-            url=clean_url,
-            event_types=types,
-            inbox_ids=inboxes,
-            description=description,
-            headers=clean_headers,
-            secret=secret,
-            enabled=enabled,
-            client_id=cid,
-            created_at=ts,
-            updated_at=ts,
-        )
-        self.subscriptions[webhook_id] = rec
-        return rec, secret
+        with self._lock:
+            if cid is not None:
+                for existing in self.subscriptions.values():
+                    if existing.client_id == cid:
+                        same = (
+                            existing.url == clean_url
+                            and existing.event_types == types
+                            and existing.inbox_ids == inboxes
+                            and existing.description == description
+                            and existing.headers == clean_headers
+                            and existing.enabled == enabled
+                        )
+                        if same:
+                            return existing, None
+                        raise ApiError("conflict", f"client_id {cid!r} was already used for a different webhook.")
+            ts = _now(now)
+            webhook_id = f"wh_{uuid.uuid4().hex[:20]}"
+            secret = f"whsec_{secrets.token_hex(24)}"
+            rec = WebhookRecord(
+                webhook_id=webhook_id,
+                url=clean_url,
+                event_types=types,
+                inbox_ids=inboxes,
+                description=description,
+                headers=clean_headers,
+                secret=secret,
+                enabled=enabled,
+                client_id=cid,
+                created_at=ts,
+                updated_at=ts,
+            )
+            self.subscriptions[webhook_id] = rec
+            return rec, secret
 
     def get(self, webhook_id: str) -> WebhookRecord:
-        rec = self.subscriptions.get(str(webhook_id or ""))
+        with self._lock:
+            rec = self.subscriptions.get(str(webhook_id or ""))
         if rec is None:
             raise ApiError("not_found", f"Webhook {webhook_id!r} was not found.")
         return rec
 
     def list(self) -> list[WebhookRecord]:
-        return sorted(self.subscriptions.values(), key=lambda w: (w.created_at, w.webhook_id))
+        with self._lock:
+            return sorted(self.subscriptions.values(), key=lambda w: (w.created_at, w.webhook_id))
 
     def update(self, webhook_id: str, changes: dict[str, Any], *, now: int | None = None) -> WebhookRecord:
         rec = self.get(webhook_id)
@@ -361,32 +468,39 @@ class WebhookStore:
             raise ApiError("invalid_parameter", f"Unknown field(s): {', '.join(sorted(unknown))}.")
         if not changes:
             raise ApiError("invalid_request", "An update must include at least one field.")
-        if "url" in changes:
-            rec.url = validate_url(changes["url"])
-        if "event_types" in changes:
-            rec.event_types = validate_event_types(changes["event_types"])
-        if "inbox_ids" in changes:
-            rec.inbox_ids = validate_inbox_ids(changes["inbox_ids"])
+        # Validate every field before mutating anything (atomic update).
+        new_url = validate_url(changes["url"]) if "url" in changes else rec.url
+        new_types = validate_event_types(changes["event_types"]) if "event_types" in changes else rec.event_types
+        new_inboxes = validate_inbox_ids(changes["inbox_ids"]) if "inbox_ids" in changes else rec.inbox_ids
+        new_description = rec.description
         if "description" in changes:
             value = changes["description"]
             if not isinstance(value, str) or len(value) > MAX_DESCRIPTION:
                 raise ApiError("invalid_parameter", f"description must be a string of at most {MAX_DESCRIPTION} characters.")
-            rec.description = value
-        if "headers" in changes:
-            rec.headers = validate_headers(changes["headers"])
+            new_description = value
+        new_headers = validate_headers(changes["headers"]) if "headers" in changes else rec.headers
+        new_enabled = rec.enabled
         if "enabled" in changes:
             if not isinstance(changes["enabled"], bool):
                 raise ApiError("invalid_parameter", "enabled must be a boolean.")
-            rec.enabled = changes["enabled"]
+            new_enabled = changes["enabled"]
+        with self._lock:
+            rec.url = new_url
+            rec.event_types = new_types
+            rec.inbox_ids = new_inboxes
+            rec.description = new_description
+            rec.headers = new_headers
+            rec.enabled = new_enabled
             if rec.enabled:
                 rec.disabled_at = None
                 rec.failure_count = 0
-        rec.updated_at = _now(now)
+            rec.updated_at = _now(now)
         return rec
 
     def delete(self, webhook_id: str) -> WebhookRecord:
         rec = self.get(webhook_id)
-        del self.subscriptions[rec.webhook_id]
+        with self._lock:
+            self.subscriptions.pop(rec.webhook_id, None)
         return rec
 
     # ---- events -----------------------------------------------------------
@@ -401,9 +515,10 @@ class WebhookStore:
             "inbox_id": inbox_id,
             "data": dict(data),
         }
-        self.events.append(event)
-        if len(self.events) > MAX_EVENTS:
-            del self.events[:-MAX_EVENTS]
+        with self._lock:
+            self.events.append(event)
+            if len(self.events) > MAX_EVENTS:
+                del self.events[:-MAX_EVENTS]
         return event
 
     def list_events(
@@ -414,12 +529,16 @@ class WebhookStore:
         limit: int = 50,
         before: int | None = None,
         after: int | None = None,
+        allowed_types: set[str] | None = None,
     ) -> list[dict[str, Any]]:
-        items = list(self.events)
+        with self._lock:
+            items = list(self.events)
         if type:
             items = [e for e in items if event_matches(type, str(e.get("type") or "")) or e.get("type") == type]
         if inbox_id:
             items = [e for e in items if e.get("inbox_id") == inbox_id]
+        if allowed_types is not None:
+            items = [e for e in items if e.get("type") in allowed_types]
         if before is not None:
             items = [e for e in items if int(e.get("created_at") or 0) < before]
         if after is not None:
@@ -428,6 +547,11 @@ class WebhookStore:
         return items[:limit]
 
     # ---- delivery ---------------------------------------------------------
+    def _executor_locked(self) -> ThreadPoolExecutor:
+        if self._executor is None:
+            self._executor = ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="webhook")
+        return self._executor
+
     def dispatch(
         self,
         event_type: str,
@@ -452,31 +576,34 @@ class WebhookStore:
         limit = disable_after if disable_after is not None else _env_int("INBOX_WEBHOOK_DISABLE_AFTER", DEFAULT_DISABLE_AFTER)
         delays = backoff if backoff is not None else BACKOFF
         delivery_ids: list[str] = []
-        for rec in list(self.subscriptions.values()):
-            if not rec.matches(event_type, inbox_id):
-                continue
-            delivery = {
-                "delivery_id": f"dlv_{uuid.uuid4().hex[:20]}",
-                "event_id": event_id,
-                "event_type": event_type,
-                "status": "pending",
-                "attempts": 0,
-                "response_status": None,
-                "error": None,
-                "created_at": created_at,
-                "delivered_at": None,
-            }
-            rec.deliveries.append(delivery)
-            if len(rec.deliveries) > MAX_DELIVERIES:
-                del rec.deliveries[:-MAX_DELIVERIES]
-            delivery_ids.append(delivery["delivery_id"])
-            thread = threading.Thread(
-                target=_deliver,
-                args=(rec, delivery, raw, created_at, persist, attempts, wait, limit, delays),
-                daemon=True,
-                name=f"webhook-{rec.webhook_id}",
-            )
-            thread.start()
+        with self._lock:
+            targets = [rec for rec in self.subscriptions.values() if rec.matches(event_type, inbox_id)]
+            for rec in targets:
+                delivery = {
+                    "delivery_id": f"dlv_{uuid.uuid4().hex[:20]}",
+                    "event_id": event_id,
+                    "event_type": event_type,
+                    "status": "pending",
+                    "attempts": 0,
+                    "response_status": None,
+                    "error": None,
+                    "created_at": created_at,
+                    "delivered_at": None,
+                }
+                rec.deliveries.append(delivery)
+                if len(rec.deliveries) > MAX_DELIVERIES:
+                    del rec.deliveries[:-MAX_DELIVERIES]
+                delivery_ids.append(delivery["delivery_id"])
+                if self._pending >= MAX_PENDING:
+                    delivery["status"] = "failed"
+                    delivery["error"] = "delivery queue full"
+                    rec.last_status = "failed"
+                    continue
+                self._pending += 1
+                executor = self._executor_locked()
+                executor.submit(
+                    _deliver, self, rec, delivery, raw, created_at, persist, attempts, wait, limit, delays
+                )
         return delivery_ids
 
     def send_test(
@@ -513,27 +640,34 @@ class WebhookStore:
         delivery["error"] = error
         delivery["status"] = "success" if error is None else "failed"
         delivery["delivered_at"] = _now() if error is None else None
-        rec.deliveries.append(delivery)
-        if len(rec.deliveries) > MAX_DELIVERIES:
-            del rec.deliveries[:-MAX_DELIVERIES]
-        rec.last_delivery_at = ts
-        rec.last_status = delivery["status"]
+        with self._lock:
+            rec.deliveries.append(delivery)
+            if len(rec.deliveries) > MAX_DELIVERIES:
+                del rec.deliveries[:-MAX_DELIVERIES]
+            rec.last_delivery_at = ts
+            rec.last_status = delivery["status"]
         return delivery
 
 
 def _post(rec: WebhookRecord, delivery: dict[str, Any], raw: bytes, timestamp: int, timeout: float) -> tuple[int | None, str | None]:
-    headers = {
-        "Content-Type": "application/json",
-        "User-Agent": USER_AGENT,
-        "X-Machine-Mail-Id": delivery["delivery_id"],
-        "X-Machine-Mail-Event": delivery["event_type"],
-        "X-Machine-Mail-Timestamp": str(timestamp),
-        "X-Machine-Mail-Signature": sign_delivery(rec.secret, timestamp, raw),
-    }
-    headers.update(rec.headers)
+    blocked = check_destination(rec.url)
+    if blocked is not None:
+        return None, f"destination not allowed: {blocked}"
+    headers = dict(rec.headers)
+    headers.update(
+        {
+            "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
+            "X-Machine-Mail-Id": delivery["delivery_id"],
+            "X-Machine-Mail-Event": delivery["event_type"],
+            "X-Machine-Mail-Timestamp": str(timestamp),
+            "X-Machine-Mail-Signature": sign_delivery(rec.secret, timestamp, raw),
+        }
+    )
     request = urllib.request.Request(rec.url, data=raw, headers=headers, method="POST")
+    opener = urllib.request.build_opener(_NoRedirect())
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with opener.open(request, timeout=timeout) as response:
             response.read(1024)
             status = int(getattr(response, "status", 200) or 200)
             if 200 <= status < 300:
@@ -546,6 +680,7 @@ def _post(rec: WebhookRecord, delivery: dict[str, Any], raw: bytes, timestamp: i
 
 
 def _deliver(
+    store: WebhookStore,
     rec: WebhookRecord,
     delivery: dict[str, Any],
     raw: bytes,
@@ -556,33 +691,38 @@ def _deliver(
     disable_after: int,
     backoff: tuple[float, ...],
 ) -> None:
-    status: int | None = None
-    error: str | None = None
-    attempts = 0
-    for attempt in range(max(1, max_attempts)):
-        attempts = attempt + 1
-        status, error = _post(rec, delivery, raw, timestamp, timeout)
-        if error is None:
-            break
-        if attempt + 1 < max_attempts:
-            delay = backoff[min(attempt, len(backoff) - 1)] if backoff else 0.2
-            time.sleep(delay)
-    delivery["attempts"] = attempts
-    delivery["response_status"] = status
-    delivery["error"] = error
-    delivery["status"] = "success" if error is None else "failed"
-    delivery["delivered_at"] = _now() if error is None else None
-    rec.last_delivery_at = _now()
-    rec.last_status = delivery["status"]
-    if error is None:
-        rec.failure_count = 0
-    else:
-        rec.failure_count += 1
-        if rec.failure_count >= disable_after and rec.enabled:
-            rec.enabled = False
-            rec.disabled_at = _now()
-    if persist is not None:
-        try:
-            persist()
-        except Exception:  # noqa: BLE001 - persistence is best effort from a delivery thread
-            pass
+    try:
+        status: int | None = None
+        error: str | None = None
+        attempts = 0
+        for attempt in range(max(1, max_attempts)):
+            attempts = attempt + 1
+            status, error = _post(rec, delivery, raw, timestamp, timeout)
+            if error is None:
+                break
+            if attempt + 1 < max_attempts:
+                delay = backoff[min(attempt, len(backoff) - 1)] if backoff else 0.2
+                time.sleep(delay)
+        with store._lock:
+            delivery["attempts"] = attempts
+            delivery["response_status"] = status
+            delivery["error"] = error
+            delivery["status"] = "success" if error is None else "failed"
+            delivery["delivered_at"] = _now() if error is None else None
+            rec.last_delivery_at = _now()
+            rec.last_status = delivery["status"]
+            if error is None:
+                rec.failure_count = 0
+            else:
+                rec.failure_count += 1
+                if rec.failure_count >= disable_after and rec.enabled:
+                    rec.enabled = False
+                    rec.disabled_at = _now()
+        if persist is not None:
+            try:
+                persist()
+            except Exception:  # noqa: BLE001 - persistence is best effort from a delivery thread
+                pass
+    finally:
+        with store._lock:
+            store._pending = max(0, store._pending - 1)

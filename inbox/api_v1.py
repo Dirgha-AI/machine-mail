@@ -34,6 +34,13 @@ from .inboxes import (
     validate_address,
 )
 from .store import address_keys, message_labels, thread_labels, thread_recipients, thread_senders
+from .webhooks import (
+    EVENT_TYPES,
+    event_permissions,
+    pattern_permissions,
+    validate_event_types,
+    validate_inbox_ids,
+)
 
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 100
@@ -269,6 +276,23 @@ class ApiV1:
         inbox = self.store.inboxes.get(ref)
         self._require(auth, permission, inbox)
         return inbox
+
+    def _check_event_permissions(self, auth: AuthContext, patterns: list[str]) -> None:
+        """Refuse a subscription whose event types expose data the key cannot read."""
+        if auth.is_admin:
+            return
+        key = auth.key
+        if key is None:
+            raise ApiError("unauthorized")
+        effective = self.store.inboxes.effective_permissions(key)
+        for pattern in patterns:
+            missing = pattern_permissions(pattern) - effective
+            if missing:
+                raise ApiError(
+                    "missing_permission",
+                    f"Subscribing to {pattern!r} requires: {', '.join(sorted(missing))}.",
+                    fix="Grant the matching read permissions or subscribe to narrower event types.",
+                )
 
     def _visible_labels(self, auth: AuthContext) -> set[str]:
         """System labels this caller may see (admins see all)."""
@@ -902,22 +926,22 @@ class ApiV1:
 
     def create_webhook(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, Any]:
         self._require(auth, "webhook_create")
-        inbox_ids = body.get("inbox_ids")
+        inbox_ids = validate_inbox_ids(body.get("inbox_ids"))
         if not auth.is_admin:
             key = auth.key
             assert key is not None
             if key.scope.get("kind") == "inbox":
                 own = str(key.scope.get("inbox_id") or "").lower()
-                requested = [str(i).strip().lower() for i in (inbox_ids or [])] if isinstance(inbox_ids, list) else []
-                if requested and requested != [own]:
+                if inbox_ids and inbox_ids != [own]:
                     raise ApiError("forbidden", "An inbox-scoped key can only create webhooks for its own inbox.")
                 inbox_ids = [own]
-        for ref in inbox_ids or []:
-            if isinstance(ref, str) and ref.strip():
-                self.store.inboxes.get(ref.strip())
+        for ref in inbox_ids:
+            self.store.inboxes.get(ref)
+        patterns = validate_event_types(body.get("event_types"))
+        self._check_event_permissions(auth, patterns)
         rec, secret = self.store.webhooks.create(
             url=body.get("url"),
-            event_types=body.get("event_types"),
+            event_types=patterns,
             inbox_ids=inbox_ids,
             description=body.get("description") or "",
             headers=body.get("headers"),
@@ -934,19 +958,23 @@ class ApiV1:
 
     def update_webhook(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], webhook_id: str) -> tuple[int, Any]:
         rec = self._webhook(auth, webhook_id, "webhook_update")
-        changes = {k: v for k, v in body.items() if k in ("url", "event_types", "inbox_ids", "description", "headers", "enabled")}
+        changes = dict(body)
         if "inbox_ids" in changes:
+            inbox_ids = validate_inbox_ids(changes["inbox_ids"])
             if not auth.is_admin:
                 key = auth.key
                 assert key is not None
                 if key.scope.get("kind") == "inbox":
                     own = str(key.scope.get("inbox_id") or "").lower()
-                    requested = [str(i).strip().lower() for i in (changes["inbox_ids"] or [])] if isinstance(changes["inbox_ids"], list) else []
-                    if requested != [own]:
+                    if inbox_ids != [own]:
                         raise ApiError("forbidden", "An inbox-scoped key can only scope webhooks to its own inbox.")
-            for ref in changes["inbox_ids"] or []:
-                if isinstance(ref, str) and ref.strip():
-                    self.store.inboxes.get(ref.strip())
+            for ref in inbox_ids:
+                self.store.inboxes.get(ref)
+            changes["inbox_ids"] = inbox_ids
+        if "event_types" in changes:
+            patterns = validate_event_types(changes["event_types"])
+            self._check_event_permissions(auth, patterns)
+            changes["event_types"] = patterns
         rec = self.store.webhooks.update(webhook_id, changes)
         self.store._persist()
         return 200, rec.to_dict()
@@ -975,13 +1003,21 @@ class ApiV1:
         before = parse_timestamp(_first(query, "before") or None, "before")
         after = parse_timestamp(_first(query, "after") or None, "after")
         inbox_id = _first(query, "inbox_id") or None
+        allowed_types: set[str] | None = None
         if not auth.is_admin:
             key = auth.key
             assert key is not None
             if key.scope.get("kind") == "inbox":
                 inbox_id = str(key.scope.get("inbox_id") or "")
+            effective = self.store.inboxes.effective_permissions(key)
+            allowed_types = {t for t in EVENT_TYPES if event_permissions(t) <= effective}
         events = self.store.webhooks.list_events(
-            type=_first(query, "type") or None, inbox_id=inbox_id, limit=limit, before=before, after=after
+            type=_first(query, "type") or None,
+            inbox_id=inbox_id,
+            limit=limit,
+            before=before,
+            after=after,
+            allowed_types=allowed_types,
         )
         return 200, {"count": len(events), "events": events}
 
