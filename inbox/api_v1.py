@@ -491,6 +491,29 @@ class ApiV1:
         threads.sort(key=lambda t: (int(t.get("created_at") or 0), str(t.get("id") or "")), reverse=True)
         return threads
 
+    def _org_visible_thread_messages(
+        self, auth: AuthContext, thread: dict[str, Any], include: dict[str, bool]
+    ) -> list[dict[str, Any]]:
+        """Messages of a thread visible through an organization-wide route.
+
+        An organization key or administrator is authorized for every inbox in
+        the organization, so every message of the thread is a candidate (still
+        filtered per message by restricted-label visibility). An inbox-scoped
+        key sees only the messages that address its own inbox.
+        """
+        if not auth.is_admin:
+            key = auth.key
+            assert key is not None
+            if key.scope.get("kind") == "inbox":
+                inbox = self.store.inboxes.get(str(key.scope.get("inbox_id") or ""))
+                return self._visible_thread_messages(auth, inbox, thread, include)
+        out: list[dict[str, Any]] = []
+        for message in thread.get("messages") or []:
+            if self._message_hidden(auth, message_labels(thread, message), include):
+                continue
+            out.append(message)
+        return out
+
     def _find_message(self, inbox: InboxRecord, message_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
         found = self.store.find_message(message_id)
         if found is None:
@@ -1141,7 +1164,7 @@ class ApiV1:
                     inbox = self.store.inboxes.ensure_default()
             else:
                 inbox = self._inbox_for_thread(thread)
-            messages = self._visible_thread_messages(auth, inbox, thread, include)
+            messages = self._org_visible_thread_messages(auth, thread, include)
             if not messages:
                 continue
             visible.append((thread, inbox, messages))
@@ -1174,9 +1197,11 @@ class ApiV1:
             if not auth.is_admin:
                 key = auth.key
                 assert key is not None
-                if key.scope.get("kind") == "inbox" and not self._thread_in_inbox(thread, inbox):
-                    continue
-            messages = self._visible_thread_messages(auth, inbox, thread, include)
+                if key.scope.get("kind") == "inbox":
+                    inbox = self.store.inboxes.get(str(key.scope.get("inbox_id") or ""))
+                    if not self._thread_in_inbox(thread, inbox):
+                        continue
+            messages = self._org_visible_thread_messages(auth, thread, include)
             if not messages:
                 continue
             if q:
@@ -1215,10 +1240,12 @@ class ApiV1:
         if not auth.is_admin:
             key = auth.key
             assert key is not None
-            if key.scope.get("kind") == "inbox" and not self._thread_in_inbox(thread, inbox):
-                raise ApiError("not_found", f"Thread {thread_id!r} was not found.")
+            if key.scope.get("kind") == "inbox":
+                inbox = self.store.inboxes.get(str(key.scope.get("inbox_id") or ""))
+                if not self._thread_in_inbox(thread, inbox):
+                    raise ApiError("not_found", f"Thread {thread_id!r} was not found.")
         include = self._include_flags(query)
-        messages = self._visible_thread_messages(auth, inbox, thread, include)
+        messages = self._org_visible_thread_messages(auth, thread, include)
         if (thread.get("messages") or []) and not messages:
             raise ApiError("not_found", f"Thread {thread_id!r} was not found.")
         return 200, self._thread_view(inbox, thread, messages, include_messages=True)

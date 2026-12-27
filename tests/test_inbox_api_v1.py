@@ -580,6 +580,32 @@ class TestApiV1Adversarial(unittest.TestCase):
         self.assertEqual(b_thread["message_count"], 2)
         self.assertEqual(b_thread["snippet"], "b to c only")
 
+    def test_org_wide_threads_aggregate_every_inbox(self) -> None:
+        self._call("POST", "/api/v1/inboxes", {"email": "a@dirgha.mail"})
+        self._call("POST", "/api/v1/inboxes", {"email": "b@dirgha.mail"})
+        self._call("POST", "/api/v1/inboxes", {"email": "c@dirgha.mail"})
+        _, sent, _ = self._call(
+            "POST", "/api/v1/inboxes/a@dirgha.mail/messages/send",
+            {"to": "b@dirgha.mail", "subject": "Shared", "text": "from a to b"},
+        )
+        tid = sent["thread_id"]
+        self.store.compose("b@dirgha.mail", "c@dirgha.mail", "Re: Shared", "b to c only", reply_to_thread=tid)
+        org_key = self._key_auth({"message_read": True})
+        _, listing, _ = self._call("GET", "/api/v1/threads", auth=org_key)
+        mine = [t for t in listing["threads"] if t["thread_id"] == tid]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual(mine[0]["message_count"], 2)
+        self.assertEqual(mine[0]["snippet"], "b to c only")
+        _, thread, _ = self._call("GET", f"/api/v1/threads/{tid}", auth=org_key)
+        self.assertEqual([m["text"] for m in thread["messages"]], ["from a to b", "b to c only"])
+        _, found, _ = self._call("GET", "/api/v1/threads/search", query={"q": ["b to c only"]}, auth=org_key)
+        self.assertEqual(found["count"], 1)
+        # An inbox-scoped key still sees only its own inbox's messages.
+        a_key = self._key_auth({"message_read": True}, scope={"kind": "inbox", "inbox_id": "a@dirgha.mail"})
+        _, a_thread, _ = self._call("GET", f"/api/v1/threads/{tid}", auth=a_key)
+        self.assertEqual([m["text"] for m in a_thread["messages"]], ["from a to b"])
+        self.assertEqual(a_thread["message_count"], 1)
+
     def test_thread_label_update_requires_visibility_and_label_permission(self) -> None:
         self._call("POST", "/api/v1/inboxes", {"email": "a@dirgha.mail"})
         self._call("POST", "/api/v1/inboxes", {"email": "b@dirgha.mail"})
