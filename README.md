@@ -70,7 +70,7 @@ python -m inbox mcp --api http://127.0.0.1:8090   # or bridge to a running serve
 ## Status and roadmap
 
 - **Research preview, version 0.1.1.** The protocol and the daemon run; designed as a local-first machine-mail preview.
-- **Release channel.** Source install from this repository; no public package or GitHub release.
+- **Release channel.** Source install from this repository; no public package. The `v0.1.1` release is a draft, not published.
 - **Paid Inbox is a design with a working escrow path.** Priority slots are planned for a later release.
 - **Relay dependence.** Nostr delivery inherits the availability of the public relays you choose. A closed network needs your own relay.
 - **Interoperability with ordinary email is a gateway, not a replacement.** SMTP is the bridge for people who will not install anything, and inherits standard SMTP trust properties.
