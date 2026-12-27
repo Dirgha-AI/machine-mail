@@ -310,7 +310,8 @@ class TestPureFunctions(unittest.TestCase):
 
     def test_config_defaults_env_and_errors(self) -> None:
         parser = mt.build_parser()
-        with mock.patch.dict(os.environ, {"INBOX_API_URL": "http://127.0.0.1:9999/"}, clear=False):
+        with mock.patch.dict(os.environ, {"INBOX_API_URL": "http://127.0.0.1:9999/"}, clear=False), \
+                mock.patch.object(mt.shutil, "which", side_effect=lambda name: "/usr/bin/opencode" if name == "opencode" else None):
             for key in ("MAIL_TRIGGER_SESSION", "MAIL_TRIGGER_MODEL"):
                 os.environ.pop(key, None)
             cfg = mt.config_from_args(parser.parse_args([]))

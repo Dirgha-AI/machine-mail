@@ -60,7 +60,7 @@ python -m inbox serve --port 8090
 
 Optional console login: `INBOX_CONSOLE_PASSWORD=change-me python -m inbox serve --port 8090`. Unset, the server keeps its loopback-only behaviour.
 
-From an agent, over MCP:
+From an agent, over MCP (a **24-tool MCP** server):
 
 ```bash
 python -m inbox mcp                               # 24 tools over stdio
