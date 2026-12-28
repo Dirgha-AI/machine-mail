@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/assets/machine-mail-banner.png" alt="Dirgha Mail: did:key identity, sealed envelopes and a policy gate before mail reaches a model" width="100%">
+  <img src="docs/assets/machine-mail-banner.png" alt="Dirgha Mail: an agent's own keys are its address, and a gate decides what reaches the model" width="100%">
 </div>
 
 <h1 align="center">Dirgha Mail (machine-mail)</h1>
