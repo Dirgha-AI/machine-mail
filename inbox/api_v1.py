@@ -47,6 +47,7 @@ LABEL_PERMISSIONS: dict[str, str] = {
     "blocked": "label_blocked_read",
     "unauthenticated": "label_unauthenticated_read",
     "trash": "label_trash_read",
+    "held": "security_read",
 }
 
 
@@ -242,6 +243,7 @@ class ApiV1:
 
     def __init__(self, store: Any) -> None:
         self.store = store
+        self.auth: AuthContext | None = None
 
     # ---- auth / permission helpers ---------------------------------------
     def _require(self, auth: AuthContext, permission: str, inbox: InboxRecord | None = None) -> None:
@@ -288,6 +290,12 @@ class ApiV1:
         """Refuse to mutate a restricted system label the caller cannot see."""
         visible = self._visible_labels(auth)
         for label in labels:
+            if label == "held":
+                raise ApiError(
+                    "forbidden",
+                    "The held label is managed by the security release endpoint.",
+                    fix="Use POST /api/v1/inboxes/{inbox_id}/messages/{message_id}/security/release to release a held message.",
+                )
             if label in LABEL_PERMISSIONS and label not in visible:
                 raise ApiError(
                     "missing_permission",
@@ -301,6 +309,7 @@ class ApiV1:
             "blocked": _flag(query, "include_blocked"),
             "unauthenticated": _flag(query, "include_unauthenticated"),
             "trash": _flag(query, "include_trash"),
+            "held": _flag(query, "include_held"),
         }
 
     def _message_hidden(self, auth: AuthContext, labels: list[str], include: dict[str, bool]) -> bool:
@@ -316,6 +325,22 @@ class ApiV1:
         out = inbox.to_dict()
         out.pop("request_fingerprint", None)
         return out
+
+    def _has_security_read(self, auth: AuthContext) -> bool:
+        if auth.is_admin:
+            return True
+        key = auth.key
+        return key is not None and self.store.inboxes.has_permission(key, "security_read")
+
+    def _security_view(self, message: dict[str, Any]) -> dict[str, Any] | None:
+        auth = getattr(self, "auth", None)
+        if auth is not None and not self._has_security_read(auth):
+            return None
+        rec = self.store.security.get(str(message.get("id") or ""))
+        if rec is not None:
+            return rec.to_dict()
+        legacy = message.get("security")
+        return dict(legacy) if isinstance(legacy, dict) else None
 
     def _message_view(self, inbox: InboxRecord, thread: dict[str, Any], message: dict[str, Any]) -> dict[str, Any]:
         labels = message_labels(thread, message)
@@ -339,7 +364,7 @@ class ApiV1:
             "timestamp": _iso(message.get("created_at") or thread.get("created_at")),
             "created_at": int(message.get("created_at") or thread.get("created_at") or 0),
             "attachments": _attachment_views(message),
-            "security": message.get("security"),
+            "security": self._security_view(message),
             "in_reply_to": message.get("in_reply_to"),
             "references": list(message.get("references") or []),
             "headers": dict(message.get("headers") or {}),
@@ -573,6 +598,7 @@ class ApiV1:
         auth: AuthContext,
     ) -> tuple[int, Any, dict[str, str]]:
         method = method.upper()
+        self.auth = auth
         segments = [unquote(s) for s in path.strip("/").split("/") if s]
         if segments[:2] != ["api", "v1"]:
             raise ApiError("not_found", "Unknown route.")
@@ -837,6 +863,65 @@ class ApiV1:
         rec = self.store.lists.remove(direction, type, entry, scope="inbox", inbox_id=inbox.inbox_id)
         self.store._persist()
         return 200, {"ok": True, "removed": rec.to_dict()}
+
+    # ---- security verdicts ------------------------------------------------
+    def get_security_verdict(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "security_read")
+        self._find_message(inbox, message_id)
+        rec = self.store.security.get(message_id)
+        if rec is None:
+            raise ApiError("not_found", f"No security verdict for message {message_id!r}.")
+        return 200, rec.to_dict()
+
+    def release_message(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "security_release")
+        thread, _message = self._find_message(inbox, message_id)
+        reason = body.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ApiError("missing_parameter", "reason is required to release a held message.")
+        reason = reason.strip()
+        if len(reason) > 1000:
+            raise ApiError("invalid_parameter", "reason is limited to 1000 characters.")
+        rec = self.store.security.release(message_id, reason=reason, actor=auth.actor)
+        self.store.update_message_labels(thread["id"], message_id, remove=["held"])
+        self.store._event(thread["id"], "security_release", f"released {message_id}: {reason}")
+        self.store._persist()
+        return 200, {"ok": True, "verdict": rec.to_dict()}
+
+    def submit_security_feedback(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "security_feedback")
+        self._find_message(inbox, message_id)
+        note = body.get("note")
+        if note is None:
+            note = ""
+        if not isinstance(note, str) or len(note) > 1000:
+            raise ApiError("invalid_parameter", "note must be a string of at most 1000 characters.")
+        rec = self.store.security.add_feedback(
+            message_id, type=str(body.get("type") or ""), note=note, actor=auth.actor
+        )
+        self.store._persist()
+        return 200, {"ok": True, "verdict": rec.to_dict()}
+
+    def _security_events_payload(self, query: dict[str, list[str]], *, inbox_id: str | None) -> tuple[int, Any]:
+        limit = _limit(query)
+        before = parse_timestamp(_first(query, "before") or None, "before")
+        etype = _first(query, "type") or None
+        events = self.store.security.list_events(inbox_id=inbox_id, type=etype, limit=limit, before=before)
+        return 200, {"count": len(events), "events": events}
+
+    def list_security_events(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, Any]:
+        self._require(auth, "security_read")
+        inbox_id = None
+        if not auth.is_admin:
+            key = auth.key
+            assert key is not None
+            if key.scope.get("kind") == "inbox":
+                inbox_id = str(key.scope.get("inbox_id") or "")
+        return self._security_events_payload(query, inbox_id=inbox_id)
+
+    def list_inbox_security_events(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str) -> tuple[int, Any]:
+        inbox = self._inbox(auth, inbox_id, "security_read")
+        return self._security_events_payload(query, inbox_id=inbox.inbox_id)
 
     # ---- messages ---------------------------------------------------------
     def list_messages(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str) -> tuple[int, Any]:
@@ -1383,6 +1468,11 @@ ROUTES: tuple[tuple[str, str, str], ...] = (
     ("POST", "inboxes/{inbox_id}/lists/{direction}/{type}", "add_inbox_entry"),
     ("GET", "inboxes/{inbox_id}/lists/{direction}/{type}/{entry}", "get_inbox_entry"),
     ("DELETE", "inboxes/{inbox_id}/lists/{direction}/{type}/{entry}", "remove_inbox_entry"),
+    ("GET", "security/events", "list_security_events"),
+    ("GET", "inboxes/{inbox_id}/security/events", "list_inbox_security_events"),
+    ("GET", "inboxes/{inbox_id}/messages/{message_id}/security", "get_security_verdict"),
+    ("POST", "inboxes/{inbox_id}/messages/{message_id}/security/release", "release_message"),
+    ("POST", "inboxes/{inbox_id}/messages/{message_id}/security/feedback", "submit_security_feedback"),
     ("GET", "inboxes/{inbox_id}/messages", "list_messages"),
     ("GET", "inboxes/{inbox_id}/messages/search", "search_messages"),
     ("POST", "inboxes/{inbox_id}/messages/send", "send_message"),
