@@ -59,6 +59,8 @@ from .inbound import quarantine_decision, verify_inbound
 from .mailgw import (
     _is_local_address,
     _message_payload,
+    _reply_headers,
+    _screen_attachment_specs,
     _smtp_path,
     _store_attachments,
 )
@@ -427,14 +429,23 @@ class _MXHandler(socketserver.StreamRequestHandler):
             if not to_addr or not _is_local_address(to_addr, domain):
                 to_addr = recipients[0] if recipients else to_addr
             auth = self._verify(raw, mail_from)
+            virus = _screen_attachment_specs(attachment_specs)
+            if virus:
+                self._reply("550 5.7.1 message rejected: " + virus)
+                return
             hashes = _store_attachments(store, attachment_specs)
             # ``folder="inbox"`` pins the destination: internet mail is always
             # inbound for us, even when INBOX_MX_DOMAIN differs from the store's
             # org (compose's default would otherwise file it under Sent).
+            in_reply_to, references = _reply_headers(raw)
             code, payload = store.compose(
-                sender, to_addr, subject, text, attachments=hashes or None, folder="inbox"
+                sender, to_addr, subject, text, attachments=hashes or None, folder="inbox",
+                in_reply_to=in_reply_to, references=references or None,
             )
             if code != 200:
+                if code == 400 and isinstance(payload, dict) and payload.get("code") == "message_rejected":
+                    self._reply("550 5.7.1 message rejected: " + str(payload.get("error") or "policy"))
+                    return
                 raise ValueError(str(payload.get("error") or f"store rejected ({code})"))
             if auth is not None and not payload.get("deduped"):
                 self._apply_auth(
@@ -509,6 +520,10 @@ class _MXHandler(socketserver.StreamRequestHandler):
                 persist = getattr(store, "_persist", None)
                 if callable(persist):
                     persist()
+            from .spam import auth_is_unauthenticated
+
+            if auth_is_unauthenticated(record):
+                store.mark_unauthenticated(str(thread_id))
         except Exception:  # noqa: BLE001 - authentication is best effort
             return
 

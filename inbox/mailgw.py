@@ -48,6 +48,7 @@ from .attachments import MAX_ATTACHMENT_BYTES
 from .demo import QUARANTINED
 from .inbound import quarantine_decision, verify_inbound
 from .outbound import OutboundRelay, deliver_outbound, render_message
+from .spam import scan_attachments
 from .store import (
     InboxStore,
     address_key,
@@ -359,10 +360,39 @@ def _message_payload(raw: bytes) -> tuple[str, str, str, str, list[dict[str, Any
     return sender, to_addr, subject, _extract_body(parsed), attachments
 
 
+def _reply_headers(raw: bytes) -> tuple[str | None, list[str]]:
+    """Return ``(In-Reply-To, References)`` from an RFC 5322 message.
+
+    Used by the inbound paths (MX, SMTP submission, IMAP APPEND) so reply
+    lists can tell a reply from first contact. Malformed messages yield
+    ``(None, [])`` rather than failing delivery.
+    """
+    try:
+        parsed = email.parser.BytesParser(policy=email.policy.default).parsebytes(raw)
+    except Exception:  # noqa: BLE001 - threading headers are best effort
+        return None, []
+    irt = parsed.get("In-Reply-To")
+    refs = parsed.get("References")
+    in_reply_to = _unfold(str(irt)) if irt is not None else ""
+    references = [tok for tok in _unfold(str(refs)).split()] if refs is not None else []
+    return (in_reply_to or None), references
+
+
 def _message_parts(raw: bytes) -> tuple[str, str, str, str]:
     """Backwards-compatible view of :func:`_message_payload` (no attachments)."""
     sender, to_addr, subject, text, _attachments = _message_payload(raw)
     return sender, to_addr, subject, text
+
+
+def _screen_attachment_specs(specs: list[dict[str, Any]]) -> str | None:
+    """Return the malware reason for a wire attachment before its bytes are stored."""
+    metas = [
+        {"filename": str(spec.get("filename") or ""), "mime": str(spec.get("mime") or "")}
+        for spec in specs or []
+        if isinstance(spec, dict)
+    ]
+    is_virus, reason = scan_attachments(metas)
+    return reason if is_virus else None
 
 
 def _store_attachments(store: InboxStore, specs: list[dict[str, Any]]) -> list[str]:
@@ -1680,10 +1710,16 @@ class _IMAPHandler(_MailHandler):
                 to_addr = to_addr or (self.user or f"laptop@{store.org}")
             else:
                 to_addr = to_addr or f"laptop@{store.org}"
+            virus = _screen_attachment_specs(attachment_specs)
+            if virus:
+                self._no(tag, f"APPEND failed: message rejected: {virus}")
+                return
             hashes = _store_attachments(store, attachment_specs)
+            in_reply_to, references = _reply_headers(data)
             code, payload = store.compose(
                 sender, to_addr, subject, text, folder=folder,
                 attachments=hashes or None,
+                in_reply_to=in_reply_to, references=references or None,
             )
             if code != 200:
                 self._no(tag, f"APPEND failed: {payload.get('error', 'rejected')}")
@@ -2208,11 +2244,24 @@ class _SMTPHandler(_MailHandler):
                 sender = mail_from or self.user or f"laptop@{store.org}"
             if not to_addr:
                 to_addr = (rcpt_to[0] if rcpt_to else "") or f"laptop@{store.org}"
+            virus = _screen_attachment_specs(attachment_specs)
+            if virus:
+                self.wfile.write(f"550 5.7.1 message rejected: {virus}\r\n".encode())
+                self.wfile.flush()
+                return
             hashes = _store_attachments(store, attachment_specs)
+            in_reply_to, references = _reply_headers(raw_msg)
             code, payload = store.compose(
-                sender, to_addr, subject, text, attachments=hashes or None
+                sender, to_addr, subject, text, attachments=hashes or None,
+                in_reply_to=in_reply_to, references=references or None,
             )
             if code != 200:
+                if code == 400 and isinstance(payload, dict) and payload.get("code") == "message_rejected":
+                    self.wfile.write(
+                        f"550 5.7.1 message rejected: {payload.get('error') or 'policy'}\r\n".encode()
+                    )
+                    self.wfile.flush()
+                    return
                 raise ValueError(payload.get("error") or "rejected")
             if not payload.get("deduped"):
                 # Inbound authentication is opt-in and only for local recipients;
@@ -2332,6 +2381,10 @@ class _SMTPHandler(_MailHandler):
             messages = thread.get("messages") or []
             if messages and isinstance(messages[-1], dict):
                 messages[-1]["auth"] = auth_record
+            from .spam import auth_is_unauthenticated
+
+            if auth_is_unauthenticated(auth_record):
+                store.mark_unauthenticated(str(thread_id))
             if decision == "quarantine":
                 # The approval gate keys off triage/trust (not the quarantined
                 # flag alone), so an unauthenticated sender is marked untrusted

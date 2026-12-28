@@ -20,9 +20,11 @@ from .avatars import AvatarRegistry
 from .demo import ORG, QUARANTINED, VERIFIED_MACHINE, build_demo_threads
 from .fts import FtsIndex, clamp_limit, fts5_available, scan_search
 from .inboxes import InboxRegistry
+from .lists import ListStore
 from .migrations import SCHEMA_VERSION, migrate_snapshot
 from .paid import AbundanceRail, Bid, LocalLedgerRail, PaidInboxEngine, default_rails
 from .persistence import SqlitePersistence
+from .spam import auth_is_unauthenticated, scan_message
 from .swarm import run_swarm
 from .taxonomy import fence_external
 from .triage import postage_is_locked, triage_message
@@ -35,7 +37,7 @@ ALLOWED_ACTIONS = {"approve", "reject", "refund", "slash"}
 _KNOWN_SNAPSHOT_KEYS = frozenset(
     {
         "schema_version", "schema_history", "org", "threads", "events", "outbox",
-        "next_uid", "paid", "avatars", "verification", "inboxes",
+        "next_uid", "paid", "avatars", "verification", "inboxes", "lists",
     }
 )
 
@@ -237,6 +239,8 @@ class InboxStore:
         # Inbox resources, scoped API keys and settings for the v1 API. The
         # default owner is registered lazily so a fresh store is usable at once.
         self.inboxes = InboxRegistry(org, default_owner=default_owner(org))
+        # Allow/block lists for the send, receive and reply directions.
+        self.lists = ListStore()
         # Top-level snapshot keys this build does not know (a newer build's
         # state) are carried through a save instead of being dropped.
         self._extra_snapshot: dict[str, Any] = {}
@@ -310,6 +314,7 @@ class InboxStore:
             },
             "verification": self.verification.to_dict(),
             "inboxes": self.inboxes.to_dict(),
+            "lists": self.lists.to_dict(),
             **{k: v for k, v in self._extra_snapshot.items() if k not in _KNOWN_SNAPSHOT_KEYS},
         }
 
@@ -359,6 +364,7 @@ class InboxStore:
         self.inboxes = InboxRegistry.from_dict(
             self.org, snap.get("inboxes"), default_owner=default_owner(self.org)
         )
+        self.lists = ListStore.from_dict(snap.get("lists"))
 
     def _persist(self) -> None:
         if self.persistence is not None:
@@ -813,6 +819,24 @@ class InboxStore:
                 msg["id"] = msg["id"] or f"m-imp-{len(parent_thread['messages']) + 1:03d}"
                 msg.setdefault("flags", {})
                 msg["uid"] = self._new_uid_locked()
+                verdict = scan_message(
+                    str(parent_thread.get("subject") or ""), str(msg.get("human_markdown") or ""),
+                    attachments=msg.get("attachments"),
+                )
+                if verdict.is_virus:
+                    return 400, {"error": f"message rejected: {verdict.virus_reason}", "code": "message_rejected"}
+                imp_labels = list(msg.get("labels") or [])
+                sender_addr = str(msg.get("from") or parent_thread.get("from") or "")
+                target_inbox = self.inboxes._find(str(parent_thread.get("to") or "")) or self.inboxes.ensure_default()
+                decision, _reason = self.lists.evaluate_inbound(
+                    sender_addr, is_reply=True, inbox_id=target_inbox.inbox_id
+                )
+                if decision == "block" and "blocked" not in imp_labels:
+                    imp_labels.append("blocked")
+                if verdict.is_spam and "spam" not in imp_labels:
+                    imp_labels.append("spam")
+                if imp_labels:
+                    msg["labels"] = imp_labels
                 parent_thread["messages"].append(msg)
                 if msg.get("subject"):
                     parent_thread["subject"] = msg["subject"]
@@ -833,6 +857,23 @@ class InboxStore:
             thread_subject = (
                 (msg.get("subject") or msg.get("intent")) if is_nip17 else msg.get("intent")
             ) or f"Imported {msg['id'][:8]}"
+            verdict = scan_message(
+                thread_subject, str(msg.get("human_markdown") or ""), attachments=msg.get("attachments")
+            )
+            if verdict.is_virus:
+                return 400, {"error": f"message rejected: {verdict.virus_reason}", "code": "message_rejected"}
+            imp_labels = list(msg.get("labels") or [])
+            sender_addr = str(msg.get("from") or "unknown@dirgha.mail")
+            target_inbox = self.inboxes._find(str(msg.get("to") or "")) or self.inboxes.ensure_default()
+            decision, _reason = self.lists.evaluate_inbound(
+                sender_addr, is_reply=bool(reply_to), inbox_id=target_inbox.inbox_id
+            )
+            if decision == "block" and "blocked" not in imp_labels:
+                imp_labels.append("blocked")
+            if verdict.is_spam and "spam" not in imp_labels:
+                imp_labels.append("spam")
+            if imp_labels:
+                msg["labels"] = imp_labels
             thread = {
                 "id": tid,
                 "subject": thread_subject,
@@ -843,6 +884,8 @@ class InboxStore:
                 "created_at": int(msg.get("created_at") or 0),
                 "messages": [msg],
             }
+            if imp_labels:
+                thread["labels"] = list(imp_labels)
             self.threads.insert(0, thread)
             self._event(tid, "import", "imported MIMP rumor")
             self._persist()
@@ -898,6 +941,78 @@ class InboxStore:
         except Exception:  # a webhook must never break mail delivery
             pass
 
+    def _outbound_list_error(self, sender: str, recipients: list[str]) -> tuple[int, dict[str, Any]] | None:
+        """Check deactivation and send lists before an outbound message is stored."""
+        sender_inbox = self.inboxes._find(sender)
+        if sender_inbox is not None and sender_inbox.is_deactivated():
+            return 403, {"error": f"inbox deactivated: {sender_inbox.inbox_id}", "code": "inbox_deactivated"}
+        decision, recipient, reason = self.lists.evaluate_outbound(
+            recipients, inbox_id=sender_inbox.inbox_id if sender_inbox is not None else None
+        )
+        if decision == "block":
+            return 403, {
+                "error": f"message rejected: Recipient(s) blocked: {recipient} ({reason})",
+                "code": "message_rejected",
+            }
+        return None
+
+    def _inbound_classification(
+        self, sender: str, to_addr: str, subject: str, body: str, *, html: str | None,
+        headers: dict[str, str] | None, attachments: list[dict[str, Any]] | None,
+        is_reply: bool, labels: list[str],
+    ) -> tuple[list[str], str, tuple[int, dict[str, Any]] | None]:
+        """Classify inbound mail: malware rejection, spam and list labels, event name."""
+        verdict = scan_message(subject, body, html=html, headers=headers, attachments=attachments)
+        if verdict.is_virus:
+            return labels, "", (400, {
+                "error": f"message rejected: {verdict.virus_reason}",
+                "code": "message_rejected",
+                "reason": "virus_detected",
+            })
+        target_inbox = self.inboxes._find(to_addr) or self.inboxes.ensure_default()
+        decision, _reason = self.lists.evaluate_inbound(
+            sender, is_reply=is_reply, inbox_id=target_inbox.inbox_id
+        )
+        out = list(labels)
+        event = "new_mail"
+        if decision == "block":
+            if "blocked" not in out:
+                out.append("blocked")
+            event = "message.received.blocked"
+        if verdict.is_spam:
+            if "spam" not in out:
+                out.append("spam")
+            if event == "new_mail":
+                event = "message.received.spam"
+        return out, event, None
+
+    def mark_unauthenticated(self, thread_id: str) -> bool:
+        """Label the latest message in a thread ``unauthenticated`` (auth failed).
+
+        Earlier messages keep their own labels (pinned explicitly when they had
+        none) so a failed check on new mail never hides authenticated history.
+        """
+        with self._lock:
+            thread = next((t for t in self.threads if t["id"] == thread_id), None)
+            if thread is None:
+                return False
+            messages = thread.get("messages") or []
+            if not messages:
+                return False
+            for message in messages[:-1]:
+                if not isinstance(message.get("labels"), list):
+                    message["labels"] = list(thread.get("labels") or [])
+            latest = messages[-1]
+            labels = list(latest.get("labels") or thread.get("labels") or [])
+            if "unauthenticated" not in labels:
+                labels.append("unauthenticated")
+            latest["labels"] = labels
+            self._sync_thread_labels_locked(thread)
+            self._event(thread_id, "unauthenticated", "sender authentication failed")
+            self._persist()
+            self._emit_new_mail("message.received.unauthenticated", thread, latest)
+            return True
+
     def compose(self, from_addr: str, to_addr: str, subject: str, body: str, reply_to_thread: str | None = None,
                 attachments: list[str] | None = None, folder: str | None = None, *,
                 cc: str | None = None, bcc: str | None = None, html: str | None = None,
@@ -939,6 +1054,11 @@ class InboxStore:
                 thread = next((t for t in self.threads if t["id"] == reply_to_thread), None)
                 if thread is None:
                     return 404, {"error": "thread to reply to not found"}
+                reply_sender = from_addr or f"laptop@{self.org}"
+                reply_recipients = address_keys(to_addr) + address_keys(cc)
+                blocked = self._outbound_list_error(reply_sender, reply_recipients)
+                if blocked is not None:
+                    return blocked
                 n = len(thread["messages"]) + 1
                 parent_id = in_reply_to or thread["messages"][-1]["id"]
                 msg = {
@@ -988,6 +1108,20 @@ class InboxStore:
             target_folder = explicit_folder if explicit_folder is not None else (
                 "inbox" if local_recipient else "sent"
             )
+            event_name = "new_mail"
+            if target_folder == "inbox":
+                clean_labels, event_name, rejected = self._inbound_classification(
+                    sender, to_addr, subject, body or "", html=html, headers=clean_headers,
+                    attachments=metas, is_reply=bool(in_reply_to or references), labels=clean_labels,
+                )
+                if rejected is not None:
+                    return rejected
+            else:
+                blocked = self._outbound_list_error(
+                    sender, address_keys(to_addr) + address_keys(cc) + address_keys(bcc)
+                )
+                if blocked is not None:
+                    return blocked
             now_ts = int(__import__("time").time())
             # Idempotency: ignore an identical re-submit within 10s (double-click,
             # or a client that both submits over SMTP and APPENDs the same copy).
@@ -1053,13 +1187,14 @@ class InboxStore:
                 thread["cc"] = cc
             if clean_labels:
                 thread["labels"] = list(clean_labels)
+                self._sync_thread_labels_locked(thread)
             self.threads.insert(0, thread)
             self._event(tid, "compose", f"new message to {to_addr}")
             self._persist()
             # Only mail that lands in INBOX is a delivery: a compose saved to
             # Sent (external recipient) or Drafts must not wake a consumer.
             if target_folder == "inbox":
-                self._emit_new_mail("new_mail", thread, msg)
+                self._emit_new_mail(event_name, thread, msg)
             return 200, {"ok": True, "thread": self._thread_summary(thread), "message": msg}
 
     def set_star(self, thread_id: str, starred: bool) -> tuple[int, dict[str, Any]]:
@@ -1468,7 +1603,7 @@ class InboxStore:
             "archived": bool(t.get("archived")),
             "priority": bool(t.get("priority")),
             "bid_amount": (t.get("bid") or {}).get("amount_sats", 0),
-            "labels": list(t.get("labels", [])),
+            "labels": thread_labels(t),
             "attachments": len(last.get("attachments") or []),
             "snippet": (last.get("human_markdown", "") or "")[:90],
             "delivery": t.get("delivery"),

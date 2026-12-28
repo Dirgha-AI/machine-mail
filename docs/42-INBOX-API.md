@@ -197,6 +197,94 @@ Thread fields: `thread_id`, `inbox_id`, `subject`, `from`, `to`, `cc`,
 `archived`, `deleted`, `priority`, `quarantined`, `replied`, `snippet`, and
 `messages` on a single-thread read.
 
+Thread summaries are built only from the messages the caller may see: the
+snippet, labels, message count and recipients never include a message that is
+outside the inbox or hidden by label visibility, and thread search matches only
+visible messages. A thread-wide `PATCH`/`DELETE` requires every message in the
+thread to be visible to the caller (otherwise `403 forbidden`); label changes
+that touch a restricted system label need the matching label permission.
+
+## Allow and block lists
+
+| Method | Path | Permission |
+|---|---|---|
+| `GET` | `/lists/{direction}/{type}` | `list_read` |
+| `POST` | `/lists/{direction}/{type}` | `list_create` |
+| `GET` | `/lists/{direction}/{type}/{entry}` | `list_read` |
+| `DELETE` | `/lists/{direction}/{type}/{entry}` | `list_delete` |
+| `GET` | `/inboxes/{inbox_id}/lists/{direction}/{type}` | `list_read` |
+| `POST` | `/inboxes/{inbox_id}/lists/{direction}/{type}` | `list_create` |
+| `GET` | `/inboxes/{inbox_id}/lists/{direction}/{type}/{entry}` | `list_read` |
+| `DELETE` | `/inboxes/{inbox_id}/lists/{direction}/{type}/{entry}` | `list_delete` |
+
+`direction` is `send`, `receive` or `reply`; `type` is `allow` or `block`.
+An entry is a full address (`spam@example.com`) or a domain (`example.com`,
+which also matches subdomains). `POST` takes `{"entry": "...", "reason": "..."}`
+(`reason` optional, a string of at most 500 characters; any other type is
+`400 invalid_parameter`); a duplicate entry is `409 conflict`.
+The top-level `/lists/...` routes manage organization lists and require an
+administrator or an organization-scoped key (`403 forbidden` for an
+inbox-scoped key); the `/inboxes/{inbox_id}/lists/...` routes manage lists
+scoped to one inbox.
+
+Semantics:
+
+* A **block** match blocks the message. A **block** wins over an **allow** at
+  the same scope.
+* An **allow** list takes effect as soon as it has an entry: any address that
+  does not match an allow entry is blocked for that direction.
+* The narrower scope wins: when an inbox-level list decides a message (a block
+  match, an allow match, or an allow list that does not match), organization
+  lists are not consulted.
+* `receive` lists apply to first-contact inbound mail; `reply` lists apply only
+  to inbound mail that is a reply (it carries `In-Reply-To` or `References`).
+  The branches are separate, so an empty reply list allows every reply.
+* Blocked inbound mail is still stored, labelled `blocked`, and fires
+  `message.received.blocked` instead of `message.received`.
+* Outbound mail to a blocked recipient (or outside a non-empty `send` allow
+  list) is refused before send with `403 message_rejected`; a deactivated
+  inbox is `403 inbox_deactivated`. The v1 send, reply and forward routes
+  return that status and code unchanged.
+
+## Spam and authentication labels
+
+Inbound mail is scanned on delivery (`inbox/spam.py`):
+
+* **Malware:** attachments with dangerous extensions (`.exe`, `.scr`, `.docm`,
+  double extensions, executable MIME types) are rejected with
+  `400 message_rejected` (`reason: virus_detected`); the message is not stored
+  and the MX, SMTP and IMAP APPEND listeners and the v1 API attachment upload
+  (send, reply, forward, drafts, scheduled sends) screen attachment metadata
+  before any bytes are persisted, so a rejected attachment leaves nothing
+  behind; the v1 API validates and screens the whole attachment batch before
+  storing any of it, so a mixed batch with one malicious file stores nothing.
+  The SMTP and MX listeners answer `550 5.7.1`. A store rejection keeps
+  the store's HTTP status: `400` for `virus_detected`, `403` for list and
+  deactivation refusals.
+* **Spam:** a heuristic score (lure phrases, ALL-CAPS subject, exclamation
+  marks, suspicious TLDs, many links, Reply-To mismatch, authority display
+  names, hidden HTML text, dangerous attachments) at or above the threshold
+  labels the message `spam` and fires `message.received.spam`. Lure phrases
+  alone are capped below the threshold, so ordinary billing or support wording
+  ("urgent", "invoice attached", "update your payment") is not spam without a
+  corroborating signal such as a suspicious link or a header mismatch.
+* **Unauthenticated:** when inbound verification runs and the sender fails
+  authentication without a DMARC reject policy, the latest message is labelled
+  `unauthenticated` and `message.received.unauthenticated` fires. Earlier
+  messages in the thread keep their own labels and stay visible.
+
+The system labels `spam`, `blocked`, `unauthenticated` and `trash` are hidden
+by default. A key sees such a message only when it holds the matching label
+permission (`label_spam_read`, `label_blocked_read`,
+`label_unauthenticated_read`, `label_trash_read`) **and** the request passes
+the matching include flag (`include_spam`, `include_blocked`,
+`include_unauthenticated`, `include_trash`). This applies to every route that
+returns or acts on a message — list, get, raw, attachment, update, delete,
+reply and forward — not only to listings. Adding or removing a restricted
+label through `PATCH` or `labels` on send/reply/forward requires the matching
+label permission; the response to a label update shows the message with the
+labels just added.
+
 ## Organization
 
 `GET /organizations` (`org_read`) returns the organization id, inbox count,
@@ -218,9 +306,9 @@ Every v1 error is one JSON object:
 
 | Code | Status | Meaning |
 |---|---|---|
-| `invalid_request`, `invalid_json`, `missing_parameter`, `invalid_parameter`, `idempotency_key_empty` | 400 | The request is malformed or a field is missing |
+| `invalid_request`, `invalid_json`, `missing_parameter`, `invalid_parameter`, `idempotency_key_empty`, `message_rejected` (malware) | 400 | The request is malformed, a field is missing, or an attachment was rejected as malware |
 | `unauthorized`, `invalid_api_key` | 401 | Authentication is missing or the key is not valid |
-| `forbidden`, `missing_permission`, `message_rejected`, `inbox_deactivated`, `limit_exceeded` | 403 | The caller cannot do this |
+| `forbidden`, `missing_permission`, `message_rejected` (list or deactivation), `inbox_deactivated`, `limit_exceeded` | 403 | The caller cannot do this |
 | `not_found` | 404 | The resource does not exist or is not visible to this key |
 | `method_not_allowed` | 405 | Wrong method on a known route; the response carries an `Allow` header |
 | `conflict`, `idempotency_conflict` | 409 | The request conflicts with current state or a reused idempotency key |
@@ -231,13 +319,14 @@ Every v1 error is one JSON object:
 ## Persistence and migration
 
 Inbox resources, API keys and settings live in the store snapshot under the
-`inboxes` key (schema version 3). A version-2 database migrates forward on
-open (`inbox/migrations.py`, `migrate_2_to_3`); an older build refuses a
-version-3 snapshot instead of dropping the new state. Top-level snapshot keys
-this build does not know are carried through a save unchanged.
+`inboxes` key (schema version 3); allow/block lists live under `lists`. A
+version-2 database migrates forward on open (`inbox/migrations.py`,
+`migrate_2_to_3`); an older build refuses a version-3 snapshot instead of
+dropping the new state. Top-level snapshot keys this build does not know are
+carried through a save unchanged.
 
 ## Verification
 
 ```bash
-python3 -m unittest tests.test_inbox_api_v1 tests.test_migrations
+python3 -m unittest tests.test_inbox_api_v1 tests.test_inbox_lists tests.test_migrations
 ```
