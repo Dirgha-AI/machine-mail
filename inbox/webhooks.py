@@ -60,6 +60,15 @@ EVENT_TYPES: tuple[str, ...] = (
     "inbox.deleted",
     "api_key.created",
     "api_key.revoked",
+    "scheduled.sent",
+    "scheduled.failed",
+    "scheduled.held",
+    "guard.held",
+    "guard.refused",
+    "guard.approved",
+    "guard.rejected",
+    "guard.failed",
+    "guard.policy_updated",
     "webhook.test",
 )
 

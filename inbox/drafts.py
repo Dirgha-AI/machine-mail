@@ -205,6 +205,12 @@ class DraftStore:
             rec = self.get(draft_id)
             if rec.status == "sending":
                 raise ApiError("conflict", f"Draft {draft_id!r} is being sent.")
+            if rec.status == "held":
+                raise ApiError(
+                    "conflict",
+                    f"Draft {draft_id!r} is held for approval.",
+                    fix="Approve or reject the hold before deleting the draft.",
+                )
             del self.drafts[rec.draft_id]
             return rec
 
