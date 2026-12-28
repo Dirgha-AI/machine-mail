@@ -34,6 +34,13 @@ from .inboxes import (
     validate_address,
 )
 from .store import address_keys, message_labels, thread_labels, thread_recipients, thread_senders
+from .webhooks import (
+    EVENT_TYPES,
+    event_permissions,
+    pattern_permissions,
+    validate_event_types,
+    validate_inbox_ids,
+)
 
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 100
@@ -269,6 +276,23 @@ class ApiV1:
         inbox = self.store.inboxes.get(ref)
         self._require(auth, permission, inbox)
         return inbox
+
+    def _check_event_permissions(self, auth: AuthContext, patterns: list[str]) -> None:
+        """Refuse a subscription whose event types expose data the key cannot read."""
+        if auth.is_admin:
+            return
+        key = auth.key
+        if key is None:
+            raise ApiError("unauthorized")
+        effective = self.store.inboxes.effective_permissions(key)
+        for pattern in patterns:
+            missing = pattern_permissions(pattern) - effective
+            if missing:
+                raise ApiError(
+                    "missing_permission",
+                    f"Subscribing to {pattern!r} requires: {', '.join(sorted(missing))}.",
+                    fix="Grant the matching read permissions or subscribe to narrower event types.",
+                )
 
     def _visible_labels(self, auth: AuthContext) -> set[str]:
         """System labels this caller may see (admins see all)."""
@@ -698,6 +722,7 @@ class ApiV1:
             client_id=body.get("client_id"),
         )
         if created:
+            self.store.emit_event("inbox.created", {"inbox_id": rec.inbox_id, "email": rec.email}, inbox_id=rec.inbox_id)
             self.store._persist()
         return (201 if created else 200), self._inbox_view(rec)
 
@@ -712,12 +737,14 @@ class ApiV1:
         if unknown:
             raise ApiError("invalid_parameter", f"Unknown field(s): {', '.join(sorted(unknown))}.")
         rec = self.store.inboxes.update_inbox(inbox.inbox_id, changes)
+        self.store.emit_event("inbox.updated", {"inbox_id": rec.inbox_id, "fields": sorted(changes)}, inbox_id=rec.inbox_id)
         self.store._persist()
         return 200, self._inbox_view(rec)
 
     def delete_inbox(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str) -> tuple[int, Any]:
         inbox = self._inbox(auth, inbox_id, "inbox_delete")
         self.store.inboxes.delete_inbox(inbox.inbox_id)
+        self.store.emit_event("inbox.deleted", {"inbox_id": inbox.inbox_id}, inbox_id=inbox.inbox_id)
         self.store._persist()
         return 200, {"ok": True, "deleted": inbox.inbox_id}
 
@@ -772,6 +799,11 @@ class ApiV1:
             creator=None if auth.is_admin else auth.key,
         )
         if token is not None:
+            self.store.emit_event(
+                "api_key.created",
+                {"api_key_id": rec.api_key_id, "scope": dict(rec.scope)},
+                inbox_id=str(rec.scope.get("inbox_id") or "") or None,
+            )
             self.store._persist()
         return (201 if token is not None else 200), self._key_view(rec, token=token)
 
@@ -810,6 +842,11 @@ class ApiV1:
             if key.scope.get("kind") == "inbox" and rec.scope != key.scope:
                 raise ApiError("forbidden", "This API key is scoped to a different inbox.")
         rec = self.store.inboxes.revoke_api_key(key_id)
+        self.store.emit_event(
+            "api_key.revoked",
+            {"api_key_id": rec.api_key_id, "scope": dict(rec.scope)},
+            inbox_id=str(rec.scope.get("inbox_id") or "") or None,
+        )
         self.store._persist()
         return 200, self._key_view(rec)
 
@@ -864,6 +901,126 @@ class ApiV1:
         self.store._persist()
         return 200, {"ok": True, "removed": rec.to_dict()}
 
+    # ---- webhooks and events ----------------------------------------------
+    def _webhook_visible(self, auth: AuthContext, rec: Any) -> bool:
+        if auth.is_admin:
+            return True
+        key = auth.key
+        if key is None:
+            return False
+        if key.scope.get("kind") == "org":
+            return True
+        return rec.inbox_ids == [str(key.scope.get("inbox_id") or "").lower()]
+
+    def _webhook(self, auth: AuthContext, webhook_id: str, permission: str) -> Any:
+        self._require(auth, permission)
+        rec = self.store.webhooks.get(webhook_id)
+        if not self._webhook_visible(auth, rec):
+            raise ApiError("not_found", f"Webhook {webhook_id!r} was not found.")
+        return rec
+
+    def list_webhooks(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, Any]:
+        self._require(auth, "webhook_read")
+        items = [w for w in self.store.webhooks.list() if self._webhook_visible(auth, w)]
+        return 200, {"count": len(items), "webhooks": [w.to_dict() for w in items]}
+
+    def create_webhook(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, Any]:
+        self._require(auth, "webhook_create")
+        inbox_ids = validate_inbox_ids(body.get("inbox_ids"))
+        if not auth.is_admin:
+            key = auth.key
+            assert key is not None
+            if key.scope.get("kind") == "inbox":
+                own = str(key.scope.get("inbox_id") or "").lower()
+                if inbox_ids and inbox_ids != [own]:
+                    raise ApiError("forbidden", "An inbox-scoped key can only create webhooks for its own inbox.")
+                inbox_ids = [own]
+        for ref in inbox_ids:
+            self.store.inboxes.get(ref)
+        patterns = validate_event_types(body.get("event_types"))
+        self._check_event_permissions(auth, patterns)
+        rec, secret = self.store.webhooks.create(
+            url=body.get("url"),
+            event_types=patterns,
+            inbox_ids=inbox_ids,
+            description=body.get("description") or "",
+            headers=body.get("headers"),
+            enabled=body.get("enabled", True),
+            client_id=body.get("client_id"),
+        )
+        if secret is not None:
+            self.store._persist()
+        return (201 if secret is not None else 200), rec.to_dict(include_secret=secret is not None)
+
+    def get_webhook(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], webhook_id: str) -> tuple[int, Any]:
+        rec = self._webhook(auth, webhook_id, "webhook_read")
+        return 200, rec.to_dict()
+
+    def update_webhook(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], webhook_id: str) -> tuple[int, Any]:
+        rec = self._webhook(auth, webhook_id, "webhook_update")
+        changes = dict(body)
+        if "inbox_ids" in changes:
+            inbox_ids = validate_inbox_ids(changes["inbox_ids"])
+            if not auth.is_admin:
+                key = auth.key
+                assert key is not None
+                if key.scope.get("kind") == "inbox":
+                    own = str(key.scope.get("inbox_id") or "").lower()
+                    if inbox_ids != [own]:
+                        raise ApiError("forbidden", "An inbox-scoped key can only scope webhooks to its own inbox.")
+            for ref in inbox_ids:
+                self.store.inboxes.get(ref)
+            changes["inbox_ids"] = inbox_ids
+        if "event_types" in changes:
+            patterns = validate_event_types(changes["event_types"])
+            self._check_event_permissions(auth, patterns)
+            changes["event_types"] = patterns
+        rec = self.store.webhooks.update(webhook_id, changes)
+        self.store._persist()
+        return 200, rec.to_dict()
+
+    def delete_webhook(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], webhook_id: str) -> tuple[int, Any]:
+        rec = self._webhook(auth, webhook_id, "webhook_delete")
+        self.store.webhooks.delete(rec.webhook_id)
+        self.store._persist()
+        return 200, {"ok": True, "deleted": rec.webhook_id}
+
+    def list_webhook_deliveries(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], webhook_id: str) -> tuple[int, Any]:
+        rec = self._webhook(auth, webhook_id, "webhook_read")
+        limit = _limit(query)
+        items = list(reversed(rec.deliveries))[:limit]
+        return 200, {"count": len(items), "deliveries": items}
+
+    def test_webhook(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], webhook_id: str) -> tuple[int, Any]:
+        rec = self._webhook(auth, webhook_id, "webhook_update")
+        delivery = self.store.webhooks.send_test(rec.webhook_id)
+        self.store._persist()
+        return 200, {"ok": delivery["status"] == "success", "delivery": delivery}
+
+    def list_events(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, Any]:
+        self._require(auth, "webhook_read")
+        limit = _limit(query)
+        before = parse_timestamp(_first(query, "before") or None, "before")
+        after = parse_timestamp(_first(query, "after") or None, "after")
+        inbox_id = _first(query, "inbox_id") or None
+        allowed_types: set[str] | None = None
+        if not auth.is_admin:
+            key = auth.key
+            assert key is not None
+            if key.scope.get("kind") == "inbox":
+                inbox_id = str(key.scope.get("inbox_id") or "")
+            effective = self.store.inboxes.effective_permissions(key)
+            allowed_types = {t for t in EVENT_TYPES if event_permissions(t) <= effective}
+        events = self.store.webhooks.list_events(
+            type=_first(query, "type") or None,
+            inbox_id=inbox_id,
+            limit=limit,
+            before=before,
+            after=after,
+            allowed_types=allowed_types,
+        )
+        return 200, {"count": len(events), "events": events}
+
     # ---- security verdicts ------------------------------------------------
     def get_security_verdict(self, auth: AuthContext, query: dict[str, list[str]], body: dict[str, Any], inbox_id: str, message_id: str) -> tuple[int, Any]:
         inbox = self._inbox(auth, inbox_id, "security_read")
@@ -885,6 +1042,7 @@ class ApiV1:
         rec = self.store.security.release(message_id, reason=reason, actor=auth.actor)
         self.store.update_message_labels(thread["id"], message_id, remove=["held"])
         self.store._event(thread["id"], "security_release", f"released {message_id}: {reason}")
+        self.store.emit_event("security.released", rec.to_dict(), inbox_id=rec.inbox_id)
         self.store._persist()
         return 200, {"ok": True, "verdict": rec.to_dict()}
 
@@ -899,6 +1057,7 @@ class ApiV1:
         rec = self.store.security.add_feedback(
             message_id, type=str(body.get("type") or ""), note=note, actor=auth.actor
         )
+        self.store.emit_event("security.feedback", rec.to_dict(), inbox_id=rec.inbox_id)
         self.store._persist()
         return 200, {"ok": True, "verdict": rec.to_dict()}
 
@@ -1468,6 +1627,14 @@ ROUTES: tuple[tuple[str, str, str], ...] = (
     ("POST", "inboxes/{inbox_id}/lists/{direction}/{type}", "add_inbox_entry"),
     ("GET", "inboxes/{inbox_id}/lists/{direction}/{type}/{entry}", "get_inbox_entry"),
     ("DELETE", "inboxes/{inbox_id}/lists/{direction}/{type}/{entry}", "remove_inbox_entry"),
+    ("GET", "webhooks", "list_webhooks"),
+    ("POST", "webhooks", "create_webhook"),
+    ("GET", "webhooks/{webhook_id}", "get_webhook"),
+    ("PATCH", "webhooks/{webhook_id}", "update_webhook"),
+    ("DELETE", "webhooks/{webhook_id}", "delete_webhook"),
+    ("GET", "webhooks/{webhook_id}/deliveries", "list_webhook_deliveries"),
+    ("POST", "webhooks/{webhook_id}/test", "test_webhook"),
+    ("GET", "events", "list_events"),
     ("GET", "security/events", "list_security_events"),
     ("GET", "inboxes/{inbox_id}/security/events", "list_inbox_security_events"),
     ("GET", "inboxes/{inbox_id}/messages/{message_id}/security", "get_security_verdict"),

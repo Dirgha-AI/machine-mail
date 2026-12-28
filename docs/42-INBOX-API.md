@@ -335,6 +335,126 @@ security events newest first, with `limit`, `before` and `type` filters
 (`security.held`, `security.monitored`, `security.released`,
 `security.feedback`).
 
+## Webhooks and events
+
+| Method | Path | Permission |
+|---|---|---|
+| `GET` | `/webhooks` | `webhook_read` |
+| `POST` | `/webhooks` | `webhook_create` |
+| `GET` | `/webhooks/{webhook_id}` | `webhook_read` |
+| `PATCH` | `/webhooks/{webhook_id}` | `webhook_update` |
+| `DELETE` | `/webhooks/{webhook_id}` | `webhook_delete` |
+| `GET` | `/webhooks/{webhook_id}/deliveries` | `webhook_read` |
+| `POST` | `/webhooks/{webhook_id}/test` | `webhook_update` |
+| `GET` | `/events` | `webhook_read` |
+
+A webhook subscription names a URL, the event types it wants and optionally
+the inboxes it watches. `POST /webhooks` body:
+
+```json
+{
+  "url": "https://example.com/hooks/mail",
+  "event_types": ["message.received", "security.held"],
+  "inbox_ids": ["agent@dirgha.mail"],
+  "description": "support inbox",
+  "headers": {"X-Environment": "prod"},
+  "enabled": true,
+  "client_id": "hook-1"
+}
+```
+
+`event_types` accepts exact names, `*` (everything) or a prefix wildcard such
+as `message.*` or `message.received.*`. `inbox_ids` empty means every inbox.
+`headers` holds at most 10 custom single-line headers; managed headers (`Host`,
+`Content-Length`, `Content-Type` and every `X-Machine-Mail-*` header) are
+refused case-insensitively, and custom headers never replace the generated
+signature headers. The response carries `secret` (a `whsec_...` signing key)
+once; every later response omits it. `client_id` makes creation idempotent:
+the same request (including `enabled`) returns the original subscription with
+`200` and no secret, a different request under the same `client_id` is
+`409 conflict`. An inbox-scoped key can only create webhooks scoped to its own
+inbox. `PATCH` validates every field before applying any of them and rejects
+unknown fields.
+
+Subscribing to an event type requires the read permissions that event exposes:
+`message.received`, `message.sent` and `message.replied` need `message_read`;
+`message.labeled` and `message.deleted` carry the full label list and need
+`message_read` plus every label read permission (`label_spam_read`,
+`label_blocked_read`, `label_unauthenticated_read`, `label_trash_read`,
+`security_read`); `message.received.spam` and `message.received.blocked` need
+`message_read` with both `label_spam_read` and `label_blocked_read`;
+`message.received.unauthenticated` needs `label_unauthenticated_read`;
+`message.received.held` needs `security_read` with `label_spam_read` and
+`label_blocked_read`; `message.received.monitored` and `security.*` need
+`security_read`; `inbox.*` needs `inbox_read`; `api_key.*` needs
+`api_key_read`; `guard.*` needs `guard_read`; `webhook.test` needs none. A key
+without those permissions gets `missing_permission` when it subscribes to a
+matching pattern, and `GET /events` only returns event types the key may read.
+The payloads of `message.received`, `message.sent` and `message.replied` never
+include restricted system labels (`spam`, `blocked`, `unauthenticated`,
+`trash`, `held`); those labels appear only in the events gated above. More
+generally, a `message.received.*` payload drops any restricted label the
+event's own permission gate does not cover and withholds the body `snippet`
+when that happens: a held message later marked `unauthenticated` carries only
+the `unauthenticated` label and an empty snippet in
+`message.received.unauthenticated`, and a spam-labelled message is redacted
+the same way.
+
+Event types: `message.received`, `message.received.spam`,
+`message.received.blocked`, `message.received.unauthenticated`,
+`message.received.held`, `message.received.monitored`, `message.sent`,
+`message.replied`, `message.labeled`, `message.deleted`, `security.held`,
+`security.monitored`, `security.released`, `security.feedback`,
+`inbox.created`, `inbox.updated`, `inbox.deleted`, `api_key.created`,
+`api_key.revoked` and `webhook.test`.
+
+Each delivery is a `POST` with a JSON body:
+
+```json
+{"id": "evt_...", "type": "message.received", "created_at": 1798390000, "inbox_id": "agent@dirgha.mail", "data": {"thread_id": "...", "message_id": "...", "from": "...", "to": "...", "subject": "...", "snippet": "...", "folder": "inbox", "labels": []}}
+```
+
+Headers: `X-Machine-Mail-Id` (delivery id), `X-Machine-Mail-Event`,
+`X-Machine-Mail-Timestamp` (UNIX seconds) and
+`X-Machine-Mail-Signature: sha256=<hex>`, an HMAC-SHA256 over
+`"{timestamp}.{body}"` keyed with the subscription secret, plus any custom
+headers. Verify with `inbox.webhooks.verify_delivery(body, timestamp,
+signature, secret)`.
+
+Delivery is asynchronous and never blocks mail handling. A failed delivery
+retries with backoff (`INBOX_WEBHOOK_MAX_ATTEMPTS`, default 3; timeout
+`INBOX_WEBHOOK_TIMEOUT`, default 5 s); a subscription that reaches
+`INBOX_WEBHOOK_DISABLE_AFTER` failed deliveries (default 10) is disabled and
+`PATCH {"enabled": true}` re-enables it and resets the failure count. Each
+subscription keeps its last 50 deliveries (`GET .../deliveries`), and
+`POST .../test` sends a synchronous `webhook.test` event and returns the
+delivery record. Deliveries run on a bounded worker pool (4 workers, 100
+pending); beyond that a delivery fails immediately with `delivery queue full`.
+
+Destinations are checked on every attempt: the host is resolved once and
+loopback, private, link-local, multicast, reserved and unspecified addresses
+are refused (`destination not allowed`); the connection is then made to that
+validated address with the original `Host` header and TLS server name, so a
+second DNS answer cannot redirect the request (DNS rebinding), and redirects
+are not followed. IPv6 literal hosts are bracketed in the `Host` header
+(`[address]` or `[address]:port`). For local development against a loopback receiver set
+`INBOX_WEBHOOK_ALLOW_PRIVATE=1` in the server environment.
+
+Every event is also appended to a bounded polling log: `GET /events` lists
+events newest first with `limit`, `type` (exact or wildcard), `inbox_id`,
+`before` and `after` filters. An inbox-scoped key only sees its own inbox's
+events, and any key only sees event types it holds the read permissions for.
+Mail events are scoped by direction: inbound mail is attributed to every local
+recipient inbox (To, Cc and Bcc), while sent mail and replies are attributed to
+the sending inbox. A sent message with local Cc or Bcc recipients also emits
+`message.received` for each of those local inboxes, independently of
+`message.sent`. Label and deletion events fan out to every inbox the thread
+belongs to (the sender for outbound threads, every local recipient inbox for
+inbound threads, including after a reply is added to the thread), and a
+deletion emits `message.deleted` only on the false-to-true transition, so
+repeated deletes do not duplicate it. Events are
+persisted with the mail state they describe.
+
 ## Organization
 
 `GET /organizations` (`org_read`) returns the organization id, inbox count,
@@ -369,8 +489,9 @@ Every v1 error is one JSON object:
 ## Persistence and migration
 
 Inbox resources, API keys and settings live in the store snapshot under the
-`inboxes` key (schema version 3); allow/block lists live under `lists` and
-security verdicts and events under `security`. A
+`inboxes` key (schema version 3); allow/block lists live under `lists`,
+security verdicts and events under `security`, and webhook subscriptions,
+deliveries and the event log under `webhooks`. A
 version-2 database migrates forward on open (`inbox/migrations.py`,
 `migrate_2_to_3`); an older build refuses a version-3 snapshot instead of
 dropping the new state. Top-level snapshot keys this build does not know are
@@ -379,5 +500,5 @@ carried through a save unchanged.
 ## Verification
 
 ```bash
-python3 -m unittest tests.test_inbox_api_v1 tests.test_inbox_lists tests.test_inbox_security tests.test_migrations
+python3 -m unittest tests.test_inbox_api_v1 tests.test_inbox_lists tests.test_inbox_security tests.test_inbox_webhooks tests.test_migrations
 ```
