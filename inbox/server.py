@@ -808,7 +808,8 @@ class _Handler(BaseHTTPRequestHandler):
                     raise ApiError("invalid_json") from exc
                 if not isinstance(body, dict):
                     raise ApiError("invalid_json", "The request body must be a JSON object.")
-            status, payload, headers = ApiV1(store).handle(method, path, query, body, auth)
+            request_headers = {str(k).lower(): str(v) for k, v in self.headers.items()}
+            status, payload, headers = ApiV1(store).handle(method, path, query, body, auth, request_headers)
         except ApiError as exc:
             status, payload, headers = exc.status, exc.to_dict(), {}
             allow = exc.extra.get("allow")

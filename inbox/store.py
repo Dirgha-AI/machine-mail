@@ -18,6 +18,7 @@ from . import notify as webhook
 from .attachments import AttachmentStore
 from .avatars import AvatarRegistry
 from .demo import ORG, QUARANTINED, VERIFIED_MACHINE, build_demo_threads
+from .drafts import DraftStore, IdempotencyStore, ScheduledStore, start_scheduler
 from .fts import FtsIndex, clamp_limit, fts5_available, scan_search
 from .inboxes import InboxRegistry
 from .lists import ListStore
@@ -40,7 +41,7 @@ _KNOWN_SNAPSHOT_KEYS = frozenset(
     {
         "schema_version", "schema_history", "org", "threads", "events", "outbox",
         "next_uid", "paid", "avatars", "verification", "inboxes", "lists", "security",
-        "webhooks",
+        "webhooks", "drafts", "scheduled", "idempotency",
     }
 )
 
@@ -248,6 +249,10 @@ class InboxStore:
         self.security = SecurityStore()
         # Webhook subscriptions, deliveries and the typed event log.
         self.webhooks = WebhookStore()
+        # Drafts, scheduled sends and idempotency records for the v1 API.
+        self.drafts = DraftStore()
+        self.scheduled = ScheduledStore()
+        self.idempotency = IdempotencyStore()
         # Top-level snapshot keys this build does not know (a newer build's
         # state) are carried through a save instead of being dropped.
         self._extra_snapshot: dict[str, Any] = {}
@@ -283,10 +288,15 @@ class InboxStore:
             except sqlite3.Error:
                 self._fts = None
         self.inboxes.ensure_default()
-        if not snapshot or upgraded or migrated:
+        reconciled = self._reconcile_inflight()
+        if not snapshot or upgraded or migrated or reconciled:
             # A legacy snapshot upgraded to durable UIDs (or to the current
             # schema) is written back at once, so the migration happens once.
             self._persist()
+        # Restored scheduled sends must run even when no new schedule is created
+        # (started after reconciliation so recovered records are not re-sent).
+        if any(rec.status == "scheduled" for rec in self.scheduled.items.values()):
+            start_scheduler(self)
 
     # ---- persistence ------------------------------------------------------
     def _snapshot(self) -> dict[str, Any]:
@@ -324,6 +334,9 @@ class InboxStore:
             "lists": self.lists.to_dict(),
             "security": self.security.to_dict(),
             "webhooks": self.webhooks.to_dict(),
+            "drafts": self.drafts.to_dict(),
+            "scheduled": self.scheduled.to_dict(),
+            "idempotency": self.idempotency.to_dict(),
             **{k: v for k, v in self._extra_snapshot.items() if k not in _KNOWN_SNAPSHOT_KEYS},
         }
 
@@ -376,6 +389,9 @@ class InboxStore:
         self.lists = ListStore.from_dict(snap.get("lists"))
         self.security = SecurityStore.from_dict(snap.get("security"))
         self.webhooks = WebhookStore.from_dict(snap.get("webhooks"))
+        self.drafts = DraftStore.from_dict(snap.get("drafts"))
+        self.scheduled = ScheduledStore.from_dict(snap.get("scheduled"))
+        self.idempotency = IdempotencyStore.from_dict(snap.get("idempotency"))
 
     def _persist(self) -> None:
         if self.persistence is not None:
@@ -1160,7 +1176,8 @@ class InboxStore:
                 cc: str | None = None, bcc: str | None = None, html: str | None = None,
                 labels: list[str] | None = None, headers: dict[str, str] | None = None,
                 in_reply_to: str | None = None, references: list[str] | None = None,
-                from_name: str | None = None) -> tuple[int, dict[str, Any]]:
+                from_name: str | None = None, inbound: bool = False,
+                origin: tuple[str, str] | None = None) -> tuple[int, dict[str, Any]]:
         """Compose a new thread or reply.
 
         ``folder`` (optional) pins the new thread's folder ("inbox"/"sent"/
@@ -1172,6 +1189,12 @@ class InboxStore:
         The keyword-only fields carry the richer v1 API surface (cc/bcc, HTML
         body, labels, custom headers, threading headers and a display name)
         without changing the behaviour of the legacy callers that omit them.
+        ``inbound=True`` marks mail delivered from outside (MX, SMTP relay,
+        APPEND to INBOX): it skips the outbound deactivation/send-list checks
+        that every locally authored message runs over To, Cc and Bcc.
+        ``origin`` links a message to the draft, scheduled send or approval
+        that produced it (``{"type": ..., "id": ...}`` on the message), so an
+        interrupted send can be reconciled on startup instead of repeated.
         """
         subject = (subject or "").strip()
         to_addr = (to_addr or "").strip()
@@ -1197,7 +1220,7 @@ class InboxStore:
                 if thread is None:
                     return 404, {"error": "thread to reply to not found"}
                 reply_sender = from_addr or f"laptop@{self.org}"
-                reply_recipients = address_keys(to_addr) + address_keys(cc)
+                reply_recipients = address_keys(to_addr) + address_keys(cc) + address_keys(bcc)
                 blocked = self._outbound_list_error(reply_sender, reply_recipients)
                 if blocked is not None:
                     return blocked
@@ -1237,6 +1260,8 @@ class InboxStore:
                 msg["references"] = refs
                 if from_name:
                     msg["from_name"] = from_name
+                if origin is not None:
+                    msg["origin"] = {"type": origin[0], "id": origin[1]}
                 thread["messages"].append(msg)
                 thread["replied"] = True
                 self._event(thread["id"], "reply", f"reply to {to_addr}")
@@ -1252,6 +1277,12 @@ class InboxStore:
             )
             event_name = "new_mail"
             security_verdict: SecurityVerdict | None = None
+            if not inbound:
+                blocked = self._outbound_list_error(
+                    sender, address_keys(to_addr) + address_keys(cc) + address_keys(bcc)
+                )
+                if blocked is not None:
+                    return blocked
             if target_folder == "inbox":
                 clean_labels, event_name, rejected, security_verdict = self._inbound_classification(
                     sender, to_addr, subject, body or "", html=html, headers=clean_headers,
@@ -1259,12 +1290,6 @@ class InboxStore:
                 )
                 if rejected is not None:
                     return rejected
-            else:
-                blocked = self._outbound_list_error(
-                    sender, address_keys(to_addr) + address_keys(cc) + address_keys(bcc)
-                )
-                if blocked is not None:
-                    return blocked
             now_ts = int(__import__("time").time())
             # Idempotency: ignore an identical re-submit within 10s (double-click,
             # or a client that both submits over SMTP and APPENDs the same copy).
@@ -1319,6 +1344,8 @@ class InboxStore:
                 msg["references"] = list(references)
             if from_name:
                 msg["from_name"] = from_name
+            if origin is not None:
+                msg["origin"] = {"type": origin[0], "id": origin[1]}
             thread = {
                 "id": tid, "subject": subject, "from": msg["from"], "to": to_addr,
                 "from_did": msg["from_did"],
@@ -1381,6 +1408,192 @@ class InboxStore:
                         self.emit_event("message.received", received_data, inbox_id=inbox_id)
             self._persist()
             return 200, {"ok": True, "thread": self._thread_summary(thread), "message": msg}
+
+    def _thread_for_inbox_message(self, inbox: Any, message_id: str) -> str | None:
+        """Thread id holding ``message_id`` when that message belongs to ``inbox``."""
+        own = {a.lower() for a in inbox.addresses()} if inbox is not None else set()
+        for thread in self.threads:
+            if thread.get("id") == message_id:
+                if not own or own & set(thread_recipients(thread) + thread_senders(thread)):
+                    return thread["id"]
+            for message in thread.get("messages") or []:
+                if str(message.get("id", "")) != message_id:
+                    continue
+                keys = (
+                    address_keys(message.get("from"))
+                    + address_keys(message.get("to"))
+                    + address_keys(message.get("cc"))
+                    + address_keys(message.get("bcc"))
+                )
+                if not own or own & set(keys):
+                    return thread["id"]
+        return None
+
+    def _find_origin_message(self, origin_type: str, origin_id: str) -> tuple[str, str] | None:
+        """Find the message a draft/scheduled/approval send produced, if any."""
+        for thread in self.threads:
+            for message in thread.get("messages") or []:
+                origin = message.get("origin")
+                if (
+                    isinstance(origin, dict)
+                    and origin.get("type") == origin_type
+                    and origin.get("id") == origin_id
+                ):
+                    return str(thread.get("id") or ""), str(message.get("id") or "")
+        return None
+
+    def _reconcile_inflight(self) -> bool:
+        """Recover records left in flight by an interrupted process (startup).
+
+        A draft or scheduled send claimed (``sending``) before composing is
+        matched against the message carrying its ``origin`` link: found means
+        the send completed and the record is finalized; absent means it never
+        happened and the record returns to its pending state.
+        """
+        changed = False
+        now_ts = int(__import__("time").time())
+        with self._lock:
+            for rec in self.drafts.drafts.values():
+                if rec.status != "sending":
+                    continue
+                found = self._find_origin_message("draft", rec.draft_id)
+                if found is not None:
+                    self.drafts.mark_sent(rec.draft_id, thread_id=found[0], message_id=found[1], now=now_ts)
+                else:
+                    rec.status = "draft"
+                changed = True
+            for rec in self.scheduled.items.values():
+                if rec.status != "sending":
+                    continue
+                found = self._find_origin_message("scheduled", rec.schedule_id)
+                if found is not None:
+                    rec.status = "sent"
+                    rec.thread_id = found[0]
+                    rec.message_id = found[1]
+                    rec.sent_at = now_ts
+                    rec.error = None
+                else:
+                    rec.status = "scheduled"
+                changed = True
+        return changed
+
+    def _finish_scheduled(
+        self, schedule_id: str, ts: int, status: str, *, inbox_id: str | None,
+        thread_id: str | None = None, message_id: str | None = None, error: str | None = None,
+    ) -> dict[str, Any]:
+        """Finalize a claimed schedule, persist it and emit its outcome event."""
+        with self._lock:
+            rec = self.scheduled.items.get(schedule_id)
+            if rec is not None:
+                rec.status = status
+                rec.sent_at = ts
+                rec.error = error
+                if thread_id is not None:
+                    rec.thread_id = thread_id
+                if message_id is not None:
+                    rec.message_id = message_id
+                self._persist()
+        outcome: dict[str, Any] = {"schedule_id": schedule_id, "status": status}
+        if status == "sent":
+            outcome["thread_id"] = thread_id
+            outcome["message_id"] = message_id
+        else:
+            outcome["error"] = error
+        self.emit_event("scheduled.sent" if status == "sent" else "scheduled.failed", outcome, inbox_id=inbox_id)
+        return outcome
+
+    def flush_scheduled(self, now: int | None = None) -> list[dict[str, Any]]:
+        """Send every scheduled message whose ``send_at`` is due."""
+        ts = int(__import__("time").time() if now is None else now)
+        outcomes: list[dict[str, Any]] = []
+        with self._lock:
+            due_ids = [rec.schedule_id for rec in self.scheduled.due(ts)]
+        for schedule_id in due_ids:
+            with self._lock:
+                rec = self.scheduled.items.get(schedule_id)
+                if rec is None or rec.status != "scheduled":
+                    continue
+                rec = self.scheduled.claim(schedule_id)
+                self._persist()
+                inbox = self.inboxes._find(rec.inbox_id)
+                reply_thread = None
+                if rec.in_reply_to and inbox is not None:
+                    reply_thread = self._thread_for_inbox_message(inbox, rec.in_reply_to)
+                args = {
+                    "sender": inbox.email if inbox is not None else None,
+                    "display_name": inbox.display_name if inbox is not None else "",
+                    "reply_thread": reply_thread,
+                    "to": list(rec.to),
+                    "cc": list(rec.cc),
+                    "bcc": list(rec.bcc),
+                    "subject": rec.subject,
+                    "text": rec.text,
+                    "html": rec.html,
+                    "labels": list(rec.labels),
+                    "headers": dict(rec.headers),
+                    "attachments": list(rec.attachments),
+                    "in_reply_to": rec.in_reply_to,
+                    "references": list(rec.references),
+                    "inbox_id": rec.inbox_id,
+                }
+            if args["sender"] is None:
+                outcomes.append(self._finish_scheduled(
+                    schedule_id, ts, "failed", inbox_id=args["inbox_id"], error="inbox not found"
+                ))
+                continue
+            if args["in_reply_to"] and not args["reply_thread"]:
+                outcomes.append(self._finish_scheduled(
+                    schedule_id, ts, "failed", inbox_id=args["inbox_id"],
+                    error="in_reply_to message not found in this inbox",
+                ))
+                continue
+            kwargs: dict[str, Any] = {
+                "attachments": args["attachments"] or None,
+                "cc": ", ".join(args["cc"]) or None,
+                "bcc": ", ".join(args["bcc"]) or None,
+                "html": args["html"],
+                "labels": args["labels"] or None,
+                "headers": args["headers"] or None,
+                "in_reply_to": args["in_reply_to"],
+                "references": args["references"] or None,
+                "from_name": args["display_name"] or None,
+                "origin": ("scheduled", schedule_id),
+            }
+            try:
+                if args["reply_thread"]:
+                    code, payload = self.compose(
+                        args["sender"], ", ".join(args["to"]), args["subject"] or "(no subject)", args["text"],
+                        reply_to_thread=args["reply_thread"], **kwargs,
+                    )
+                else:
+                    code, payload = self.compose(
+                        args["sender"], ", ".join(args["to"]), args["subject"] or "(no subject)", args["text"], **kwargs
+                    )
+            except Exception as exc:  # noqa: BLE001 - a failed send must not wedge the schedule
+                code, payload = 500, {"error": f"send failed: {exc}"}
+            if code != 200:
+                # The compose may have committed the message before raising or
+                # reporting an error: an origin-linked message means it was sent.
+                with self._lock:
+                    found = self._find_origin_message("scheduled", schedule_id)
+                if found is not None:
+                    outcomes.append(self._finish_scheduled(
+                        schedule_id, ts, "sent", inbox_id=args["inbox_id"],
+                        thread_id=found[0], message_id=found[1],
+                    ))
+                    continue
+            if code == 200:
+                thread_id = payload["thread"]["id"]
+                message_id = (payload.get("message") or {}).get("id") or payload["thread"]["messages"][-1]["id"]
+                outcomes.append(self._finish_scheduled(
+                    schedule_id, ts, "sent", inbox_id=args["inbox_id"], thread_id=thread_id, message_id=message_id
+                ))
+            else:
+                outcomes.append(self._finish_scheduled(
+                    schedule_id, ts, "failed", inbox_id=args["inbox_id"],
+                    error=str(payload.get("error") or f"send failed ({code})"),
+                ))
+        return outcomes
 
     def set_star(self, thread_id: str, starred: bool) -> tuple[int, dict[str, Any]]:
         with self._lock:

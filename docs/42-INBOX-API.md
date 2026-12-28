@@ -455,6 +455,92 @@ deletion emits `message.deleted` only on the false-to-true transition, so
 repeated deletes do not duplicate it. Events are
 persisted with the mail state they describe.
 
+## Drafts and scheduled sends
+
+| Method | Path | Permission |
+|---|---|---|
+| `GET` | `/inboxes/{inbox_id}/drafts` | `draft_read` |
+| `POST` | `/inboxes/{inbox_id}/drafts` | `draft_create` |
+| `GET` | `/inboxes/{inbox_id}/drafts/{draft_id}` | `draft_read` |
+| `PATCH` | `/inboxes/{inbox_id}/drafts/{draft_id}` | `draft_update` |
+| `DELETE` | `/inboxes/{inbox_id}/drafts/{draft_id}` | `draft_delete` |
+| `POST` | `/inboxes/{inbox_id}/drafts/{draft_id}/send` | `draft_send` |
+| `GET` | `/inboxes/{inbox_id}/scheduled` | `message_read` |
+| `GET` | `/inboxes/{inbox_id}/scheduled/{schedule_id}` | `message_read` |
+| `DELETE` | `/inboxes/{inbox_id}/scheduled/{schedule_id}` | `message_send` |
+
+A draft holds `to`, `cc`, `bcc`, `subject`, `text`, `html`, `labels`,
+`headers`, `attachments`, `in_reply_to` and `references` and never sends mail
+until `POST .../drafts/{draft_id}/send`. Creating or updating a draft checks
+label permissions and attachment limits exactly like a send. `client_id`
+makes draft creation idempotent. A draft response carries `draft_id`,
+`inbox_id`, the message fields, `status` (`draft` or `sent`), `created_at`,
+`updated_at`, `sent_at`, `sent_message_id` and `sent_thread_id`.
+
+Sending a draft composes it through the same path as `messages/send` (list
+checks, spam/security screening, webhooks and the inbox signature apply),
+marks the draft `sent` and returns `draft`, `message`, `thread_id` and
+`message_id`. The draft is claimed atomically (`status: "sending"`) before it
+is composed, so concurrent sends of the same draft produce exactly one
+message and the others get `409 conflict`; a failed send returns the draft to
+`draft`. The `sending` claim is persisted before the message is composed and
+the composed message carries an `origin` link to the draft: if the process
+stops between composing and marking the draft sent, the next store open
+reconciles it (a message with the draft's `origin` marks the draft `sent`
+with its thread and message ids; otherwise the draft returns to `draft`).
+Label permissions are re-checked at send time. When `in_reply_to`
+names a message in the same inbox the draft is sent as a reply in that
+thread; a message outside the inbox or hidden from the key is
+`404 not_found`. Sending an already-sent draft is `409 conflict`; a draft
+with no recipients is `400 invalid_parameter`.
+
+Scheduling: `POST /inboxes/{inbox_id}/messages/send` with a future `send_at`
+(ISO-8601 or epoch seconds, at most a year ahead) returns `202` with
+`scheduled_send_id`, `status: "scheduled"`, `send_at` and the `scheduled`
+record instead of sending immediately. A scheduled send carries the same
+fields as a send (`to`, `cc`, `bcc`, `subject`, `text`, `html`, `labels`,
+`headers`, `attachments`, `in_reply_to`, `references`) and `client_id`
+idempotency; `in_reply_to` must name a message visible in the same inbox and
+is preserved so the due send is appended to that thread. A background
+scheduler flushes due sends once a second and starts on store open whenever
+restored schedules exist. Each due send is claimed atomically before it is
+composed and the claim is persisted, so concurrent flushes send it once; the
+composed message carries an `origin` link to the schedule, and a schedule
+left `sending` by an interrupted process is reconciled on the next store open
+before the scheduler starts (message found: `sent` with its thread and
+message ids; not found: back to `scheduled`). A compose that raises or
+reports an error after committing the message is finalized as `sent` from
+the origin link instead of `failed`. A send that fails (blocked
+recipient, deactivated inbox, missing thread) is recorded as `failed` with
+`error` and emits `scheduled.failed`. `DELETE .../scheduled/{schedule_id}`
+cancels a scheduled send (`400 invalid_request` when it is not `scheduled`).
+Outbound deactivation and send-list checks run for every locally authored
+message over To, Cc and Bcc, whatever folder it lands in.
+
+## Idempotency
+
+Two mechanisms make retries safe:
+
+* **`Idempotency-Key` header** on any `POST`, `PATCH` or `DELETE` under
+  `/api/v1/`: the first successful response is stored for 24 hours under the
+  caller and key; the same key with the same request replays the stored
+  status and body, a different request under the same key is
+  `409 idempotency_conflict`, and an empty header is
+  `400 idempotency_key_empty`. Keys are scoped per caller (API key or
+  administrator).
+* **`client_id` body field** on `messages/send`, `messages/{id}/reply`,
+  `messages/{id}/forward`, draft creation and scheduled sends: the same
+  `client_id` with the same request returns the original result (including
+  the original `202` for a scheduled send, even after it has been sent), a
+  different request is `409 conflict`.
+
+Both mechanisms reserve the key atomically before the handler runs: a
+concurrent duplicate of an in-flight request is `409 idempotency_in_progress`
+and a failed request releases the key so it can be retried. Before an
+`Idempotency-Key` response is replayed, the route's own authorization runs
+again (permission, inbox scope, webhook or thread visibility), so a key whose
+permissions were revoked or narrowed cannot keep reading a cached response.
+
 ## Organization
 
 `GET /organizations` (`org_read`) returns the organization id, inbox count,
@@ -481,7 +567,7 @@ Every v1 error is one JSON object:
 | `forbidden`, `missing_permission`, `message_rejected` (list or deactivation), `inbox_deactivated`, `limit_exceeded` | 403 | The caller cannot do this |
 | `not_found` | 404 | The resource does not exist or is not visible to this key |
 | `method_not_allowed` | 405 | Wrong method on a known route; the response carries an `Allow` header |
-| `conflict`, `idempotency_conflict` | 409 | The request conflicts with current state or a reused idempotency key |
+| `conflict`, `idempotency_conflict`, `idempotency_in_progress` | 409 | The request conflicts with current state, a reused idempotency key, or a duplicate request still in flight |
 | `payload_too_large` | 413 | Body or attachment over the limit |
 | `rate_limit_exceeded` | 429 | Slow down; honour `Retry-After` |
 | `internal_error` | 500 | Retry; check the server log if it repeats |
@@ -490,8 +576,9 @@ Every v1 error is one JSON object:
 
 Inbox resources, API keys and settings live in the store snapshot under the
 `inboxes` key (schema version 3); allow/block lists live under `lists`,
-security verdicts and events under `security`, and webhook subscriptions,
-deliveries and the event log under `webhooks`. A
+security verdicts and events under `security`, webhook subscriptions,
+deliveries and the event log under `webhooks`, and drafts, scheduled sends
+and idempotency records under `drafts`, `scheduled` and `idempotency`. A
 version-2 database migrates forward on open (`inbox/migrations.py`,
 `migrate_2_to_3`); an older build refuses a version-3 snapshot instead of
 dropping the new state. Top-level snapshot keys this build does not know are
@@ -500,5 +587,5 @@ carried through a save unchanged.
 ## Verification
 
 ```bash
-python3 -m unittest tests.test_inbox_api_v1 tests.test_inbox_lists tests.test_inbox_security tests.test_inbox_webhooks tests.test_migrations
+python3 -m unittest tests.test_inbox_api_v1 tests.test_inbox_lists tests.test_inbox_security tests.test_inbox_webhooks tests.test_inbox_drafts tests.test_migrations
 ```

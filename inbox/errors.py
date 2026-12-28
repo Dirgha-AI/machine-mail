@@ -30,6 +30,7 @@ ERROR_CATALOG: dict[str, tuple[int, str, str]] = {
     "method_not_allowed": (405, "The method is not allowed on this route.", "Use one of the methods listed in the API reference."),
     "conflict": (409, "The request conflicts with the current state.", "Read the resource and retry with the current values."),
     "idempotency_conflict": (409, "The idempotency key was already used for a different request.", "Use a new key for a different request."),
+    "idempotency_in_progress": (409, "A request with this idempotency key is still in progress.", "Retry after the original request completes."),
     "payload_too_large": (413, "The request body is too large.", "Send a smaller body or use an attachment URL."),
     "rate_limit_exceeded": (429, "Too many requests.", "Wait for Retry-After seconds and retry."),
     "internal_error": (500, "The server could not complete the request.", "Retry; if it repeats, check the server log."),

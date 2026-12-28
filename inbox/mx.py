@@ -440,7 +440,7 @@ class _MXHandler(socketserver.StreamRequestHandler):
             in_reply_to, references = _reply_headers(raw)
             code, payload = store.compose(
                 sender, to_addr, subject, text, attachments=hashes or None, folder="inbox",
-                in_reply_to=in_reply_to, references=references or None,
+                in_reply_to=in_reply_to, references=references or None, inbound=True,
             )
             if code != 200:
                 if code == 400 and isinstance(payload, dict) and payload.get("code") == "message_rejected":
